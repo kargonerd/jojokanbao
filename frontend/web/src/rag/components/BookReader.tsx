@@ -12,7 +12,7 @@ import {
 } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { analytics } from "@jojo/analytics";
-import EasyMarker, { type SelectionContent } from "easy-marker";
+import { createSelfSelection, type SelfSelectionController } from "../../rag/selfSelection";
 import { IoBookOutline, IoCopyOutline, IoCreateOutline, IoDownloadOutline, IoFlagOutline, IoListOutline, IoRadioButtonOnOutline, IoSearchOutline, IoSparklesOutline, IoTextOutline } from "react-icons/io5";
 import { bookProgressPercent, estimatedReadingMinutes, formatReadingTime, type SpeechLocation } from "@jojo/content";
 import { createSpeechReader, SPEECH_EXCLUDED_ELEMENTS } from "@jojo/content/speech-dom";
@@ -321,42 +321,42 @@ export function BookReader({
   const annotationAccess = Boolean(currentUserId);
   const annotations = useAnnotationThreads(annotationSubject, annotationAccess, currentUserId);
 
-  // --- easy-marker (self-drawn selection) ---------------------------------
-  // Touch browsers draw their own copy menu over the selection and suppress
-  // clicks after a cancelled pointerdown, so on mobile scroll mode the whole
-  // selection layer is delegated to easy-marker: it sets user-select: none on
-  // the content, draws its own cursors and mask, and hands the selection back
-  // as DOM nodes/offsets which feed the existing anchor pipeline unchanged.
-  // Its built-in menu is disabled: on selection finish we feed the regular
-  // ReaderSelectionPopover, so the toolbar looks and behaves like everywhere
-  // else. Layers must live in the content wrapper — inside the scroller the
-  // mask would size to one screen and the article's own paper background
-  // (raised to z-index 40 by the library) would cover it entirely.
-  const easyMarkerRef = useRef<EasyMarker | undefined>(undefined);
-  const easyMarkerRangeRef = useRef<Range | undefined>(undefined);
-  const easyMarkerStatusHandler = useRef<(status: "none" | "selecting" | "finish") => void>(() => {});
+  // --- self-drawn selection (mobile scroll mode) ---------------------------
+  // Touch browsers draw their own copy/share menu over a native selection and
+  // it cannot be suppressed reliably, so no native selection is ever created:
+  // a self-built layer (selfSelection.ts) handles long-press, drag and handles
+  // via caretRangeFromPoint, paints line-rect highlights and red handles, and
+  // hands the finished Range to the regular textSelection state — so the
+  // toolbar, anchoring and all actions behave exactly like everywhere else.
+  const selfSelectionRef = useRef<SelfSelectionController | undefined>(undefined);
+  const selfSelectionRangeRef = useRef<Range | undefined>(undefined);
+  const selfSelectionFinishHandler = useRef<(range: Range) => void>(() => {});
 
   useEffect(() => {
     if (!(mobileViewport && mode === "scroll")) return;
     const content = contentRef.current;
     const scroller = scrollRef.current;
-    if (!content || !scroller || easyMarkerRef.current) return;
+    if (!content || !scroller || selfSelectionRef.current) return;
     let reposition: (() => void) | undefined;
     try {
-      const marker = new EasyMarker({
-        menuItems: [],
-        menuStyle: { menu: { display: "none" } },
-        cursor: { color: "#8b1a1a" },
-        mask: { color: "rgba(230,197,197,.55)" },
-        highlight: { color: "rgba(230,197,197,.55)" },
+      const controller = createSelfSelection(content, scroller, {
+        onClear: () => {
+          selfSelectionRangeRef.current = undefined;
+          setTextSelection(undefined);
+        },
+        onDrag: (range) => {
+          selfSelectionRangeRef.current = range ?? undefined;
+        },
+        onFinish: (range) => {
+          selfSelectionRangeRef.current = range;
+          selfSelectionFinishHandler.current(range);
+        },
       });
-      marker.onSelectStatusChange((status) => easyMarkerStatusHandler.current(status));
-      marker.create(content, scroller);
-      easyMarkerRef.current = marker;
+      selfSelectionRef.current = controller;
       // The popover is position: fixed, so follow the live selection on scroll.
       reposition = () => {
-        const range = easyMarkerRangeRef.current;
-        if (!range) return;
+        const range = selfSelectionRangeRef.current;
+        if (!range || !selfSelectionRef.current?.hasSelection()) return;
         const rect = range.getBoundingClientRect();
         setTextSelection((current) => current ? { ...current, rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom } } : undefined);
       };
@@ -368,33 +368,12 @@ export function BookReader({
         document.removeEventListener("scroll", reposition, true);
         window.removeEventListener("resize", reposition);
       }
-      try { easyMarkerRef.current?.destroy(); } catch { /* already gone */ }
-      easyMarkerRef.current = undefined;
-      easyMarkerRangeRef.current = undefined;
+      selfSelectionRef.current?.destroy();
+      selfSelectionRef.current = undefined;
+      selfSelectionRangeRef.current = undefined;
     };
   }, [mobileViewport, mode]);
-  easyMarkerStatusHandler.current = (status) => {
-    const marker = easyMarkerRef.current;
-    if (!marker) return;
-    if (status === "none") {
-      easyMarkerRangeRef.current = undefined;
-      setTextSelection(undefined);
-      return;
-    }
-    if (status !== "finish") return;
-    // Undocumented but stable internals: TextNode wrappers of both ends.
-    const ends = marker as unknown as { start?: { node: Text; offset: number }; end?: { node: Text; offset: number } };
-    if (!ends.start || !ends.end) return;
-    const content: SelectionContent = {
-      anchorNode: ends.start.node,
-      anchorOffset: ends.start.offset,
-      focusNode: ends.end.node,
-      focusOffset: ends.end.offset,
-      toString: () => rangeFromSelectionContent(content).toString(),
-      toMarkdown: () => rangeFromSelectionContent(content).toString(),
-    };
-    const range = rangeFromSelectionContent(content);
-    easyMarkerRangeRef.current = range;
+  selfSelectionFinishHandler.current = (range) => {
     const ancestor = range.commonAncestorContainer;
     const selectionElement = ancestor instanceof Element ? ancestor : ancestor.parentElement;
     const selectedChapter = selectionElement?.closest<HTMLElement>("[data-book-chapter-id]");
@@ -1133,9 +1112,8 @@ export function BookReader({
 
   function clearSelection(): void {
     window.getSelection()?.removeAllRanges();
-    // Dismiss the self-drawn cursors/mask too when a marker selection is up.
-    // reset() is missing from the shipped .d.ts but present at runtime.
-    try { (easyMarkerRef.current as (EasyMarker & { reset(): void }) | undefined)?.reset(); } catch { /* not initialized */ }
+    // Dismiss the self-drawn handles/highlight too when a selection is up.
+    try { selfSelectionRef.current?.clear(); } catch { /* not initialized */ }
     setTextSelection(undefined);
     setThoughtSelection(undefined);
   }
@@ -1231,18 +1209,6 @@ export function BookReader({
     analytics.track("annotation_blocked", { operation, reason });
   }
 
-
-  function rangeFromSelectionContent(selection: SelectionContent): Range {
-    const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
-    const forward = document.createRange();
-    forward.setStart(anchorNode, anchorOffset);
-    forward.setEnd(focusNode, focusOffset);
-    if (!forward.collapsed || (anchorNode === focusNode && anchorOffset === focusOffset)) return forward;
-    const backward = document.createRange();
-    backward.setStart(focusNode, focusOffset);
-    backward.setEnd(anchorNode, anchorOffset);
-    return backward.collapsed ? forward : backward;
-  }
 
 
   async function underlineSelection(): Promise<void> {

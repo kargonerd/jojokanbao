@@ -1,0 +1,379 @@
+// Self-drawn text selection for mobile scroll-mode reading.
+//
+// Touch browsers draw their own copy/share menu over a native selection and
+// cannot be suppressed reliably, so the selection layer is drawn by us:
+// long-press starts a character-accurate selection via caretRangeFromPoint,
+// dragging extends it, two handles adjust it, and line rects are painted as
+// plain absolutely-positioned divs. No native selection is ever created, so
+// the system menu has nothing to attach to. The caller renders its own
+// toolbar (ReaderSelectionPopover) from the finished Range.
+//
+// Coordinates: highlight and handles are positioned relative to the content
+// element (which must be position:relative). Range.getBoundingClientRect()
+// and getClientRects() are viewport-relative; subtracting the live content
+// rect converts them, and because the content element scrolls with the page
+// the layers stay glued to the text without any scroll bookkeeping here.
+
+export interface SelfSelectionEvents {
+  /** New gesture started; any previous selection is gone. */
+  onClear?: () => void;
+  /** Range updated while the finger or a handle is down (may be collapsed). */
+  onDrag?: (range: Range | null) => void;
+  /** Gesture finished with a non-collapsed selection. */
+  onFinish?: (range: Range) => void;
+}
+
+export interface SelfSelectionController {
+  hasSelection(): boolean;
+  /** Range of the current selection, or null. */
+  getRange(): Range | null;
+  /** Dismiss the selection (layers, handles, state). */
+  clear(): void;
+  destroy(): void;
+}
+
+const LONG_PRESS_MS = 400;
+const MOVE_SLOP_PX = 12;
+const HANDLE_GRAB_PX = 34;
+const EDGE_SCROLL_ZONE = 72;
+const EDGE_SCROLL_MAX_SPEED = 16;
+const CARET_PROBE_OFFSETS = [0, -10, 10, -18, 18];
+
+interface CaretPoint {
+  node: Text;
+  offset: number;
+}
+
+interface TouchPoint {
+  x: number;
+  y: number;
+}
+
+type ManipulatingKind = "gesture" | "handle-start" | "handle-end";
+
+export function createSelfSelection(
+  content: HTMLElement,
+  scroller: HTMLElement,
+  events: SelfSelectionEvents,
+): SelfSelectionController {
+  const doc = content.ownerDocument;
+  const layer = doc.createElement("div");
+  layer.setAttribute("data-self-selection-layer", "");
+  Object.assign(layer.style, {
+    position: "absolute", left: "0", top: "0", width: "100%", height: "100%",
+    pointerEvents: "none", zIndex: "30", overflow: "visible",
+  } as CSSStyleDeclaration);
+  const highlight = doc.createElement("div");
+  Object.assign(highlight.style, { position: "absolute", inset: "0" } as CSSStyleDeclaration);
+  const handleStart = createHandle();
+  const handleEnd = createHandle();
+  layer.append(highlight, handleStart, handleEnd);
+
+  const previousUserSelect = content.style.userSelect;
+  content.style.userSelect = "none";
+  content.style.webkitUserSelect = "none";
+  content.appendChild(layer);
+
+  let state: "idle" | "manipulating" | "selected" = "idle";
+  let anchor: CaretPoint | null = null;
+  let focus: CaretPoint | null = null;
+  let manipulating: ManipulatingKind | null = null;
+  let longPressTimer: number | undefined;
+  let touchStartPoint: TouchPoint | null = null;
+  let lastTouchPoint: TouchPoint | null = null;
+  let touchStartTime = 0;
+  let edgeScrollTimer: number | undefined;
+
+  const moved = (point: TouchPoint): boolean => {
+    if (!touchStartPoint) return false;
+    return Math.abs(point.x - touchStartPoint.x) > MOVE_SLOP_PX || Math.abs(point.y - touchStartPoint.y) > MOVE_SLOP_PX;
+  };
+
+  function createHandle(): HTMLDivElement {
+    const handle = doc.createElement("div");
+    handle.setAttribute("data-self-selection-handle", "");
+    Object.assign(handle.style, {
+      position: "absolute", width: "0", height: "0",
+      pointerEvents: "none", display: "none",
+    } as CSSStyleDeclaration);
+    const bar = doc.createElement("div");
+    Object.assign(bar.style, {
+      position: "absolute", width: "2px", height: "18px",
+      background: "#8b1a1a", left: "-1px",
+    } as CSSStyleDeclaration);
+    const dot = doc.createElement("div");
+    Object.assign(dot.style, {
+      position: "absolute", width: "13px", height: "13px",
+      borderRadius: "50%", background: "#8b1a1a", left: "-6.5px",
+    } as CSSStyleDeclaration);
+    handle.append(bar, dot);
+    return handle;
+  }
+
+  function caretAt(point: TouchPoint): CaretPoint | null {
+    const finder = doc as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null };
+    for (const dy of CARET_PROBE_OFFSETS) {
+      const range = finder.caretRangeFromPoint?.(point.x, point.y + dy);
+      const node = range?.startContainer;
+      if (range && node instanceof Text && content.contains(node)) {
+        return { node, offset: range.startOffset };
+      }
+    }
+    return null;
+  }
+
+  function buildRange(): Range | null {
+    if (!anchor || !focus) return null;
+    const probe = doc.createRange();
+    probe.setStart(anchor.node, anchor.offset);
+    probe.setEnd(anchor.node, anchor.offset);
+    const other = doc.createRange();
+    other.setStart(focus.node, focus.offset);
+    other.setEnd(focus.node, focus.offset);
+    const forward = probe.compareBoundaryPoints(Range.START_TO_START, other) <= 0;
+    const range = doc.createRange();
+    if (forward) {
+      range.setStart(anchor.node, anchor.offset);
+      range.setEnd(focus.node, focus.offset);
+    } else {
+      range.setStart(focus.node, focus.offset);
+      range.setEnd(anchor.node, anchor.offset);
+    }
+    return range.collapsed ? null : range;
+  }
+
+  function contentRelativeRect(rect: DOMRect): { left: number; top: number; width: number; height: number } {
+    const base = content.getBoundingClientRect();
+    return { left: rect.left - base.left, top: rect.top - base.top, width: rect.width, height: rect.height };
+  }
+
+  function draw(): void {
+    const range = buildRange();
+    highlight.replaceChildren();
+    handleStart.style.display = "none";
+    handleEnd.style.display = "none";
+    if (!range) return;
+    const rects = Array.from(range.getClientRects()).filter((rect) => rect.width > 1 && rect.height > 1);
+    for (const rect of rects) {
+      const band = doc.createElement("div");
+      const { left, top, width, height } = contentRelativeRect(rect);
+      Object.assign(band.style, {
+        position: "absolute", left: `${left}px`, top: `${top}px`,
+        width: `${width}px`, height: `${height}px`,
+        background: "rgba(230,197,197,.55)",
+      } as CSSStyleDeclaration);
+      highlight.appendChild(band);
+    }
+    const first = rects[0];
+    const last = rects[rects.length - 1];
+    if (first) placeHandle(handleStart, first, "start");
+    if (last) placeHandle(handleEnd, last, "end");
+  }
+
+  function placeHandle(handle: HTMLDivElement, rect: DOMRect, kind: "start" | "end"): void {
+    const { left, top, height } = contentRelativeRect(rect);
+    const bar = handle.children[0] as HTMLElement;
+    const dot = handle.children[1] as HTMLElement;
+    handle.style.display = "block";
+    if (kind === "start") {
+      // Bar rises above the first line, dot on top of it.
+      handle.style.left = `${left}px`;
+      handle.style.top = `${top}px`;
+      bar.style.top = "-17px";
+      dot.style.top = "-23px";
+    } else {
+      // Bar hangs below the last line, dot at its bottom.
+      handle.style.left = `${left + rect.width}px`;
+      handle.style.top = `${top + height}px`;
+      bar.style.top = "-1px";
+      dot.style.top = "15px";
+    }
+  }
+
+  function stopEdgeScroll(): void {
+    if (edgeScrollTimer !== undefined) {
+      window.clearInterval(edgeScrollTimer);
+      edgeScrollTimer = undefined;
+    }
+  }
+
+  function startEdgeScroll(): void {
+    if (edgeScrollTimer !== undefined || !lastTouchPoint) return;
+    edgeScrollTimer = window.setInterval(() => {
+      if (!lastTouchPoint) return;
+      const bounds = scroller.getBoundingClientRect();
+      const distance = bounds.bottom - EDGE_SCROLL_ZONE - lastTouchPoint.y;
+      let speed = 0;
+      if (distance < 0) speed = Math.min(EDGE_SCROLL_MAX_SPEED, Math.ceil(-distance / 6) + 2);
+      else if (lastTouchPoint.y - bounds.top < EDGE_SCROLL_ZONE) speed = -Math.min(EDGE_SCROLL_MAX_SPEED, Math.ceil((lastTouchPoint.y - bounds.top) / 6) + 2);
+      if (speed === 0) { stopEdgeScroll(); return; }
+      scroller.scrollTop += speed;
+      const caret = caretAt(lastTouchPoint);
+      if (caret) {
+        if (manipulating === "handle-start") anchor = caret;
+        else focus = caret;
+      }
+      draw();
+      events.onDrag?.(buildRange());
+    }, 16);
+  }
+
+  function trackEdgeScroll(point: TouchPoint): void {
+    const bounds = scroller.getBoundingClientRect();
+    if (point.y > bounds.bottom - EDGE_SCROLL_ZONE || point.y - bounds.top < EDGE_SCROLL_ZONE) startEdgeScroll();
+    else stopEdgeScroll();
+  }
+
+  function beginManipulating(kind: ManipulatingKind, point: TouchPoint): void {
+    manipulating = kind;
+    lastTouchPoint = point;
+    if (kind === "gesture") {
+      const caret = caretAt(point);
+      if (!caret) { manipulating = null; return; }
+      anchor = caret;
+      focus = caret;
+      // A fresh gesture replaces whatever selection was up before.
+      events.onClear?.();
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") navigator.vibrate(10);
+    }
+    state = "manipulating";
+    draw();
+    events.onDrag?.(buildRange());
+  }
+
+  function updateFocus(point: TouchPoint): void {
+    const caret = caretAt(point);
+    if (caret) {
+      // Dragging the start handle moves the anchor; anything else moves the end.
+      if (manipulating === "handle-start") anchor = caret;
+      else focus = caret;
+    }
+    lastTouchPoint = point;
+    draw();
+    events.onDrag?.(buildRange());
+  }
+
+  function finishManipulating(): void {
+    stopEdgeScroll();
+    const range = buildRange();
+    manipulating = null;
+    if (!range) {
+      clear();
+      return;
+    }
+    state = "selected";
+    draw();
+    events.onFinish?.(range);
+  }
+
+  function handleNear(point: TouchPoint): "start" | "end" | null {
+    const bounds = content.getBoundingClientRect();
+    const near = (handle: HTMLDivElement): boolean => {
+      if (handle.style.display === "none") return false;
+      const left = parseFloat(handle.style.left) + bounds.left;
+      const top = parseFloat(handle.style.top) + bounds.top;
+      return Math.abs(point.x - left) <= HANDLE_GRAB_PX && Math.abs(point.y - top) <= HANDLE_GRAB_PX;
+    };
+    if (near(handleStart)) return "start";
+    if (near(handleEnd)) return "end";
+    return null;
+  }
+
+  function onTouchStart(event: TouchEvent): void {
+    if (event.touches.length !== 1) return;
+    const touch = event.touches[0]!;
+    const point = { x: touch.clientX, y: touch.clientY };
+    touchStartPoint = point;
+    lastTouchPoint = point;
+    touchStartTime = Date.now();
+    if (state === "selected") {
+      const handle = handleNear(point);
+      if (handle) {
+        beginManipulating(handle === "start" ? "handle-start" : "handle-end", point);
+        // A handle drag hides the toolbar until the gesture settles.
+        events.onClear?.();
+        return;
+      }
+      if (moved(point)) return;
+    }
+    window.clearTimeout(longPressTimer);
+    longPressTimer = window.setTimeout(() => {
+      if (state === "manipulating" || !touchStartPoint || moved({ x: lastTouchPoint?.x ?? point.x, y: lastTouchPoint?.y ?? point.y })) return;
+      beginManipulating("gesture", lastTouchPoint ?? point);
+    }, LONG_PRESS_MS);
+  }
+
+  function onTouchMove(event: TouchEvent): void {
+    if (event.touches.length !== 1) return;
+    const touch = event.touches[0]!;
+    const point = { x: touch.clientX, y: touch.clientY };
+    lastTouchPoint = point;
+    if (manipulating) {
+      // Scrolling must not run away from the selection gesture; every move
+      // counts while a selection is being manipulated (no slop here).
+      event.preventDefault();
+      updateFocus(point);
+      trackEdgeScroll(point);
+      return;
+    }
+    // Finger moved before the long-press fired: this is a scroll, not a select.
+    if (moved(point)) window.clearTimeout(longPressTimer);
+  }
+
+  function onTouchEnd(): void {
+    window.clearTimeout(longPressTimer);
+    if (manipulating) {
+      finishManipulating();
+      return;
+    }
+    // A quick tap on an existing selection dismisses it.
+    if (state === "selected" && Date.now() - touchStartTime < 350 && lastTouchPoint && !moved(lastTouchPoint)) clear();
+  }
+
+  function onTouchCancel(): void {
+    window.clearTimeout(longPressTimer);
+    if (manipulating) finishManipulating();
+  }
+
+  function clear(): void {
+    window.clearTimeout(longPressTimer);
+    stopEdgeScroll();
+    state = "idle";
+    anchor = null;
+    focus = null;
+    manipulating = null;
+    touchStartPoint = null;
+    highlight.replaceChildren();
+    handleStart.style.display = "none";
+    handleEnd.style.display = "none";
+    events.onClear?.();
+  }
+
+  const onContextMenu = (event: Event): void => {
+    if (content.contains(event.target as Node)) event.preventDefault();
+  };
+
+  content.addEventListener("touchstart", onTouchStart, { passive: true });
+  content.addEventListener("touchmove", onTouchMove, { passive: false });
+  content.addEventListener("touchend", onTouchEnd, { passive: true });
+  content.addEventListener("touchcancel", onTouchCancel, { passive: true });
+  content.addEventListener("contextmenu", onContextMenu);
+
+  return {
+    hasSelection: () => state === "selected",
+    getRange: () => (state === "selected" ? buildRange() : null),
+    clear,
+    destroy: () => {
+      content.removeEventListener("touchstart", onTouchStart);
+      content.removeEventListener("touchmove", onTouchMove);
+      content.removeEventListener("touchend", onTouchEnd);
+      content.removeEventListener("touchcancel", onTouchCancel);
+      content.removeEventListener("contextmenu", onContextMenu);
+      window.clearTimeout(longPressTimer);
+      stopEdgeScroll();
+      layer.remove();
+      content.style.userSelect = previousUserSelect;
+      content.style.webkitUserSelect = "";
+    },
+  };
+}
