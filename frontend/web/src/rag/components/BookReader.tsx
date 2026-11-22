@@ -383,9 +383,17 @@ export function BookReader({
     }
     if (status !== "finish") return;
     // Undocumented but stable internals: TextNode wrappers of both ends.
-    const ends = marker as unknown as { start?: { node: Node; offset: number }; end?: { node: Node; offset: number } };
+    const ends = marker as unknown as { start?: { node: Text; offset: number }; end?: { node: Text; offset: number } };
     if (!ends.start || !ends.end) return;
-    const range = rangeFromSelectionContent({ anchorNode: ends.start.node, anchorOffset: ends.start.offset, focusNode: ends.end.node, focusOffset: ends.end.offset });
+    const content: SelectionContent = {
+      anchorNode: ends.start.node,
+      anchorOffset: ends.start.offset,
+      focusNode: ends.end.node,
+      focusOffset: ends.end.offset,
+      toString: () => rangeFromSelectionContent(content).toString(),
+      toMarkdown: () => rangeFromSelectionContent(content).toString(),
+    };
+    const range = rangeFromSelectionContent(content);
     easyMarkerRangeRef.current = range;
     const ancestor = range.commonAncestorContainer;
     const selectionElement = ancestor instanceof Element ? ancestor : ancestor.parentElement;
@@ -1126,7 +1134,8 @@ export function BookReader({
   function clearSelection(): void {
     window.getSelection()?.removeAllRanges();
     // Dismiss the self-drawn cursors/mask too when a marker selection is up.
-    try { easyMarkerRef.current?.reset(); } catch { /* not initialized */ }
+    // reset() is missing from the shipped .d.ts but present at runtime.
+    try { (easyMarkerRef.current as (EasyMarker & { reset(): void }) | undefined)?.reset(); } catch { /* not initialized */ }
     setTextSelection(undefined);
     setThoughtSelection(undefined);
   }
