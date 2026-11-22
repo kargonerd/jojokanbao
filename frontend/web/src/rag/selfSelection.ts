@@ -166,6 +166,13 @@ export function createSelfSelection(
     // synchronous block, so no native UI ever gets a chance to appear.
     const selection = window.getSelection();
     if (selection && typeof selection.modify === "function") {
+      // Chrome clamps Selection.modify on user-select:none content, so the
+      // content is made selectable for this synchronous block only — no frame
+      // can render while the temporary selection exists.
+      const previous = content.style.userSelect;
+      const previousWebkit = content.style.webkitUserSelect;
+      content.style.userSelect = "";
+      content.style.webkitUserSelect = "";
       try {
         const base = doc.createRange();
         base.setStart(caret.node, caret.offset);
@@ -180,11 +187,17 @@ export function createSelfSelection(
         selection.modify("extend", "forward", "word");
         const endNode = selection.focusNode;
         const endOffset = selection.focusOffset;
-        selection.removeAllRanges();
+        if (selection.isCollapsed) throw new Error("modify clamped by user-select");
         if (startNode instanceof Text && endNode instanceof Text && content.contains(startNode) && content.contains(endNode)) {
           return { start: { node: startNode, offset: startOffset }, end: { node: endNode, offset: endOffset } };
         }
-      } catch { /* fall through to Intl.Segmenter */ }
+      } catch {
+        // fall through to Intl.Segmenter
+      } finally {
+        content.style.userSelect = previous;
+        content.style.webkitUserSelect = previousWebkit;
+        selection.removeAllRanges();
+      }
     }
     const text = caret.node.data;
     let start = caret.offset;
