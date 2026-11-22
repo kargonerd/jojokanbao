@@ -174,23 +174,26 @@ export function createSelfSelection(
   };
 
   function createHandle(): HTMLDivElement {
+    // A solid droplet, WeChat-Reading style: circle plus a small triangular
+    // tail that touches the text edge the handle anchors.
     const handle = doc.createElement("div");
     handle.setAttribute("data-self-selection-handle", "");
     Object.assign(handle.style, {
       position: "absolute", width: "0", height: "0",
       pointerEvents: "none", display: "none",
     } as CSSStyleDeclaration);
-    const bar = doc.createElement("div");
-    Object.assign(bar.style, {
-      position: "absolute", width: "2px", height: "18px",
-      background: "#8b1a1a", left: "-1px",
+    const tail = doc.createElement("div");
+    Object.assign(tail.style, {
+      position: "absolute", left: "-5px", width: "0", height: "0",
+      borderLeft: "5px solid transparent", borderRight: "5px solid transparent",
+      background: "transparent",
     } as CSSStyleDeclaration);
-    const dot = doc.createElement("div");
-    Object.assign(dot.style, {
-      position: "absolute", width: "13px", height: "13px",
-      borderRadius: "50%", background: "#8b1a1a", left: "-6.5px",
+    const circle = doc.createElement("div");
+    Object.assign(circle.style, {
+      position: "absolute", width: "15px", height: "15px",
+      borderRadius: "50%", background: "#8b1a1a", left: "-7.5px",
     } as CSSStyleDeclaration);
-    handle.append(bar, dot);
+    handle.append(tail, circle);
     return handle;
   }
 
@@ -296,21 +299,26 @@ export function createSelfSelection(
 
   function placeHandle(handle: HTMLDivElement, rect: { left: number; top: number; width: number; height: number }, kind: "start" | "end"): void {
     const { left, top, height } = contentRelativeRect(rect);
-    const bar = handle.children[0] as HTMLElement;
-    const dot = handle.children[1] as HTMLElement;
+    const tail = handle.children[0] as HTMLElement;
+    const circle = handle.children[1] as HTMLElement;
+    const RED = "#8b1a1a";
     handle.style.display = "block";
     if (kind === "start") {
-      // Bar rises above the first line, dot on top of it.
+      // Droplet floats above the first line, tail tip touching its top edge.
       handle.style.left = `${left}px`;
       handle.style.top = `${top}px`;
-      bar.style.top = "-17px";
-      dot.style.top = "-23px";
+      tail.style.borderTop = `7px solid ${RED}`;
+      tail.style.borderBottom = "0";
+      tail.style.top = "-7px";
+      circle.style.top = "-21px";
     } else {
-      // Bar hangs below the last line, dot at its bottom.
+      // Droplet hangs below the last line, tail tip touching its bottom edge.
       handle.style.left = `${left + rect.width}px`;
       handle.style.top = `${top + height}px`;
-      bar.style.top = "-1px";
-      dot.style.top = "15px";
+      tail.style.borderTop = "0";
+      tail.style.borderBottom = `7px solid ${RED}`;
+      tail.style.top = "0px";
+      circle.style.top = "6px";
     }
   }
 
