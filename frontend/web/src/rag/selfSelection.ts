@@ -59,12 +59,15 @@ export function createSelfSelection(
   const doc = content.ownerDocument;
   const layer = doc.createElement("div");
   layer.setAttribute("data-self-selection-layer", "");
+  // Zero-sized box on purpose: children render via overflow:visible, and a
+  // full-article-height overlay trips ArkWeb's compositor (grey tiles,
+  // duplicated text).
   Object.assign(layer.style, {
-    position: "absolute", left: "0", top: "0", width: "100%", height: "100%",
+    position: "absolute", left: "0", top: "0", width: "0", height: "0",
     pointerEvents: "none", zIndex: "30", overflow: "visible",
   } as CSSStyleDeclaration);
   const highlight = doc.createElement("div");
-  Object.assign(highlight.style, { position: "absolute", inset: "0" } as CSSStyleDeclaration);
+  Object.assign(highlight.style, { position: "absolute", left: "0", top: "0", width: "0", height: "0" } as CSSStyleDeclaration);
   const handleStart = createHandle();
   const handleEnd = createHandle();
   layer.append(highlight, handleStart, handleEnd);
@@ -152,8 +155,29 @@ export function createSelfSelection(
     highlight.replaceChildren();
     handleStart.style.display = "none";
     handleEnd.style.display = "none";
-    if (!range) return;
-    const rects = Array.from(range.getClientRects()).filter((rect) => rect.width > 1 && rect.height > 1);
+    if (!range) {
+      // Collapsed: still show the start handle so a long-press gives feedback.
+      if (anchor && (state === "manipulating" || state === "selected")) {
+        const caret = doc.createRange();
+        caret.setStart(anchor.node, anchor.offset);
+        caret.setEnd(anchor.node, anchor.offset);
+        placeHandle(handleStart, caret.getBoundingClientRect(), "start");
+      }
+      return;
+    }
+    const raw = Array.from(range.getClientRects()).filter((rect) => rect.width > 1 && rect.height > 1);
+    // Merge fragments on the same line: getClientRects can emit overlapping
+    // rects per line, and translucent fills would paint the overlap darker.
+    const rects: DOMRect[] = [];
+    for (const rect of raw) {
+      const merged = rects.find((band) => Math.abs(band.top - rect.top) < 4 && Math.abs(band.height - rect.height) < 8);
+      if (!merged) { rects.push(rect); continue; }
+      const left = Math.min(merged.left, rect.left);
+      const right = Math.max(merged.left + merged.width, rect.left + rect.width);
+      const top = Math.min(merged.top, rect.top);
+      const bottom = Math.max(merged.top + merged.height, rect.top + rect.height);
+      Object.assign(merged, { left, top, width: right - left, height: bottom - top, right, bottom });
+    }
     for (const rect of rects) {
       const band = doc.createElement("div");
       const { left, top, width, height } = contentRelativeRect(rect);

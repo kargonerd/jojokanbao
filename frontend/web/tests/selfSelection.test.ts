@@ -20,6 +20,7 @@ function patchRangeRects(rects: DOMRect[]): void {
 }
 function unpatchRangeRects(): void {
   delete (Range.prototype as unknown as { getClientRects?: unknown }).getClientRects;
+  delete (Range.prototype as unknown as { getBoundingClientRect?: unknown }).getBoundingClientRect;
 }
 
 describe("selfSelection", () => {
@@ -50,6 +51,9 @@ describe("selfSelection", () => {
       return range;
     };
     patchRangeRects([]);
+    Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+      value: () => domRect(0, 0, 0, 0), configurable: true, writable: true,
+    });
   });
 
   afterEach(() => {
