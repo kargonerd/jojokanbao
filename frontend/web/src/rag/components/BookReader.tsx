@@ -12,8 +12,7 @@ import {
 } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { analytics } from "@jojo/analytics";
-import EasyMarker, { type MenuType, type SelectionContent } from "easy-marker";
-import { createNativeMenuSuppressor, type NativeMenuSuppressor } from "../../rag/nativeSelectionMenu";
+import EasyMarker, { type SelectionContent } from "easy-marker";
 import { IoBookOutline, IoCopyOutline, IoCreateOutline, IoDownloadOutline, IoFlagOutline, IoListOutline, IoRadioButtonOnOutline, IoSearchOutline, IoSparklesOutline, IoTextOutline } from "react-icons/io5";
 import { bookProgressPercent, estimatedReadingMinutes, formatReadingTime, type SpeechLocation } from "@jojo/content";
 import { createSpeechReader, SPEECH_EXCLUDED_ELEMENTS } from "@jojo/content/speech-dom";
@@ -254,6 +253,7 @@ export function BookReader({
   const [pageMetrics, setPageMetrics] = useState<PageMetrics>(DEFAULT_PAGE_METRICS);
   const [trailingBlankPage, setTrailingBlankPage] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLElement>(null);
   const flowRef = useRef<HTMLDivElement>(null);
   const continuousRef = useRef<ContinuousBookContentHandle>(null);
   const visibleChapterRef = useRef(activeChapterId);
@@ -325,40 +325,82 @@ export function BookReader({
   // Touch browsers draw their own copy menu over the selection and suppress
   // clicks after a cancelled pointerdown, so on mobile scroll mode the whole
   // selection layer is delegated to easy-marker: it sets user-select: none on
-  // the surface, draws its own cursors and menu, and hands the selection back
+  // the content, draws its own cursors and mask, and hands the selection back
   // as DOM nodes/offsets which feed the existing anchor pipeline unchanged.
+  // Its built-in menu is disabled: on selection finish we feed the regular
+  // ReaderSelectionPopover, so the toolbar looks and behaves like everywhere
+  // else. Layers must live in the content wrapper — inside the scroller the
+  // mask would size to one screen and the article's own paper background
+  // (raised to z-index 40 by the library) would cover it entirely.
   const easyMarkerRef = useRef<EasyMarker | undefined>(undefined);
-  const easyMarkerActions = useRef({
-    underline: (selection: SelectionContent) => {},
-    copy: (selection: SelectionContent) => {},
-  });
-  easyMarkerActions.current = {
-    underline: (selection) => void underlineFromEasyMarker(selection),
-    copy: (selection) => void copyFromEasyMarker(selection),
-  };
+  const easyMarkerRangeRef = useRef<Range | undefined>(undefined);
+  const easyMarkerStatusHandler = useRef<(status: "none" | "selecting" | "finish") => void>(() => {});
 
   useEffect(() => {
     if (!(mobileViewport && mode === "scroll")) return;
-    const surface = scrollRef.current;
-    if (!surface || easyMarkerRef.current) return;
+    const content = contentRef.current;
+    const scroller = scrollRef.current;
+    if (!content || !scroller || easyMarkerRef.current) return;
+    let reposition: (() => void) | undefined;
     try {
       const marker = new EasyMarker({
-        menuItems: [
-          { text: "划线", type: "select" as MenuType, handler: (selection) => easyMarkerActions.current.underline(selection) },
-          { text: "复制", type: "select" as MenuType, handler: (selection) => easyMarkerActions.current.copy(selection) },
-        ],
+        menuItems: [],
+        menuStyle: { menu: { display: "none" } },
         cursor: { color: "#8b1a1a" },
         mask: { color: "rgba(230,197,197,.55)" },
         highlight: { color: "rgba(230,197,197,.55)" },
       });
-      marker.create(surface, surface);
+      marker.onSelectStatusChange((status) => easyMarkerStatusHandler.current(status));
+      marker.create(content, scroller);
       easyMarkerRef.current = marker;
+      // The popover is position: fixed, so follow the live selection on scroll.
+      reposition = () => {
+        const range = easyMarkerRangeRef.current;
+        if (!range) return;
+        const rect = range.getBoundingClientRect();
+        setTextSelection((current) => current ? { ...current, rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom } } : undefined);
+      };
+      document.addEventListener("scroll", reposition, true);
+      window.addEventListener("resize", reposition);
     } catch { /* jsdom/unsupported environment */ }
     return () => {
+      if (reposition) {
+        document.removeEventListener("scroll", reposition, true);
+        window.removeEventListener("resize", reposition);
+      }
       try { easyMarkerRef.current?.destroy(); } catch { /* already gone */ }
       easyMarkerRef.current = undefined;
+      easyMarkerRangeRef.current = undefined;
     };
   }, [mobileViewport, mode]);
+  easyMarkerStatusHandler.current = (status) => {
+    const marker = easyMarkerRef.current;
+    if (!marker) return;
+    if (status === "none") {
+      easyMarkerRangeRef.current = undefined;
+      setTextSelection(undefined);
+      return;
+    }
+    if (status !== "finish") return;
+    // Undocumented but stable internals: TextNode wrappers of both ends.
+    const ends = marker as unknown as { start?: { node: Node; offset: number }; end?: { node: Node; offset: number } };
+    if (!ends.start || !ends.end) return;
+    const range = rangeFromSelectionContent({ anchorNode: ends.start.node, anchorOffset: ends.start.offset, focusNode: ends.end.node, focusOffset: ends.end.offset });
+    easyMarkerRangeRef.current = range;
+    const ancestor = range.commonAncestorContainer;
+    const selectionElement = ancestor instanceof Element ? ancestor : ancestor.parentElement;
+    const selectedChapter = selectionElement?.closest<HTMLElement>("[data-book-chapter-id]");
+    const root = selectedChapter?.querySelector<HTMLElement>("[data-speech-content]") ?? chapterRoot();
+    const anchor = root && textAnchorFromRange(root, range, 1_200);
+    if (!anchor) { setTextSelection(undefined); return; }
+    const rect = range.getBoundingClientRect();
+    setTextSelection({
+      chapterId: selectedChapter?.dataset.bookChapterId ?? activeChapterId,
+      text: anchor.quote,
+      anchor,
+      rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
+    });
+  };
   const loadPublicPage = useCallback(async (cursor: string | null, signal: AbortSignal) => {
     const page = await loadPublicBookAnnotations(datasetId + ":" + itemId, currentUserId ?? null, { afterId: cursor, signal });
     return { items: page.notes, nextCursor: page.nextCursor };
@@ -1027,36 +1069,12 @@ export function BookReader({
     revealElement(target);
   }
 
-  // Touch platforms draw a copy/share menu over the selection and above the
-  // page. Re-applying the range programmatically keeps that menu away; events
-  // from our own re-application are ignored so the toolbar never flickers.
-  const menuSuppressorRef = useRef<NativeMenuSuppressor | undefined>(undefined);
-  menuSuppressorRef.current ??= createNativeMenuSuppressor({
-    selection: () => window.getSelection(),
-    schedule: (task, delay) => window.setTimeout(task, delay),
-  });
-  const menuSuppressor = menuSuppressorRef.current;
-  const suppressArmTimer = useRef<number | undefined>(undefined);
-  const armMenuSuppression = useCallback((): void => {
-    if (navigator.maxTouchPoints === 0) return;
-    window.clearTimeout(suppressArmTimer.current);
-    suppressArmTimer.current = window.setTimeout(() => menuSuppressor.arm(), 300);
-  }, []);
-
-  const cancelMenuSuppression = useCallback((): void => {
-    window.clearTimeout(suppressArmTimer.current);
-  }, []);
-
   const captureTextSelection = useCallback((): void => {
     if (readerOverlayOpen) return;
-    // Selection events caused by our own remove/re-add round trip must not
-    // collapse the captured state or re-trigger the suppression.
-    if (menuSuppressor.busy) return;
     if (document.activeElement?.closest(".book-selection-tools")) return;
     const selection = window.getSelection();
     if (!selection || selection.isCollapsed || !selection.rangeCount) {
       setTextSelection(undefined);
-      cancelMenuSuppression();
       return;
     }
     const range = selection.getRangeAt(0);
@@ -1075,8 +1093,7 @@ export function BookReader({
       anchor,
       rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
     });
-    armMenuSuppression();
-  }, [activeChapterId, armMenuSuppression, cancelMenuSuppression, chapterRoot, menuSuppressor, readerOverlayOpen]);
+  }, [activeChapterId, chapterRoot, readerOverlayOpen]);
 
   useEffect(() => {
     const onContextMenu = (event: MouseEvent) => {
@@ -1095,7 +1112,6 @@ export function BookReader({
     document.addEventListener("scroll", reposition, true);
     window.addEventListener("resize", reposition);
     return () => {
-      window.clearTimeout(suppressArmTimer.current);
       document.removeEventListener("selectionchange", captureTextSelection);
       document.removeEventListener("contextmenu", onContextMenu);
       document.removeEventListener("scroll", reposition, true);
@@ -1109,6 +1125,8 @@ export function BookReader({
 
   function clearSelection(): void {
     window.getSelection()?.removeAllRanges();
+    // Dismiss the self-drawn cursors/mask too when a marker selection is up.
+    try { easyMarkerRef.current?.reset(); } catch { /* not initialized */ }
     setTextSelection(undefined);
     setThoughtSelection(undefined);
   }
@@ -1217,39 +1235,6 @@ export function BookReader({
     return backward.collapsed ? forward : backward;
   }
 
-  function rootForRange(range: Range): HTMLElement | null {
-    const ancestor = range.commonAncestorContainer;
-    const element = ancestor instanceof Element ? ancestor : ancestor.parentElement;
-    return element?.closest<HTMLElement>("[data-book-chapter-id]")?.querySelector<HTMLElement>("[data-speech-content]") ?? chapterRoot();
-  }
-
-  async function underlineFromEasyMarker(selection: SelectionContent): Promise<void> {
-    if (!currentUserId) { setReaderNotice("请先登录后再划线"); return; }
-    if (annotationSaving) { setReaderNotice("上一次操作还没结束，请稍候"); return; }
-    const range = rangeFromSelectionContent(selection);
-    const root = rootForRange(range);
-    const anchor = root ? textAnchorFromRange(root, range, 1200) : null;
-    if (!anchor) { setReaderNotice("没能定位到选中的文字，请重新选择"); return; }
-    setReaderNotice("已划线");
-    setAnnotationSaving(true);
-    try {
-      await annotations.create(anchor);
-    } catch (reason) {
-      setReaderNotice(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setAnnotationSaving(false);
-    }
-  }
-
-  async function copyFromEasyMarker(selection: SelectionContent): Promise<void> {
-    const text = rangeFromSelectionContent(selection).toString();
-    try {
-      await navigator.clipboard.writeText(text);
-      setReaderNotice("已复制");
-    } catch {
-      setReaderNotice("复制失败，请重试");
-    }
-  }
 
   async function underlineSelection(): Promise<void> {
     // Never fail silently: a reader who taps and sees nothing cannot report it.
@@ -1601,7 +1586,7 @@ export function BookReader({
       else if (readerTapRef.current) readerTapRef.current.canHideChrome = false;
     }} onKeyUp={captureTextSelection} className="book-scroll-surface h-[calc(100%-48px)] overflow-y-auto">
       <main className="mx-auto max-w-[920px] px-0 py-0 md:px-5 md:py-8">
-        <article className={`relative min-h-full border-0 px-6 pb-32 pt-4 shadow-none sm:px-12 md:min-h-[calc(100vh-96px)] md:border-x md:px-20 md:py-20 md:shadow-[0_16px_50px_rgba(32,32,28,.10)] ${pageClass} ${paperTexture ? "book-page-texture" : ""} ${isDark ? "md:border-[#2d312e]" : "md:border-[#ddddd6]"}`} style={{ fontSize: `${fontSize}px`, lineHeight: 2.05 }}>
+        <article ref={contentRef} className={`relative min-h-full border-0 px-6 pb-32 pt-4 shadow-none sm:px-12 md:min-h-[calc(100vh-96px)] md:border-x md:px-20 md:py-20 md:shadow-[0_16px_50px_rgba(32,32,28,.10)] ${pageClass} ${paperTexture ? "book-page-texture" : ""} ${isDark ? "md:border-[#2d312e]" : "md:border-[#ddddd6]"}`} style={{ fontSize: `${fontSize}px`, lineHeight: 2.05 }}>
           <div className="mx-auto max-w-[730px]">{error && <p className="border-l-4 border-red bg-red/5 px-4 py-3 text-sm text-red">{error}</p>}<>{loadChapter ? <ContinuousBookContent key={`${datasetId}:${itemId}:${currentUserId ?? "guest"}`} ref={continuousRef} chapters={chapters} initialChapterId={activeChapterId} loadChapter={loadChapter} scrollRef={scrollRef} onPosition={continuousPosition} onReady={continuousContentReady} /> : <div data-speech-content>{children}</div>}</></div>
         </article>
       </main>
