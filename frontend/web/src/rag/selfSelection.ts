@@ -25,6 +25,8 @@ export interface SelfSelectionEvents {
 
 export interface SelfSelectionController {
   hasSelection(): boolean;
+  /** True from long-press fire until the selection is dismissed. */
+  isActive(): boolean;
   /** Range of the current selection, or null. */
   getRange(): Range | null;
   /** Dismiss the selection (layers, handles, state). */
@@ -59,23 +61,40 @@ export function createSelfSelection(
   const doc = content.ownerDocument;
   const layer = doc.createElement("div");
   layer.setAttribute("data-self-selection-layer", "");
-  // Zero-sized box on purpose: children render via overflow:visible, and a
+  // Zero-sized boxes on purpose: children render via overflow:visible, and a
   // full-article-height overlay trips ArkWeb's compositor (grey tiles,
-  // duplicated text).
-  Object.assign(layer.style, {
+  // duplicated text). Two stacking layers, like native iOS selection:
+  // highlight bands paint UNDER the glyphs (z0), handles paint ABOVE (z2),
+  // with the content children lifted to z1.
+  const highlightLayer = doc.createElement("div");
+  highlightLayer.setAttribute("data-self-selection-layer", "");
+  Object.assign(highlightLayer.style, {
     position: "absolute", left: "0", top: "0", width: "0", height: "0",
-    pointerEvents: "none", zIndex: "30", overflow: "visible",
+    pointerEvents: "none", zIndex: "0", overflow: "visible",
+  } as CSSStyleDeclaration);
+  const uiLayer = doc.createElement("div");
+  Object.assign(uiLayer.style, {
+    position: "absolute", left: "0", top: "0", width: "0", height: "0",
+    pointerEvents: "none", zIndex: "2", overflow: "visible",
   } as CSSStyleDeclaration);
   const highlight = doc.createElement("div");
   Object.assign(highlight.style, { position: "absolute", left: "0", top: "0", width: "0", height: "0" } as CSSStyleDeclaration);
   const handleStart = createHandle();
   const handleEnd = createHandle();
-  layer.append(highlight, handleStart, handleEnd);
+  uiLayer.append(handleStart, handleEnd);
+  highlightLayer.append(highlight);
 
   const previousUserSelect = content.style.userSelect;
   content.style.userSelect = "none";
   content.style.webkitUserSelect = "none";
-  content.appendChild(layer);
+  const adjustedChildren: Array<{ element: HTMLElement; position: string; zIndex: string }> = [];
+  for (const child of Array.from(content.children)) {
+    if (!(child instanceof HTMLElement)) continue;
+    adjustedChildren.push({ element: child, position: child.style.position, zIndex: child.style.zIndex });
+    child.style.position = "relative";
+    child.style.zIndex = "1";
+  }
+  content.append(highlightLayer, uiLayer);
 
   let state: "idle" | "manipulating" | "selected" = "idle";
   let anchor: CaretPoint | null = null;
@@ -141,6 +160,32 @@ export function createSelfSelection(
 
   /** Expand a collapsed caret to the word under it, like the browser does. */
   function wordAt(caret: CaretPoint): { start: CaretPoint; end: CaretPoint } {
+    // Selection.modify() uses the engine's own word dictionary (Blink/WebKit
+    // carry proper CJK segmentation, Intl.Segmenter on Chromium does not).
+    // A transient collapsed selection is extended and read back within one
+    // synchronous block, so no native UI ever gets a chance to appear.
+    const selection = window.getSelection();
+    if (selection && typeof selection.modify === "function") {
+      try {
+        const base = doc.createRange();
+        base.setStart(caret.node, caret.offset);
+        base.setEnd(caret.node, caret.offset);
+        selection.removeAllRanges();
+        selection.addRange(base);
+        selection.modify("extend", "backward", "word");
+        const startNode = selection.focusNode;
+        const startOffset = selection.focusOffset;
+        selection.removeAllRanges();
+        selection.addRange(base);
+        selection.modify("extend", "forward", "word");
+        const endNode = selection.focusNode;
+        const endOffset = selection.focusOffset;
+        selection.removeAllRanges();
+        if (startNode instanceof Text && endNode instanceof Text && content.contains(startNode) && content.contains(endNode)) {
+          return { start: { node: startNode, offset: startOffset }, end: { node: endNode, offset: endOffset } };
+        }
+      } catch { /* fall through to Intl.Segmenter */ }
+    }
     const text = caret.node.data;
     let start = caret.offset;
     let end = Math.min(caret.offset + 1, text.length);
@@ -432,6 +477,7 @@ export function createSelfSelection(
 
   return {
     hasSelection: () => state === "selected",
+    isActive: () => state !== "idle",
     getRange: () => (state === "selected" ? buildRange() : null),
     clear,
     destroy: () => {
@@ -442,7 +488,12 @@ export function createSelfSelection(
       content.removeEventListener("contextmenu", onContextMenu);
       window.clearTimeout(longPressTimer);
       stopEdgeScroll();
-      layer.remove();
+      highlightLayer.remove();
+      uiLayer.remove();
+      for (const { element, position, zIndex } of adjustedChildren) {
+        element.style.position = position;
+        element.style.zIndex = zIndex;
+      }
       content.style.userSelect = previousUserSelect;
       content.style.webkitUserSelect = "";
     },

@@ -1058,9 +1058,10 @@ export function BookReader({
 
   const captureTextSelection = useCallback((): void => {
     if (readerOverlayOpen) return;
-    // While the self-drawn layer owns the selection, native selectionchange
-    // events (always empty here) must not clear the toolbar state.
-    if (selfSelectionRef.current?.hasSelection()) return;
+    // While the self-drawn layer owns the selection (or a gesture is running),
+    // native selectionchange events (always empty here) must not clear the
+    // toolbar state.
+    if (selfSelectionRef.current?.isActive()) return;
     if (document.activeElement?.closest(".book-selection-tools")) return;
     const selection = window.getSelection();
     if (!selection || selection.isCollapsed || !selection.rangeCount) {

@@ -58,6 +58,30 @@ describe("selfSelection", () => {
       return range;
     };
     patchRangeRects([]);
+    // jsdom Selection lacks modify(); emulate the engine's word movement
+    // (Blink moves focus to the previous/next word boundary, keeping anchor).
+    const selection = window.getSelection()!;
+    (selection as Selection & { modify?: unknown }).modify = (
+      _axis: string, direction: string, granularity: string,
+    ) => {
+      if (granularity !== "word" || !selection.anchorNode) return;
+      const data = (selection.anchorNode as Text).data;
+      const base = selection.anchorOffset;
+      const isWordChar = (ch: string | undefined) => ch !== undefined && /[A-Za-z0-9]/.test(ch);
+      let target = base;
+      if (direction === "backward") {
+        if (base > 0 && isWordChar(data[base - 1])) { let i = base; while (i > 0 && isWordChar(data[i - 1])) i--; target = i; }
+        else { let i = base; while (i > 0 && !isWordChar(data[i - 1])) i--; while (i > 0 && isWordChar(data[i - 1])) i--; target = i; }
+      } else {
+        if (isWordChar(data[base])) { let i = base; while (i < data.length && isWordChar(data[i])) i++; target = i; }
+        else { let i = base; while (i < data.length && !isWordChar(data[i])) i++; while (i < data.length && isWordChar(data[i])) i++; target = i; }
+      }
+      const range = document.createRange();
+      if (direction === "backward") { range.setStart(selection.anchorNode, base); range.setEnd(selection.anchorNode, target); }
+      else { range.setStart(selection.anchorNode, base); range.setEnd(selection.anchorNode, target); }
+      selection.removeAllRanges();
+      selection.addRange(range);
+    };
   });
 
   afterEach(() => {
