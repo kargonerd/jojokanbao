@@ -85,6 +85,10 @@ export function createSelfSelection(
   let touchStartPoint: TouchPoint | null = null;
   let lastTouchPoint: TouchPoint | null = null;
   let touchStartTime = 0;
+  // Word boundaries of the long-press gesture: dragging extends from these
+  // edges, matching the browser's long-press-selects-a-word behaviour.
+  let wordStart: CaretPoint | null = null;
+  let wordEnd: CaretPoint | null = null;
   let edgeScrollTimer: number | undefined;
 
   const moved = (point: TouchPoint): boolean => {
@@ -123,6 +127,33 @@ export function createSelfSelection(
       }
     }
     return null;
+  }
+
+  function compareCarets(left: CaretPoint, right: CaretPoint): number {
+    const a = doc.createRange();
+    a.setStart(left.node, left.offset);
+    a.setEnd(left.node, left.offset);
+    const b = doc.createRange();
+    b.setStart(right.node, right.offset);
+    b.setEnd(right.node, right.offset);
+    return a.compareBoundaryPoints(Range.START_TO_START, b);
+  }
+
+  /** Expand a collapsed caret to the word under it, like the browser does. */
+  function wordAt(caret: CaretPoint): { start: CaretPoint; end: CaretPoint } {
+    const text = caret.node.data;
+    let start = caret.offset;
+    let end = Math.min(caret.offset + 1, text.length);
+    try {
+      const lang = doc.documentElement?.lang || "zh";
+      const segmenter = new Intl.Segmenter(lang, { granularity: "word" });
+      for (const segment of segmenter.segment(text)) {
+        const from = segment.index;
+        const to = from + segment.segment.length;
+        if (caret.offset >= from && caret.offset < to) { start = from; end = to; break; }
+      }
+    } catch { /* Intl.Segmenter unavailable: single character */ }
+    return { start: { node: caret.node, offset: start }, end: { node: caret.node, offset: end } };
   }
 
   function buildRange(): Range | null {
@@ -235,6 +266,7 @@ export function createSelfSelection(
       const caret = caretAt(lastTouchPoint);
       if (caret) {
         if (manipulating === "handle-start") anchor = caret;
+        else if (manipulating === "gesture") extendGesture(caret);
         else focus = caret;
       }
       draw();
@@ -254,8 +286,11 @@ export function createSelfSelection(
     if (kind === "gesture") {
       const caret = caretAt(point);
       if (!caret) { manipulating = null; return; }
-      anchor = caret;
-      focus = caret;
+      const word = wordAt(caret);
+      anchor = word.start;
+      focus = word.end;
+      wordStart = word.start;
+      wordEnd = word.end;
       // A fresh gesture replaces whatever selection was up before.
       events.onClear?.();
       if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") navigator.vibrate(10);
@@ -265,11 +300,21 @@ export function createSelfSelection(
     events.onDrag?.(buildRange());
   }
 
+  /** Dragging during a gesture extends the word selection outward. */
+  function extendGesture(caret: CaretPoint): void {
+    if (!wordStart || !wordEnd) return;
+    if (compareCarets(caret, wordStart) <= 0) anchor = caret;
+    else if (compareCarets(caret, wordEnd) >= 0) focus = caret;
+    // Inside the original word: keep the word selection untouched.
+  }
+
   function updateFocus(point: TouchPoint): void {
     const caret = caretAt(point);
     if (caret) {
-      // Dragging the start handle moves the anchor; anything else moves the end.
+      // Dragging the start handle moves the anchor; anything else moves the
+      // end. Gestures extend from the word boundaries.
       if (manipulating === "handle-start") anchor = caret;
+      else if (manipulating === "gesture") extendGesture(caret);
       else focus = caret;
     }
     lastTouchPoint = point;
@@ -365,6 +410,8 @@ export function createSelfSelection(
     state = "idle";
     anchor = null;
     focus = null;
+    wordStart = null;
+    wordEnd = null;
     manipulating = null;
     touchStartPoint = null;
     highlight.replaceChildren();
