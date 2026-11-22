@@ -96,11 +96,18 @@ interface TouchPoint {
 
 type ManipulatingKind = "gesture" | "handle-start" | "handle-end";
 
+export interface SelfSelectionOptions {
+  /** Reading axis of the scroller: vertical (scroll mode) or horizontal (paged mode). */
+  axis?: "vertical" | "horizontal";
+}
+
 export function createSelfSelection(
   content: HTMLElement,
   scroller: HTMLElement,
   events: SelfSelectionEvents,
+  options: SelfSelectionOptions = {},
 ): SelfSelectionController {
+  const axis = options.axis ?? "vertical";
   const doc = content.ownerDocument;
   const layer = doc.createElement("div");
   layer.setAttribute("data-self-selection-layer", "");
@@ -131,12 +138,20 @@ export function createSelfSelection(
   content.style.userSelect = "none";
   content.style.webkitUserSelect = "none";
   const adjustedChildren: Array<{ element: HTMLElement; position: string; zIndex: string }> = [];
-  for (const child of Array.from(content.children)) {
-    if (!(child instanceof HTMLElement)) continue;
+  // Lift every real box to z1 so the z0 highlight paints under the glyphs.
+  // display:contents wrappers have no box to lift — descend into them
+  // (paged mode wraps chapters in one for the speech pipeline).
+  const liftChild = (child: Element, depth: number): void => {
+    if (!(child instanceof HTMLElement) || depth > 4) return;
+    if (getComputedStyle(child).display === "contents") {
+      for (const grandChild of Array.from(child.children)) liftChild(grandChild, depth + 1);
+      return;
+    }
     adjustedChildren.push({ element: child, position: child.style.position, zIndex: child.style.zIndex });
     child.style.position = "relative";
     child.style.zIndex = "1";
-  }
+  };
+  for (const child of Array.from(content.children)) liftChild(child, 0);
   content.append(highlightLayer, uiLayer);
 
   let state: "idle" | "manipulating" | "selected" = "idle";
@@ -201,70 +216,7 @@ export function createSelfSelection(
     return a.compareBoundaryPoints(Range.START_TO_START, b);
   }
 
-  /** Expand a collapsed caret to the word under it, like the browser does. */
-  function wordAt(caret: CaretPoint): { start: CaretPoint; end: CaretPoint } {
-    // Chinese uses the bundled jieba dictionary: the engine's own word
-    // boundaries for CJK are character-level and cut words like 革命家 short.
-    const nearby = caret.node.data.slice(Math.max(0, caret.offset - 16), Math.min(caret.node.data.length, caret.offset + 16));
-    if (zhWordCutter && /[\u3400-\u9fff\uf900-\ufaff]/.test(nearby)) {
-      const cut = zhWordCutter(caret.node.data, caret.offset);
-      if (cut && cut.end > cut.start) {
-        return { start: { node: caret.node, offset: cut.start }, end: { node: caret.node, offset: cut.end } };
-      }
-    }
-    // Selection.modify() uses the engine's own word dictionary (Blink/WebKit
-    // carry proper CJK segmentation, Intl.Segmenter on Chromium does not).
-    // A transient collapsed selection is extended and read back within one
-    // synchronous block, so no native UI ever gets a chance to appear.
-    const selection = window.getSelection();
-    if (selection && typeof selection.modify === "function") {
-      // Chrome clamps Selection.modify on user-select:none content, so the
-      // content is made selectable for this synchronous block only — no frame
-      // can render while the temporary selection exists.
-      const previous = content.style.userSelect;
-      const previousWebkit = content.style.webkitUserSelect;
-      content.style.userSelect = "";
-      content.style.webkitUserSelect = "";
-      try {
-        const base = doc.createRange();
-        base.setStart(caret.node, caret.offset);
-        base.setEnd(caret.node, caret.offset);
-        selection.removeAllRanges();
-        selection.addRange(base);
-        selection.modify("extend", "backward", "word");
-        const startNode = selection.focusNode;
-        const startOffset = selection.focusOffset;
-        selection.removeAllRanges();
-        selection.addRange(base);
-        selection.modify("extend", "forward", "word");
-        const endNode = selection.focusNode;
-        const endOffset = selection.focusOffset;
-        if (selection.isCollapsed) throw new Error("modify clamped by user-select");
-        if (startNode instanceof Text && endNode instanceof Text && content.contains(startNode) && content.contains(endNode)) {
-          return { start: { node: startNode, offset: startOffset }, end: { node: endNode, offset: endOffset } };
-        }
-      } catch {
-        // fall through to Intl.Segmenter
-      } finally {
-        content.style.userSelect = previous;
-        content.style.webkitUserSelect = previousWebkit;
-        selection.removeAllRanges();
-      }
-    }
-    const text = caret.node.data;
-    let start = caret.offset;
-    let end = Math.min(caret.offset + 1, text.length);
-    try {
-      const lang = doc.documentElement?.lang || "zh";
-      const segmenter = new Intl.Segmenter(lang, { granularity: "word" });
-      for (const segment of segmenter.segment(text)) {
-        const from = segment.index;
-        const to = from + segment.segment.length;
-        if (caret.offset >= from && caret.offset < to) { start = from; end = to; break; }
-      }
-    } catch { /* Intl.Segmenter unavailable: single character */ }
-    return { start: { node: caret.node, offset: start }, end: { node: caret.node, offset: end } };
-  }
+  const wordAt = (caret: CaretPoint): { start: CaretPoint; end: CaretPoint } => expandToWord(doc, content, caret);
 
   function buildRange(): Range | null {
     if (!anchor || !focus) return null;
@@ -286,7 +238,7 @@ export function createSelfSelection(
     return range.collapsed ? null : range;
   }
 
-  function contentRelativeRect(rect: DOMRect): { left: number; top: number; width: number; height: number } {
+  function contentRelativeRect(rect: { left: number; top: number; width: number; height: number }): { left: number; top: number; width: number; height: number } {
     const base = content.getBoundingClientRect();
     return { left: rect.left - base.left, top: rect.top - base.top, width: rect.width, height: rect.height };
   }
@@ -309,33 +261,40 @@ export function createSelfSelection(
     const raw = Array.from(range.getClientRects()).filter((rect) => rect.width > 1 && rect.height > 1);
     // Merge fragments on the same line: getClientRects can emit overlapping
     // rects per line, and translucent fills would paint the overlap darker.
-    const rects: DOMRect[] = [];
+    // Plain objects: on Android Chrome the rects are DOMRectReadOnly and
+    // assigning to them throws.
+    const rects: Array<{ left: number; top: number; width: number; height: number }> = [];
     for (const rect of raw) {
       const merged = rects.find((band) => Math.abs(band.top - rect.top) < 4 && Math.abs(band.height - rect.height) < 8);
-      if (!merged) { rects.push(rect); continue; }
+      if (!merged) { rects.push({ left: rect.left, top: rect.top, width: rect.width, height: rect.height }); continue; }
       const left = Math.min(merged.left, rect.left);
       const right = Math.max(merged.left + merged.width, rect.left + rect.width);
       const top = Math.min(merged.top, rect.top);
       const bottom = Math.max(merged.top + merged.height, rect.top + rect.height);
-      Object.assign(merged, { left, top, width: right - left, height: bottom - top, right, bottom });
+      Object.assign(merged, { left, top, width: right - left, height: bottom - top });
     }
-    for (const rect of rects) {
-      const band = doc.createElement("div");
-      const { left, top, width, height } = contentRelativeRect(rect);
-      Object.assign(band.style, {
-        position: "absolute", left: `${left}px`, top: `${top}px`,
-        width: `${width}px`, height: `${height}px`,
-        background: "rgba(230,197,197,.55)",
-      } as CSSStyleDeclaration);
-      highlight.appendChild(band);
+    try {
+      for (const rect of rects) {
+        const band = doc.createElement("div");
+        const { left, top, width, height } = contentRelativeRect(rect);
+        Object.assign(band.style, {
+          position: "absolute", left: `${left}px`, top: `${top}px`,
+          width: `${width}px`, height: `${height}px`,
+          background: "rgba(230,197,197,.55)",
+        } as CSSStyleDeclaration);
+        highlight.appendChild(band);
+      }
+      const first = rects[0];
+      const last = rects[rects.length - 1];
+      if (first) placeHandle(handleStart, first, "start");
+      if (last) placeHandle(handleEnd, last, "end");
+    } catch (error) {
+      (window as unknown as { __selDebug?: string[] }).__selDebug?.push(`DRAW ERROR: ${error instanceof Error ? error.message : String(error)}`);
+      throw error;
     }
-    const first = rects[0];
-    const last = rects[rects.length - 1];
-    if (first) placeHandle(handleStart, first, "start");
-    if (last) placeHandle(handleEnd, last, "end");
   }
 
-  function placeHandle(handle: HTMLDivElement, rect: DOMRect, kind: "start" | "end"): void {
+  function placeHandle(handle: HTMLDivElement, rect: { left: number; top: number; width: number; height: number }, kind: "start" | "end"): void {
     const { left, top, height } = contentRelativeRect(rect);
     const bar = handle.children[0] as HTMLElement;
     const dot = handle.children[1] as HTMLElement;
@@ -367,12 +326,22 @@ export function createSelfSelection(
     edgeScrollTimer = window.setInterval(() => {
       if (!lastTouchPoint) return;
       const bounds = scroller.getBoundingClientRect();
-      const distance = bounds.bottom - EDGE_SCROLL_ZONE - lastTouchPoint.y;
+      let distance: number;
       let speed = 0;
-      if (distance < 0) speed = Math.min(EDGE_SCROLL_MAX_SPEED, Math.ceil(-distance / 6) + 2);
-      else if (lastTouchPoint.y - bounds.top < EDGE_SCROLL_ZONE) speed = -Math.min(EDGE_SCROLL_MAX_SPEED, Math.ceil((lastTouchPoint.y - bounds.top) / 6) + 2);
-      if (speed === 0) { stopEdgeScroll(); return; }
-      scroller.scrollTop += speed;
+      if (axis === "horizontal") {
+        // Paged mode: the leading edge turns to the next/previous page.
+        distance = bounds.right - EDGE_SCROLL_ZONE - lastTouchPoint.x;
+        if (distance < 0) speed = Math.min(EDGE_SCROLL_MAX_SPEED, Math.ceil(-distance / 6) + 2);
+        else if (lastTouchPoint.x - bounds.left < EDGE_SCROLL_ZONE) speed = -Math.min(EDGE_SCROLL_MAX_SPEED, Math.ceil((lastTouchPoint.x - bounds.left) / 6) + 2);
+        if (speed === 0) { stopEdgeScroll(); return; }
+        scroller.scrollLeft += speed;
+      } else {
+        distance = bounds.bottom - EDGE_SCROLL_ZONE - lastTouchPoint.y;
+        if (distance < 0) speed = Math.min(EDGE_SCROLL_MAX_SPEED, Math.ceil(-distance / 6) + 2);
+        else if (lastTouchPoint.y - bounds.top < EDGE_SCROLL_ZONE) speed = -Math.min(EDGE_SCROLL_MAX_SPEED, Math.ceil((lastTouchPoint.y - bounds.top) / 6) + 2);
+        if (speed === 0) { stopEdgeScroll(); return; }
+        scroller.scrollTop += speed;
+      }
       const caret = caretAt(lastTouchPoint);
       if (caret) {
         if (manipulating === "handle-start") anchor = caret;
@@ -386,7 +355,10 @@ export function createSelfSelection(
 
   function trackEdgeScroll(point: TouchPoint): void {
     const bounds = scroller.getBoundingClientRect();
-    if (point.y > bounds.bottom - EDGE_SCROLL_ZONE || point.y - bounds.top < EDGE_SCROLL_ZONE) startEdgeScroll();
+    const nearEdge = axis === "horizontal"
+      ? point.x > bounds.right - EDGE_SCROLL_ZONE || point.x - bounds.left < EDGE_SCROLL_ZONE
+      : point.y > bounds.bottom - EDGE_SCROLL_ZONE || point.y - bounds.top < EDGE_SCROLL_ZONE;
+    if (nearEdge) startEdgeScroll();
     else stopEdgeScroll();
   }
 
@@ -563,4 +535,102 @@ export function createSelfSelection(
       content.style.webkitUserSelect = "";
     },
   };
+}
+
+/** Expand a collapsed caret to the word under it, like the browser does. */
+function expandToWord(doc: Document, content: HTMLElement, caret: CaretPoint): { start: CaretPoint; end: CaretPoint } {
+  // Chinese uses the bundled jieba dictionary: the engine's own word
+  // boundaries for CJK are character-level and cut words like 革命家 short.
+  const nearby = caret.node.data.slice(Math.max(0, caret.offset - 16), Math.min(caret.node.data.length, caret.offset + 16));
+  if (zhWordCutter && /[\u3400-\u9fff\uf900-\ufaff]/.test(nearby)) {
+    const cut = zhWordCutter(caret.node.data, caret.offset);
+    if (cut && cut.end > cut.start) {
+      return { start: { node: caret.node, offset: cut.start }, end: { node: caret.node, offset: cut.end } };
+    }
+  }
+  // Selection.modify() uses the engine's own word dictionary (Blink/WebKit
+  // carry proper CJK segmentation, Intl.Segmenter on Chromium does not).
+  // A transient collapsed selection is extended and read back within one
+  // synchronous block, so no native UI ever gets a chance to appear.
+  const selection = window.getSelection();
+  if (selection && typeof selection.modify === "function") {
+    // Chrome clamps Selection.modify on user-select:none content, so the
+    // content is made selectable for this synchronous block only — no frame
+    // can render while the temporary selection exists.
+    const previous = content.style.userSelect;
+    const previousWebkit = content.style.webkitUserSelect;
+    content.style.userSelect = "";
+    content.style.webkitUserSelect = "";
+    try {
+      const base = doc.createRange();
+      base.setStart(caret.node, caret.offset);
+      base.setEnd(caret.node, caret.offset);
+      selection.removeAllRanges();
+      selection.addRange(base);
+      selection.modify("extend", "backward", "word");
+      const startNode = selection.focusNode;
+      const startOffset = selection.focusOffset;
+      selection.removeAllRanges();
+      selection.addRange(base);
+      selection.modify("extend", "forward", "word");
+      const endNode = selection.focusNode;
+      const endOffset = selection.focusOffset;
+      if (selection.isCollapsed) throw new Error("modify clamped by user-select");
+      if (startNode instanceof Text && endNode instanceof Text && content.contains(startNode) && content.contains(endNode)) {
+        return { start: { node: startNode, offset: startOffset }, end: { node: endNode, offset: endOffset } };
+      }
+    } catch {
+      // fall through to Intl.Segmenter
+    } finally {
+      content.style.userSelect = previous;
+      content.style.webkitUserSelect = previousWebkit;
+      selection.removeAllRanges();
+    }
+  }
+  const text = caret.node.data;
+  let start = caret.offset;
+  let end = Math.min(caret.offset + 1, text.length);
+  try {
+    const lang = doc.documentElement?.lang || "zh";
+    const segmenter = new Intl.Segmenter(lang, { granularity: "word" });
+    for (const segment of segmenter.segment(text)) {
+      const from = segment.index;
+      const to = from + segment.segment.length;
+      if (caret.offset >= from && caret.offset < to) { start = from; end = to; break; }
+    }
+  } catch { /* Intl.Segmenter unavailable: single character */ }
+  return { start: { node: caret.node, offset: start }, end: { node: caret.node, offset: end } };
+}
+
+/** Word range at a viewport point — used for desktop double-click selection. */
+export function wordRangeAtPoint(content: HTMLElement, x: number, y: number): Range | null {
+  const doc = content.ownerDocument;
+  const finder = doc as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null };
+  let caret: CaretPoint | null = null;
+  for (const dy of CARET_PROBE_OFFSETS) {
+    const range = finder.caretRangeFromPoint?.(x, y + dy);
+    const node = range?.startContainer;
+    if (range && node instanceof Text && content.contains(node)) {
+      caret = { node, offset: range.startOffset };
+      break;
+    }
+  }
+  if (!caret) return null;
+  const word = expandToWord(doc, content, caret);
+  const probe = doc.createRange();
+  probe.setStart(word.start.node, word.start.offset);
+  probe.setEnd(word.start.node, word.start.offset);
+  const other = doc.createRange();
+  other.setStart(word.end.node, word.end.offset);
+  other.setEnd(word.end.node, word.end.offset);
+  const forward = probe.compareBoundaryPoints(Range.START_TO_START, other) <= 0;
+  const range = doc.createRange();
+  if (forward) {
+    range.setStart(word.start.node, word.start.offset);
+    range.setEnd(word.end.node, word.end.offset);
+  } else {
+    range.setStart(word.end.node, word.end.offset);
+    range.setEnd(word.start.node, word.start.offset);
+  }
+  return range.collapsed ? null : range;
 }

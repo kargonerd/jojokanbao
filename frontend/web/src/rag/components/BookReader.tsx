@@ -12,7 +12,7 @@ import {
 } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { analytics } from "@jojo/analytics";
-import { createSelfSelection, prefetchZhWordDictionary, type SelfSelectionController } from "../../rag/selfSelection";
+import { createSelfSelection, prefetchZhWordDictionary, wordRangeAtPoint, type SelfSelectionController } from "../../rag/selfSelection";
 import { IoBookOutline, IoCopyOutline, IoCreateOutline, IoDownloadOutline, IoFlagOutline, IoListOutline, IoRadioButtonOnOutline, IoSearchOutline, IoSparklesOutline, IoTextOutline } from "react-icons/io5";
 import { bookProgressPercent, estimatedReadingMinutes, formatReadingTime, type SpeechLocation } from "@jojo/content";
 import { createSpeechReader, SPEECH_EXCLUDED_ELEMENTS } from "@jojo/content/speech-dom";
@@ -331,19 +331,22 @@ export function BookReader({
   const selfSelectionRef = useRef<SelfSelectionController | undefined>(undefined);
   const selfSelectionRangeRef = useRef<Range | undefined>(undefined);
   const selfSelectionFinishHandler = useRef<(range: Range) => void>(() => {});
+  // Set whenever the engine dismisses a selection: the click that follows a
+  // dismiss-tap must not turn the page in paged mode.
+  const selfSelectionDismissedAtRef = useRef(0);
 
   useEffect(() => {
-    if (!(mobileViewport && mode === "scroll")) return;
-    const content = contentRef.current;
-    const scroller = scrollRef.current;
+    if (!mobileViewport) return;
+    const paged = mode === "paged";
+    const content = paged ? flowRef.current : contentRef.current;
+    const scroller = paged ? flowRef.current : scrollRef.current;
     if (!content || !scroller || selfSelectionRef.current) return;
     let reposition: (() => void) | undefined;
-    // Warm the jieba dictionary well before the first long-press.
-    const dictionaryWarmup = window.setTimeout(() => { void prefetchZhWordDictionary(); }, 1_500);
     try {
       const controller = createSelfSelection(content, scroller, {
         onClear: () => {
           selfSelectionRangeRef.current = undefined;
+          selfSelectionDismissedAtRef.current = Date.now();
           setTextSelection(undefined);
         },
         onDrag: (range) => {
@@ -353,7 +356,7 @@ export function BookReader({
           selfSelectionRangeRef.current = range;
           selfSelectionFinishHandler.current(range);
         },
-      });
+      }, { axis: paged ? "horizontal" : "vertical" });
       selfSelectionRef.current = controller;
       // The popover is position: fixed, so follow the live selection on scroll.
       reposition = () => {
@@ -370,7 +373,6 @@ export function BookReader({
         document.removeEventListener("scroll", reposition, true);
         window.removeEventListener("resize", reposition);
       }
-      window.clearTimeout(dictionaryWarmup);
       selfSelectionRef.current?.destroy();
       selfSelectionRef.current = undefined;
       selfSelectionRangeRef.current = undefined;
@@ -391,6 +393,33 @@ export function BookReader({
       rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
     });
   };
+  // The jieba dictionary serves every mode and device; desktop double-click
+  // upgrades its native word pick with it. Prefetch once, shortly after mount.
+  useEffect(() => {
+    const warmup = window.setTimeout(() => { void prefetchZhWordDictionary(); }, 1_500);
+    return () => window.clearTimeout(warmup);
+  }, []);
+
+  useEffect(() => {
+    const onDoubleClick = (event: MouseEvent): void => {
+      // Touch devices select through the self-drawn layer; this path is for
+      // mouse users, whose native double-click inherits the engine's weak CJK
+      // dictionary and gets the jieba boundaries instead.
+      if (mobileViewport) return;
+      const content = mode === "paged" ? flowRef.current : contentRef.current;
+      if (!content) return;
+      if (!(event.target instanceof Node) || !content.contains(event.target)) return;
+      const range = wordRangeAtPoint(content, event.clientX, event.clientY);
+      if (!range) return;
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      // captureTextSelection follows on selectionchange and opens the toolbar.
+    };
+    document.addEventListener("dblclick", onDoubleClick);
+    return () => document.removeEventListener("dblclick", onDoubleClick);
+  }, [mobileViewport, mode]);
+
   const loadPublicPage = useCallback(async (cursor: string | null, signal: AbortSignal) => {
     const page = await loadPublicBookAnnotations(datasetId + ":" + itemId, currentUserId ?? null, { afterId: cursor, signal });
     return { items: page.notes, nextCursor: page.nextCursor };
@@ -464,6 +493,10 @@ export function BookReader({
   const measurePages = useCallback(() => {
     const flow = flowRef.current;
     if (!flow || mode !== "paged" || swipeRef.current?.dragging) return;
+    // The self-drawn selection mutates flow DOM on every paint (highlight
+    // bands, handles) and drives scrollLeft itself while edge-following; a
+    // re-measure here would snap the flow back to the current page mid-gesture.
+    if (selfSelectionRef.current?.isActive()) return;
     const gap = Number.parseFloat(window.getComputedStyle(flow).columnGap) || 64;
     const columnStep = (flow.clientWidth + gap) / columnsPerSpread;
     const measuredPages = Math.max(1, Math.ceil((flow.scrollWidth + gap - 1) / columnStep));
@@ -672,6 +705,10 @@ export function BookReader({
   }, [activeChapterId, contentLoading, continuous, continuousReady, mode]);
 
   const goToPage = useCallback((page: number, behavior: ScrollBehavior = "smooth") => {
+    // While the self-drawn selection is live it drives flow.scrollLeft itself
+    // (edge auto page-follow); a page snap here would fight the gesture and
+    // wipe the toolbar state.
+    if (selfSelectionRef.current?.isActive()) return;
     const bounded = Math.max(0, Math.min(page, pageMetrics.spreads - 1));
     if (pageAnimationRef.current !== undefined) {
       window.cancelAnimationFrame(pageAnimationRef.current);
@@ -934,6 +971,8 @@ export function BookReader({
     trackReaderMovement(event.clientX, event.clientY);
     const swipe = swipeRef.current;
     if (!swipe || !flowRef.current) return;
+    // While the self-drawn layer is selecting, a drag never turns a page.
+    if (selfSelectionRef.current?.isActive()) { swipeRef.current = undefined; return; }
     const dx = event.clientX - swipe.x;
     const dy = event.clientY - swipe.y;
     if (!swipe.dragging) {
@@ -1032,7 +1071,8 @@ export function BookReader({
     if (!link) {
       if (mobileViewport && event.detail < 2 && !window.getSelection()?.toString()
         && !(event.target as Element).closest("a,button,input,textarea,select,label,[role='button'],[contenteditable='true']")
-        && !readerOverlayOpen && !textSelection) {
+        && !readerOverlayOpen && !textSelection
+        && Date.now() - selfSelectionDismissedAtRef.current >= 350) {
         // Keyboard/assistive clicks have no pointer position and toggle tools.
         if (mode === "paged" && (tap || event.detail > 0)) {
           const bounds = event.currentTarget.getBoundingClientRect();
