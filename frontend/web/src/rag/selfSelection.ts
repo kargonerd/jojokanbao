@@ -129,8 +129,8 @@ export function createSelfSelection(
   } as CSSStyleDeclaration);
   const highlight = doc.createElement("div");
   Object.assign(highlight.style, { position: "absolute", left: "0", top: "0", width: "0", height: "0" } as CSSStyleDeclaration);
-  const handleStart = createHandle();
-  const handleEnd = createHandle();
+  const handleStart = createHandle("start");
+  const handleEnd = createHandle("end");
   uiLayer.append(handleStart, handleEnd);
   highlightLayer.append(highlight);
 
@@ -173,10 +173,11 @@ export function createSelfSelection(
     return Math.abs(point.x - touchStartPoint.x) > MOVE_SLOP_PX || Math.abs(point.y - touchStartPoint.y) > MOVE_SLOP_PX;
   };
 
-  function createHandle(): HTMLDivElement {
-    // A solid teardrop icon — the same shape Android draws for its native
-    // selection handles (and WeChat Reading copies): tip touching the text
-    // edge, round body below. Both handles hang below their line.
+  function createHandle(kind: "start" | "end"): HTMLDivElement {
+    // The native Android selection handle: a circle whose top corner toward
+    // the selection is a square (two straight edges meeting at 90°) — the
+    // start handle squares its top-right corner, the end handle its top-left.
+    // Both hang below their line with the square corner touching the text.
     const handle = doc.createElement("div");
     handle.setAttribute("data-self-selection-handle", "");
     Object.assign(handle.style, {
@@ -184,14 +185,16 @@ export function createSelfSelection(
       pointerEvents: "none", display: "none",
     } as CSSStyleDeclaration);
     const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 16 19");
-    svg.setAttribute("width", "16");
-    svg.setAttribute("height", "19");
+    svg.setAttribute("viewBox", "0 0 17 17");
+    svg.setAttribute("width", "18");
+    svg.setAttribute("height", "18");
     svg.style.position = "absolute";
-    svg.style.left = "-8px";
+    svg.style.left = "-9px";
     svg.style.top = "-1px";
     const path = doc.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", "M8 1 C 6.4 4.6, 2.6 6.6, 2.6 11 A 5.4 5.4 0 0 0 13.4 11 C 13.4 6.6, 9.6 4.6, 8 1 Z");
+    path.setAttribute("d", kind === "start"
+      ? "M8.5 0 H17 V8.5 A 8.5 8.5 0 1 1 8.5 0 Z"
+      : "M8.5 0 H0 V8.5 A 8.5 8.5 0 1 0 8.5 0 Z");
     path.setAttribute("fill", "#8b1a1a");
     svg.append(path);
     handle.append(svg);
