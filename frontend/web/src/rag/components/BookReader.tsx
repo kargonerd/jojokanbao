@@ -336,7 +336,9 @@ export function BookReader({
   const selfSelectionDismissedAtRef = useRef(0);
 
   useEffect(() => {
-    if (!mobileViewport) return;
+    // Touch input only: a narrow desktop window would otherwise lose mouse
+    // selection entirely (the engine sets user-select: none).
+    if (!mobileViewport || navigator.maxTouchPoints === 0) return;
     const paged = mode === "paged";
     const content = paged ? flowRef.current : contentRef.current;
     const scroller = paged ? flowRef.current : scrollRef.current;

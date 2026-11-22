@@ -280,6 +280,10 @@ export function createSelfSelection(
       const bottom = Math.max(merged.top + merged.height, rect.top + rect.height);
       Object.assign(merged, { left, top, width: right - left, height: bottom - top });
     }
+    // getClientRects order is DOM order, not visual order — with justified
+    // text and inline elements the first rect may sit on a middle line, which
+    // would drop the handles inside the selection instead of at its edges.
+    rects.sort((a, b) => a.top - b.top || a.left - b.left);
     try {
       for (const rect of rects) {
         const band = doc.createElement("div");
