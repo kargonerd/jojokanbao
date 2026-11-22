@@ -174,26 +174,27 @@ export function createSelfSelection(
   };
 
   function createHandle(): HTMLDivElement {
-    // A solid droplet, WeChat-Reading style: circle plus a small triangular
-    // tail that touches the text edge the handle anchors.
+    // A solid teardrop icon — the same shape Android draws for its native
+    // selection handles (and WeChat Reading copies): tip touching the text
+    // edge, round body below. Both handles hang below their line.
     const handle = doc.createElement("div");
     handle.setAttribute("data-self-selection-handle", "");
     Object.assign(handle.style, {
       position: "absolute", width: "0", height: "0",
       pointerEvents: "none", display: "none",
     } as CSSStyleDeclaration);
-    const tail = doc.createElement("div");
-    Object.assign(tail.style, {
-      position: "absolute", left: "-5px", width: "0", height: "0",
-      borderLeft: "5px solid transparent", borderRight: "5px solid transparent",
-      background: "transparent",
-    } as CSSStyleDeclaration);
-    const circle = doc.createElement("div");
-    Object.assign(circle.style, {
-      position: "absolute", width: "15px", height: "15px",
-      borderRadius: "50%", background: "#8b1a1a", left: "-7.5px",
-    } as CSSStyleDeclaration);
-    handle.append(tail, circle);
+    const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 16 19");
+    svg.setAttribute("width", "16");
+    svg.setAttribute("height", "19");
+    svg.style.position = "absolute";
+    svg.style.left = "-8px";
+    svg.style.top = "-1px";
+    const path = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M8 1 C 6.4 4.6, 2.6 6.6, 2.6 11 A 5.4 5.4 0 0 0 13.4 11 C 13.4 6.6, 9.6 4.6, 8 1 Z");
+    path.setAttribute("fill", "#8b1a1a");
+    svg.append(path);
+    handle.append(svg);
     return handle;
   }
 
@@ -299,26 +300,16 @@ export function createSelfSelection(
 
   function placeHandle(handle: HTMLDivElement, rect: { left: number; top: number; width: number; height: number }, kind: "start" | "end"): void {
     const { left, top, height } = contentRelativeRect(rect);
-    const tail = handle.children[0] as HTMLElement;
-    const circle = handle.children[1] as HTMLElement;
-    const RED = "#8b1a1a";
     handle.style.display = "block";
+    // Both droplets hang below their line with the tip touching the bottom
+    // edge — the start one under the first line's left edge, the end one
+    // under the last line's right edge, exactly like native Android.
     if (kind === "start") {
-      // Droplet floats above the first line, tail tip touching its top edge.
       handle.style.left = `${left}px`;
-      handle.style.top = `${top}px`;
-      tail.style.borderTop = `7px solid ${RED}`;
-      tail.style.borderBottom = "0";
-      tail.style.top = "-7px";
-      circle.style.top = "-21px";
+      handle.style.top = `${top + height}px`;
     } else {
-      // Droplet hangs below the last line, tail tip touching its bottom edge.
       handle.style.left = `${left + rect.width}px`;
       handle.style.top = `${top + height}px`;
-      tail.style.borderTop = "0";
-      tail.style.borderBottom = `7px solid ${RED}`;
-      tail.style.top = "0px";
-      circle.style.top = "6px";
     }
   }
 
