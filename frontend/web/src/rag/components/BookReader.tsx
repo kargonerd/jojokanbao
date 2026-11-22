@@ -336,9 +336,12 @@ export function BookReader({
   const selfSelectionDismissedAtRef = useRef(0);
 
   useEffect(() => {
-    // Touch input only: a narrow desktop window would otherwise lose mouse
-    // selection entirely (the engine sets user-select: none).
-    if (!mobileViewport || navigator.maxTouchPoints === 0) return;
+    // Coarse-pointer devices only (phones/tablets): a narrow desktop window —
+    // including touchscreen laptops, whose primary pointer is the mouse —
+    // would otherwise lose mouse selection entirely (the engine sets
+    // user-select: none while active, and Chromium does not paint ::selection
+    // on user-select:none content).
+    if (!mobileViewport || !window.matchMedia?.("(pointer: coarse)").matches) return;
     const paged = mode === "paged";
     const content = paged ? flowRef.current : contentRef.current;
     const scroller = paged ? flowRef.current : scrollRef.current;
