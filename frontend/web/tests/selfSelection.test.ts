@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createSelfSelection, type SelfSelectionController } from "../src/rag/selfSelection";
+import { configureZhWordCutting, createSelfSelection, type SelfSelectionController } from "../src/rag/selfSelection";
 
 function makeTouch(type: string, x: number, y: number): TouchEvent {
   const event = new Event(type, { bubbles: true, cancelable: true }) as unknown as TouchEvent;
@@ -87,6 +87,7 @@ describe("selfSelection", () => {
   afterEach(() => {
     controller?.destroy();
     controller = undefined;
+    configureZhWordCutting(null);
     unpatchRangeRects();
     vi.useRealTimers();
   });
@@ -194,6 +195,29 @@ describe("selfSelection", () => {
     expect(events.onClear).toHaveBeenCalledTimes(2);
     expect(controller.hasSelection()).toBe(false);
     expect(controller.getRange()).toBeNull();
+  });
+
+  it("CJK long-press uses the injected dictionary cutter", () => {
+    const events = { onFinish: vi.fn() };
+    controller = createSelfSelection(content, scroller, events);
+    caretAt.mockImplementation((point: { x: number }) => ({ node: text, offset: point.x }));
+    // Swap the text for Chinese and inject a jieba-style cutter.
+    text.data = "马克思是思想家，他和恩格斯";
+    const words = ["马克思", "是", "思想家", "，", "他", "和", "恩格斯"];
+    configureZhWordCutting((cutText, offset) => {
+      let index = 0;
+      for (const word of words) {
+        if (offset >= index && offset < index + word.length) return { start: index, end: index + word.length };
+        index += word.length;
+      }
+      return null;
+    });
+
+    content.dispatchEvent(makeTouch("touchstart", 1, 100));
+    vi.advanceTimersByTime(400);
+    content.dispatchEvent(makeTouch("touchend", 1, 100));
+    const range = events.onFinish.mock.calls[0]![0] as Range;
+    expect(range.toString()).toBe("马克思");
   });
 
   it("destroy() removes the layer and restores user-select", () => {

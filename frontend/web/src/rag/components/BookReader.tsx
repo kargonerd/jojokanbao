@@ -12,7 +12,7 @@ import {
 } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { analytics } from "@jojo/analytics";
-import { createSelfSelection, type SelfSelectionController } from "../../rag/selfSelection";
+import { createSelfSelection, prefetchZhWordDictionary, type SelfSelectionController } from "../../rag/selfSelection";
 import { IoBookOutline, IoCopyOutline, IoCreateOutline, IoDownloadOutline, IoFlagOutline, IoListOutline, IoRadioButtonOnOutline, IoSearchOutline, IoSparklesOutline, IoTextOutline } from "react-icons/io5";
 import { bookProgressPercent, estimatedReadingMinutes, formatReadingTime, type SpeechLocation } from "@jojo/content";
 import { createSpeechReader, SPEECH_EXCLUDED_ELEMENTS } from "@jojo/content/speech-dom";
@@ -338,6 +338,8 @@ export function BookReader({
     const scroller = scrollRef.current;
     if (!content || !scroller || selfSelectionRef.current) return;
     let reposition: (() => void) | undefined;
+    // Warm the jieba dictionary well before the first long-press.
+    const dictionaryWarmup = window.setTimeout(() => { void prefetchZhWordDictionary(); }, 1_500);
     try {
       const controller = createSelfSelection(content, scroller, {
         onClear: () => {
@@ -368,6 +370,7 @@ export function BookReader({
         document.removeEventListener("scroll", reposition, true);
         window.removeEventListener("resize", reposition);
       }
+      window.clearTimeout(dictionaryWarmup);
       selfSelectionRef.current?.destroy();
       selfSelectionRef.current = undefined;
       selfSelectionRangeRef.current = undefined;

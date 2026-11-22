@@ -34,6 +34,49 @@ export interface SelfSelectionController {
   destroy(): void;
 }
 
+type ZhWordCutter = (text: string, offset: number) => { start: number; end: number } | null;
+
+let zhWordCutter: ZhWordCutter | null = null;
+let zhDictionaryLoading: Promise<void> | null = null;
+
+/** Testing hook: inject a deterministic cutter (or null to disable). */
+export function configureZhWordCutting(cutter: ZhWordCutter | null): void {
+  zhWordCutter = cutter;
+}
+
+/**
+ * Prefetch the jieba dictionary (segmentit). Chromium's Intl.Segmenter has no
+ * CJK dictionary and Selection.modify inherits the same mediocre breaks, so
+ * Chinese word selection uses this bundled dictionary instead. Called when
+ * scroll-mode reading activates; the lazy chunk is cached after first load.
+ */
+export function prefetchZhWordDictionary(): Promise<void> {
+  zhDictionaryLoading ??= import("segmentit")
+    .then((module) => {
+      const segmenter = module.useDefault(new module.Segment());
+      zhWordCutter = (text: string, offset: number) => {
+        // Segment a window around the offset and walk the words to recover
+        // boundaries (segmentit does not report offsets).
+        const windowStart = Math.max(0, offset - 64);
+        const windowEnd = Math.min(text.length, offset + 64);
+        const slice = text.slice(windowStart, windowEnd);
+        const localOffset = offset - windowStart;
+        let index = 0;
+        for (const word of segmenter.doSegment(slice)) {
+          // Words must concatenate exactly; any drift invalidates offsets.
+          if (slice.slice(index, index + word.w.length) !== word.w) return null;
+          if (localOffset >= index && localOffset < index + word.w.length) {
+            return { start: windowStart + index, end: windowStart + index + word.w.length };
+          }
+          index += word.w.length;
+        }
+        return null;
+      };
+    })
+    .catch(() => { /* dictionary unavailable: engine fallbacks apply */ });
+  return zhDictionaryLoading;
+}
+
 const LONG_PRESS_MS = 400;
 const MOVE_SLOP_PX = 12;
 const HANDLE_GRAB_PX = 34;
@@ -160,6 +203,15 @@ export function createSelfSelection(
 
   /** Expand a collapsed caret to the word under it, like the browser does. */
   function wordAt(caret: CaretPoint): { start: CaretPoint; end: CaretPoint } {
+    // Chinese uses the bundled jieba dictionary: the engine's own word
+    // boundaries for CJK are character-level and cut words like 革命家 short.
+    const nearby = caret.node.data.slice(Math.max(0, caret.offset - 16), Math.min(caret.node.data.length, caret.offset + 16));
+    if (zhWordCutter && /[\u3400-\u9fff\uf900-\ufaff]/.test(nearby)) {
+      const cut = zhWordCutter(caret.node.data, caret.offset);
+      if (cut && cut.end > cut.start) {
+        return { start: { node: caret.node, offset: cut.start }, end: { node: caret.node, offset: cut.end } };
+      }
+    }
     // Selection.modify() uses the engine's own word dictionary (Blink/WebKit
     // carry proper CJK segmentation, Intl.Segmenter on Chromium does not).
     // A transient collapsed selection is extended and read back within one
