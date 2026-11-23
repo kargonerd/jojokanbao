@@ -45,35 +45,38 @@ export function configureZhWordCutting(cutter: ZhWordCutter | null): void {
 }
 
 /**
- * Prefetch the jieba dictionary (segmentit). Chromium's Intl.Segmenter has no
- * CJK dictionary and Selection.modify inherits the same mediocre breaks, so
- * Chinese word selection uses this bundled dictionary instead. Called when
- * scroll-mode reading activates; the lazy chunk is cached after first load.
+ * Prefetch the jieba segmenter (jieba-wasm — the canonical jieba
+ * implementation: DAG + max-probability path + HMM, unlike segmentit whose
+ * sentence-level picks were unstable, e.g. 严肃认真 → 严肃|认|真).
+ * Called when a reader mounts; the wasm chunk is cached after first load.
  */
 export function prefetchZhWordDictionary(): Promise<void> {
-  zhDictionaryLoading ??= import("segmentit")
-    .then((module) => {
-      const segmenter = module.useDefault(new module.Segment());
-      const table = (segmenter as unknown as { DICT?: { TABLE?: Record<string, unknown> } }).DICT?.TABLE ?? {};
-      // Longest dictionary word covering the caret. Full-sentence jieba
-      // segmentation is unstable in context (严肃认真 splits into 严肃|认|真
-      // even though 认真 is in the dictionary) — a direct longest-match at
-      // the offset gives stable, iOS-like picks.
+  zhDictionaryLoading ??= import("jieba-wasm")
+    .then(async (module) => {
+      await module.default();
+      // Search-mode tokenize yields dictionary words with exact offsets and
+      // the finer-grained variants (严肃[0,2] 认真[2,4] 严肃认真[0,4]).
+      // The shortest token covering the caret is the most granular dictionary
+      // word — the same unit iOS selects on a double-click — and every offset
+      // comes from the segmenter itself, no guessing.
       zhWordCutter = (text: string, offset: number) => {
-        for (let length = 8; length >= 2; length--) {
-          for (let start = offset - length + 1; start <= offset; start++) {
-            if (start < 0 || start + length > text.length) continue;
-            if (table[text.slice(start, start + length)]) {
-              return { start, end: start + length };
-            }
+        const windowStart = Math.max(0, offset - 64);
+        const windowEnd = Math.min(text.length, offset + 64);
+        const slice = text.slice(windowStart, windowEnd);
+        const localOffset = offset - windowStart;
+        let best: { start: number; end: number } | null = null;
+        for (const token of module.tokenize(slice, "search", true)) {
+          if (localOffset < token.start || localOffset >= token.end) continue;
+          if (!best || token.end - token.start < best.end - best.start) {
+            best = { start: windowStart + token.start, end: windowStart + token.end };
           }
         }
-        return { start: offset, end: Math.min(offset + 1, text.length) };
+        return best;
       };
     })
     .catch(() => {
       // Retry on the next call: a chunk that failed to load during a deploy
-      // or a dev-server restart must not disable jieba for the whole session.
+      // or a dev-server restart must not disable the segmenter for good.
       zhDictionaryLoading = null;
       zhWordCutter = null;
     });

@@ -27,6 +27,10 @@ export default defineConfig(({ mode }) => {
         targets: [...pdfViewerStaticCopyTargets],
       }),
     ],
+    // jieba-wasm resolves its .wasm relative to the module file; Vite's
+    // dependency pre-bundling would move the JS into .vite/deps and the wasm
+    // fetch would 404 (dev) — serve the real package files instead.
+    optimizeDeps: { exclude: ["jieba-wasm"] },
     resolve: { alias: { "@": resolve(__dirname, "src") } },
     server: {
       port: 8080,
