@@ -54,23 +54,21 @@ export function prefetchZhWordDictionary(): Promise<void> {
   zhDictionaryLoading ??= import("segmentit")
     .then((module) => {
       const segmenter = module.useDefault(new module.Segment());
+      const table = (segmenter as unknown as { DICT?: { TABLE?: Record<string, unknown> } }).DICT?.TABLE ?? {};
+      // Longest dictionary word covering the caret. Full-sentence jieba
+      // segmentation is unstable in context (严肃认真 splits into 严肃|认|真
+      // even though 认真 is in the dictionary) — a direct longest-match at
+      // the offset gives stable, iOS-like picks.
       zhWordCutter = (text: string, offset: number) => {
-        // Segment a window around the offset and walk the words to recover
-        // boundaries (segmentit does not report offsets).
-        const windowStart = Math.max(0, offset - 64);
-        const windowEnd = Math.min(text.length, offset + 64);
-        const slice = text.slice(windowStart, windowEnd);
-        const localOffset = offset - windowStart;
-        let index = 0;
-        for (const word of segmenter.doSegment(slice)) {
-          // Words must concatenate exactly; any drift invalidates offsets.
-          if (slice.slice(index, index + word.w.length) !== word.w) return null;
-          if (localOffset >= index && localOffset < index + word.w.length) {
-            return { start: windowStart + index, end: windowStart + index + word.w.length };
+        for (let length = 8; length >= 2; length--) {
+          for (let start = offset - length + 1; start <= offset; start++) {
+            if (start < 0 || start + length > text.length) continue;
+            if (table[text.slice(start, start + length)]) {
+              return { start, end: start + length };
+            }
           }
-          index += word.w.length;
         }
-        return null;
+        return { start: offset, end: Math.min(offset + 1, text.length) };
       };
     })
     .catch(() => {
