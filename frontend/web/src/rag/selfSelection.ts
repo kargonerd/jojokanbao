@@ -325,104 +325,120 @@ export function createSelfSelection(
       }
       return;
     }
+
+    // Raw line rects (viewport space), merged per line and sorted visually.
     const raw = Array.from(range.getClientRects()).filter((rect) => rect.width > 1 && rect.height > 1);
-    // Merge fragments on the same line: getClientRects can emit overlapping
-    // rects per line, and translucent fills would paint the overlap darker.
-    // Plain objects: on Android Chrome the rects are DOMRectReadOnly and
-    // assigning to them throws.
-    const rects: Array<{ left: number; top: number; width: number; height: number }> = [];
+    const bands: Array<{ left: number; top: number; width: number; height: number }> = [];
     for (const rect of raw) {
-      const merged = rects.find((band) => Math.abs(band.top - rect.top) < 4 && Math.abs(band.height - rect.height) < 8);
-      if (!merged) { rects.push({ left: rect.left, top: rect.top, width: rect.width, height: rect.height }); continue; }
+      const merged = bands.find((band) => Math.abs(band.top - rect.top) < 4 && Math.abs(band.height - rect.height) < 8);
+      if (!merged) {
+        bands.push({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+        continue;
+      }
       const left = Math.min(merged.left, rect.left);
       const right = Math.max(merged.left + merged.width, rect.left + rect.width);
       const top = Math.min(merged.top, rect.top);
       const bottom = Math.max(merged.top + merged.height, rect.top + rect.height);
-      Object.assign(merged, { left, top, width: right - left, height: bottom - top });
+      merged.left = left;
+      merged.top = top;
+      merged.width = right - left;
+      merged.height = bottom - top;
     }
-    // getClientRects order is DOM order, not visual order — with justified
-    // text and inline elements the first rect may sit on a middle line, which
-    // would drop the handles inside the selection instead of at its edges.
-    rects.sort((a, b) => a.top - b.top || a.left - b.left);
-    // Line rects include trailing whitespace (justification padding, source
-    // spaces) and whole-block rects span full width, so bands paint past the
-    // last glyph. Trim each band's right edge to the last real glyph on that
-    // line. Character rects are measured directly (reliable everywhere, unlike
-    // collapsed-caret rects which some engines return as zero) and located by
-    // binary search per line, so long selections cost ~log2(n) reads per line.
-    const textSegments: Array<{ node: Text; start: number; length: number }> = [];
+    bands.sort((a, b) => a.top - b.top || a.left - b.left);
+
+    // Text segments of the selection, in order, for per-character measurement.
+    const segments: Array<{ node: Text; start: number; length: number }> = [];
     const walker = doc.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (!(node instanceof Text) || !range.intersectsNode(node)) continue;
       const from = node === range.startContainer ? range.startOffset : 0;
       const to = node === range.endContainer ? range.endOffset : node.data.length;
-      if (to <= from) continue;
-      textSegments.push({ node, start: from, length: to - from });
+      if (to > from) segments.push({ node, start: from, length: to - from });
     }
-    const totalChars = textSegments.reduce((sum, segment) => sum + segment.length, 0);
-    if (totalChars > 0) {
-      const measure = doc.createRange();
-      const charRect = (index: number): { top: number; right: number } | null => {
+    const totalChars = segments.reduce((sum, segment) => sum + segment.length, 0);
+    const measure = doc.createRange();
+    /** Index of the first selected character that sits below bandTop. */
+    const firstCharBelow = (bandTop: number): number => {
+      let low = 0;
+      let high = totalChars - 1;
+      let found = totalChars;
+      while (low <= high) {
+        const middle = (low + high) >> 1;
         let consumed = 0;
-        for (const segment of textSegments) {
-          if (index < consumed + segment.length) {
-            const local = index - consumed;
+        let charRect: DOMRect | null = null;
+        for (const segment of segments) {
+          if (middle < consumed + segment.length) {
+            const local = middle - consumed;
             measure.setStart(segment.node, segment.start + local);
             measure.setEnd(segment.node, Math.min(segment.start + local + 1, segment.node.data.length));
-            const rect = measure.getBoundingClientRect();
-            return { top: rect.top, right: rect.right };
+            charRect = measure.getBoundingClientRect();
+            break;
           }
           consumed += segment.length;
         }
-        return null;
-      };
-      // First offset whose glyph sits below the band: offsets are ordered, so
-      // a binary search finds each line's end without walking every character.
-      const lineEndIndex = (bandTop: number): number => {
-        let low = 0;
-        let high = totalChars - 1;
-        let found = totalChars;
-        while (low <= high) {
-          const middle = (low + high) >> 1;
-          const rect = charRect(middle);
-          if (!rect) break;
-          if (rect.top > bandTop + 2) { found = middle; high = middle - 1; }
-          else low = middle + 1;
-        }
-        return found;
-      };
-      for (const band of rects) {
-        const end = lineEndIndex(band.top);
-        const glyph = charRect(Math.max(0, end - 1));
-        if (glyph && glyph.right > band.left) {
-          band.width = Math.max(2, glyph.right - band.left);
+        if (!charRect) break;
+        if (charRect.top > bandTop + 2) {
+          found = middle;
+          high = middle - 1;
+        } else {
+          low = middle + 1;
         }
       }
+      return found;
+    };
+    /** Right edge of the last selected glyph on the band's line (viewport space). */
+    const glyphRightFor = (bandTop: number): number | null => {
+      let index = firstCharBelow(bandTop) - 1;
+      if (index < 0) return null;
+      let consumed = 0;
+      for (const segment of segments) {
+        if (index < consumed + segment.length) {
+          const local = index - consumed;
+          measure.setStart(segment.node, segment.start + local);
+          measure.setEnd(segment.node, Math.min(segment.start + local + 1, segment.node.data.length));
+          const rect = measure.getBoundingClientRect();
+          return rect.width > 0 ? rect.right : null;
+        }
+        consumed += segment.length;
+      }
+      return null;
+    };
+
+    const darkMode = Boolean(doc.querySelector(".book-reader-dark"));
+    for (const band of bands) {
+      const glyphRight = glyphRightFor(band.top);
+      if (glyphRight !== null && glyphRight > band.left + 1) {
+        band.width = glyphRight - band.left;
+      }
+      const el = doc.createElement("div");
+      const { left, top, width, height } = contentRelativeRect(band);
+      // Blend with what is beneath instead of relying on stacking order:
+      // multiply keeps glyphs dark on light paper, screen keeps them readable
+      // on dark paper — whatever the z-order or re-renders do.
+      Object.assign(el.style, {
+        position: "absolute", left: left + "px", top: top + "px",
+        width: Math.max(2, width) + "px", height: height + "px",
+        background: darkMode ? "#765252" : "#e6c5c5",
+        mixBlendMode: darkMode ? "screen" : "multiply",
+      } as CSSStyleDeclaration);
+      highlight.appendChild(el);
     }
-    try {
-      const darkMode = Boolean(doc.querySelector(".book-reader-dark"));
-      for (const rect of rects) {
-        const band = doc.createElement("div");
-        const { left, top, width, height } = contentRelativeRect(rect);
-        // Blend with what is beneath instead of relying on stacking order:
-        // multiply keeps glyphs dark on light paper, screen keeps them
-        // readable on dark paper — whatever the z-order or re-renders do.
-        Object.assign(band.style, {
-          position: "absolute", left: `${left}px`, top: `${top}px`,
-          width: `${width}px`, height: `${height}px`,
-          background: darkMode ? "#765252" : "#e6c5c5",
-          mixBlendMode: darkMode ? "screen" : "multiply",
-        } as CSSStyleDeclaration);
-        highlight.appendChild(band);
-      }
-      const first = rects[0];
-      const last = rects[rects.length - 1];
-      if (first) placeHandle(handleStart, first, "start");
-      if (last) placeHandle(handleEnd, last, "end");
-      updateDebugBox("bands=" + rects.length + "\n" + rects.map((r) => "l=" + Math.round(r.left) + " w=" + Math.round(r.width) + " t=" + Math.round(r.top)).join("\n") + "\nstart=" + (handleStart.style.left || "-") + "," + (handleStart.style.top || "-") + "\nend=" + (handleEnd.style.left || "-") + "," + (handleEnd.style.top || "-") + "\ncontentL=" + Math.round(content.getBoundingClientRect().left));
-    } catch (error) {
-      (window as unknown as { __selDebug?: string[] }).__selDebug?.push(`DRAW ERROR: ${error instanceof Error ? error.message : String(error)}`);
-      throw error;
+    const first = bands[0];
+    const last = bands[bands.length - 1];
+    if (first) placeHandle(handleStart, first, "start");
+    if (last) placeHandle(handleEnd, last, "end");
+
+    if (typeof location !== "undefined" && location.search.includes("seldebug")) {
+      const rows = bands.map((band, index) => {
+        const glyph = glyphRightFor(band.top);
+        const domRight = Math.round(band.left + (glyph !== null ? Math.max(2, glyph - band.left) : band.width));
+        return "b" + index + " dom=" + domRight + " glyph=" + (glyph === null ? "-" : Math.round(glyph)) +
+          " over=" + (glyph === null ? "?" : Math.round(domRight - glyph));
+      });
+      updateDebugBox(
+        "bands=" + bands.length + "\n" + rows.join("\n") +
+        "\nstartX=" + (handleStart.style.left || "-") + " endX=" + (handleEnd.style.left || "-"),
+      );
     }
   }
 
