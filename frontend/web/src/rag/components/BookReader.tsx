@@ -411,7 +411,10 @@ export function BookReader({
       // CJK dictionary is per-character, e.g. 真 inside 认真) with the jieba
       // boundaries. preventDefault on the second mousedown suppresses the
       // native word selection, which would otherwise race our range and win.
-      if (mobileViewport || event.button !== 0 || event.detail < 2) return;
+      // Gate on the pointer type, not the viewport width: a mouse user in a
+      // narrow window must keep the jieba word too.
+      if (event.button !== 0 || event.detail < 2) return;
+      if (window.matchMedia?.("(pointer: coarse)").matches) return;
       const content = mode === "paged" ? flowRef.current : contentRef.current;
       if (!content) return;
       if (!(event.target instanceof Node) || !content.contains(event.target)) return;
@@ -425,7 +428,7 @@ export function BookReader({
     };
     document.addEventListener("mousedown", onMouseDown);
     return () => document.removeEventListener("mousedown", onMouseDown);
-  }, [mobileViewport, mode]);
+  }, [mode]);
 
   const loadPublicPage = useCallback(async (cursor: string | null, signal: AbortSignal) => {
     const page = await loadPublicBookAnnotations(datasetId + ":" + itemId, currentUserId ?? null, { afterId: cursor, signal });
