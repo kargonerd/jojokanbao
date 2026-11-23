@@ -323,11 +323,11 @@ export function createSelfSelection(
     // would drop the handles inside the selection instead of at its edges.
     rects.sort((a, b) => a.top - b.top || a.left - b.left);
     // Line rects include trailing whitespace (justification padding, source
-    // spaces), so bands paint past the last glyph. Trim each band's right edge
-    // to the last real glyph on that line. Per-character rects are used
-    // instead of collapsed-caret positions: some engines (ArkWeb) return a
-    // zero rect for collapsed ranges, which broke a caret-based search.
-    const TRIM_CHAR_BUDGET = 1200;
+    // spaces) and whole-block rects span full width, so bands paint past the
+    // last glyph. Trim each band's right edge to the last real glyph on that
+    // line. Character rects are measured directly (reliable everywhere, unlike
+    // collapsed-caret rects which some engines return as zero) and located by
+    // binary search per line, so long selections cost ~log2(n) reads per line.
     const textSegments: Array<{ node: Text; start: number; length: number }> = [];
     const walker = doc.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -338,31 +338,43 @@ export function createSelfSelection(
       textSegments.push({ node, start: from, length: to - from });
     }
     const totalChars = textSegments.reduce((sum, segment) => sum + segment.length, 0);
-    if (totalChars <= TRIM_CHAR_BUDGET) {
+    if (totalChars > 0) {
       const measure = doc.createRange();
-      const glyphRightByBand = rects.map(() => 0);
-      let measured = 0;
-      for (const segment of textSegments) {
-        for (let i = 0; i < segment.length && measured < TRIM_CHAR_BUDGET; i++, measured++) {
-          const char = segment.node.data[segment.start + i];
-          if (!char || /\s/.test(char)) continue;
-          measure.setStart(segment.node, segment.start + i);
-          measure.setEnd(segment.node, Math.min(segment.start + i + 1, segment.node.data.length));
-          const rect = measure.getBoundingClientRect();
-          if (rect.width <= 0) continue;
-          const center = rect.top + rect.height / 2;
-          let bandIndex = -1;
-          for (let b = 0; b < rects.length; b++) {
-            const band = rects[b]!;
-            if (center >= band.top && center <= band.top + band.height) { bandIndex = b; break; }
+      const charRect = (index: number): { top: number; right: number } | null => {
+        let consumed = 0;
+        for (const segment of textSegments) {
+          if (index < consumed + segment.length) {
+            const local = index - consumed;
+            measure.setStart(segment.node, segment.start + local);
+            measure.setEnd(segment.node, Math.min(segment.start + local + 1, segment.node.data.length));
+            const rect = measure.getBoundingClientRect();
+            return { top: rect.top, right: rect.right };
           }
-          if (bandIndex >= 0) glyphRightByBand[bandIndex] = Math.max(glyphRightByBand[bandIndex] ?? 0, rect.right);
+          consumed += segment.length;
         }
-      }
-      for (let b = 0; b < rects.length; b++) {
-        const band = rects[b]!;
-        const right = glyphRightByBand[b] ?? 0;
-        if (right > 0 && right > band.left) band.width = Math.max(2, right - band.left);
+        return null;
+      };
+      // First offset whose glyph sits below the band: offsets are ordered, so
+      // a binary search finds each line's end without walking every character.
+      const lineEndIndex = (bandTop: number): number => {
+        let low = 0;
+        let high = totalChars - 1;
+        let found = totalChars;
+        while (low <= high) {
+          const middle = (low + high) >> 1;
+          const rect = charRect(middle);
+          if (!rect) break;
+          if (rect.top > bandTop + 2) { found = middle; high = middle - 1; }
+          else low = middle + 1;
+        }
+        return found;
+      };
+      for (const band of rects) {
+        const end = lineEndIndex(band.top);
+        const glyph = charRect(Math.max(0, end - 1));
+        if (glyph && glyph.right > band.left) {
+          band.width = Math.max(2, glyph.right - band.left);
+        }
       }
     }
     try {
