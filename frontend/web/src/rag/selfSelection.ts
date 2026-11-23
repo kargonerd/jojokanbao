@@ -73,7 +73,12 @@ export function prefetchZhWordDictionary(): Promise<void> {
         return null;
       };
     })
-    .catch(() => { /* dictionary unavailable: engine fallbacks apply */ });
+    .catch(() => {
+      // Retry on the next call: a chunk that failed to load during a deploy
+      // or a dev-server restart must not disable jieba for the whole session.
+      zhDictionaryLoading = null;
+      zhWordCutter = null;
+    });
   return zhDictionaryLoading;
 }
 
@@ -588,7 +593,10 @@ function expandToWord(doc: Document, content: HTMLElement, caret: CaretPoint): {
   // Chinese uses the bundled jieba dictionary: the engine's own word
   // boundaries for CJK are character-level and cut words like 革命家 short.
   const nearby = caret.node.data.slice(Math.max(0, caret.offset - 16), Math.min(caret.node.data.length, caret.offset + 16));
-  if (zhWordCutter && /[\u3400-\u9fff\uf900-\ufaff]/.test(nearby)) {
+  const isCjk = /[\u3400-\u9fff\uf900-\ufaff]/.test(nearby);
+  // Load the dictionary on first use when the warmup has not landed yet.
+  if (!zhWordCutter && isCjk) void prefetchZhWordDictionary();
+  if (zhWordCutter && isCjk) {
     const cut = zhWordCutter(caret.node.data, caret.offset);
     if (cut && cut.end > cut.start) {
       return { start: { node: caret.node, offset: cut.start }, end: { node: caret.node, offset: cut.end } };

@@ -1542,7 +1542,7 @@ export function BookReader({
       </div>
     </BookNavigationSheet>}
 
-    {textSelection && <ReaderSelectionPopover rect={textSelection.rect} width={annotationAccess ? 360 : 216}>
+    {textSelection && <ReaderSelectionPopover rect={textSelection.rect} width={annotationAccess ? 360 : 216} onDismiss={clearSelection}>
       <div className="book-selection-actions" role="toolbar" aria-label="选中文字工具">
         <button type="button" onClick={() => clickAction(() => void copySelection())} onPointerDown={(event) => pressAction(event, () => void copySelection())} className="reader-selection-action"><IoCopyOutline aria-hidden="true" /><span>复制</span></button>
         {annotationAccess && <><button type="button" disabled={annotationSaving} onClick={() => clickAction(() => void underlineSelection())} onPointerDown={(event) => pressAction(event, () => void underlineSelection())} className="reader-selection-action"><span aria-hidden="true" className="book-selection-underline">A</span><span>划线</span></button>
