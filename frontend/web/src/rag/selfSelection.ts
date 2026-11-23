@@ -284,8 +284,12 @@ export function createSelfSelection(
     return range.collapsed ? null : range;
   }
 
+  // One layout snapshot per draw: calling getBoundingClientRect() per band and
+  // per handle let a scroll that happens mid-draw shift only the later
+  // placements, leaving handles a whole scroll distance away from their bands.
+  let drawBase: { left: number; top: number } | null = null;
   function contentRelativeRect(rect: { left: number; top: number; width: number; height: number }): { left: number; top: number; width: number; height: number } {
-    const base = content.getBoundingClientRect();
+    const base = drawBase ?? content.getBoundingClientRect();
     return { left: rect.left - base.left, top: rect.top - base.top, width: rect.width, height: rect.height };
   }
 
@@ -306,6 +310,7 @@ export function createSelfSelection(
 
   function draw(): void {
     ensureLifted();
+    drawBase = content.getBoundingClientRect();
     const range = buildRange();
     highlight.replaceChildren();
     handleStart.style.display = "none";
