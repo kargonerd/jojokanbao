@@ -289,6 +289,21 @@ export function createSelfSelection(
     return { left: rect.left - base.left, top: rect.top - base.top, width: rect.width, height: rect.height };
   }
 
+  let debugBox: HTMLDivElement | null = null;
+  const updateDebugBox = (text: string): void => {
+    if (typeof location === "undefined" || !location.search.includes("seldebug")) return;
+    if (!debugBox) {
+      debugBox = doc.createElement("div");
+      Object.assign(debugBox.style, {
+        position: "fixed", left: "4px", top: "4px", zIndex: "9999",
+        background: "rgba(0,0,0,.8)", color: "#fff", font: "10px/1.4 monospace",
+        padding: "4px 6px", maxWidth: "95vw", whiteSpace: "pre-wrap", pointerEvents: "none",
+      } as CSSStyleDeclaration);
+      doc.body.appendChild(debugBox);
+    }
+    debugBox.textContent = text;
+  };
+
   function draw(): void {
     ensureLifted();
     const range = buildRange();
@@ -399,6 +414,7 @@ export function createSelfSelection(
       const last = rects[rects.length - 1];
       if (first) placeHandle(handleStart, first, "start");
       if (last) placeHandle(handleEnd, last, "end");
+      updateDebugBox("bands=" + rects.length + "\n" + rects.map((r) => "l=" + Math.round(r.left) + " w=" + Math.round(r.width) + " t=" + Math.round(r.top)).join("\n") + "\nstart=" + (handleStart.style.left || "-") + "," + (handleStart.style.top || "-") + "\nend=" + (handleEnd.style.left || "-") + "," + (handleEnd.style.top || "-") + "\ncontentL=" + Math.round(content.getBoundingClientRect().left));
     } catch (error) {
       (window as unknown as { __selDebug?: string[] }).__selDebug?.push(`DRAW ERROR: ${error instanceof Error ? error.message : String(error)}`);
       throw error;
