@@ -406,23 +406,25 @@ export function BookReader({
   }, []);
 
   useEffect(() => {
-    const onDoubleClick = (event: MouseEvent): void => {
-      // Touch devices select through the self-drawn layer; this path is for
-      // mouse users, whose native double-click inherits the engine's weak CJK
-      // dictionary and gets the jieba boundaries instead.
-      if (mobileViewport) return;
+    const onMouseDown = (event: MouseEvent): void => {
+      // Mouse users: replace the browser's double-click word pick (Chromium's
+      // CJK dictionary is per-character, e.g. 真 inside 认真) with the jieba
+      // boundaries. preventDefault on the second mousedown suppresses the
+      // native word selection, which would otherwise race our range and win.
+      if (mobileViewport || event.button !== 0 || event.detail < 2) return;
       const content = mode === "paged" ? flowRef.current : contentRef.current;
       if (!content) return;
       if (!(event.target instanceof Node) || !content.contains(event.target)) return;
       const range = wordRangeAtPoint(content, event.clientX, event.clientY);
       if (!range) return;
+      event.preventDefault();
       const selection = window.getSelection();
       selection?.removeAllRanges();
       selection?.addRange(range);
       // captureTextSelection follows on selectionchange and opens the toolbar.
     };
-    document.addEventListener("dblclick", onDoubleClick);
-    return () => document.removeEventListener("dblclick", onDoubleClick);
+    document.addEventListener("mousedown", onMouseDown);
+    return () => document.removeEventListener("mousedown", onMouseDown);
   }, [mobileViewport, mode]);
 
   const loadPublicPage = useCallback(async (cursor: string | null, signal: AbortSignal) => {
