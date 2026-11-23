@@ -171,6 +171,19 @@ export function createSelfSelection(
   };
   ensureLifted();
   content.append(highlightLayer, uiLayer);
+  // React re-renders (page loads, page turns, settings) rewrite the inline
+  // style of chapter elements and drop the lift, which flips the highlight
+  // back above the glyphs. Re-lift as soon as the DOM settles.
+  let liftScheduled = false;
+  const liftObserver = new MutationObserver(() => {
+    if (liftScheduled) return;
+    liftScheduled = true;
+    window.requestAnimationFrame(() => {
+      liftScheduled = false;
+      ensureLifted();
+    });
+  });
+  liftObserver.observe(content, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"] });
 
   let state: "idle" | "manipulating" | "selected" = "idle";
   let anchor: CaretPoint | null = null;
@@ -304,13 +317,18 @@ export function createSelfSelection(
     // would drop the handles inside the selection instead of at its edges.
     rects.sort((a, b) => a.top - b.top || a.left - b.left);
     try {
+      const darkMode = Boolean(doc.querySelector(".book-reader-dark"));
       for (const rect of rects) {
         const band = doc.createElement("div");
         const { left, top, width, height } = contentRelativeRect(rect);
+        // Blend with what is beneath instead of relying on stacking order:
+        // multiply keeps glyphs dark on light paper, screen keeps them
+        // readable on dark paper — whatever the z-order or re-renders do.
         Object.assign(band.style, {
           position: "absolute", left: `${left}px`, top: `${top}px`,
           width: `${width}px`, height: `${height}px`,
-          background: "#e6c5c5",
+          background: darkMode ? "#765252" : "#e6c5c5",
+          mixBlendMode: darkMode ? "screen" : "multiply",
         } as CSSStyleDeclaration);
         highlight.appendChild(band);
       }
@@ -552,6 +570,7 @@ export function createSelfSelection(
       content.removeEventListener("contextmenu", onContextMenu);
       window.clearTimeout(longPressTimer);
       stopEdgeScroll();
+      liftObserver.disconnect();
       highlightLayer.remove();
       uiLayer.remove();
       for (const [element, saved] of adjustedChildren) {
