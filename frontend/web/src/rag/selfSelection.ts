@@ -397,7 +397,12 @@ export function createSelfSelection(
           measure.setStart(segment.node, segment.start + local);
           measure.setEnd(segment.node, Math.min(segment.start + local + 1, segment.node.data.length));
           const rect = measure.getBoundingClientRect();
-          return rect.width > 0 ? rect.right : null;
+          if (rect.width <= 0) return null;
+          // Justified CJK inflates each character's advance box by the
+          // distributed spacing; the ink ends about one em after the glyph
+          // start. Clamp so the band stops at the glyph, not the gap.
+          const fontSize = Number.parseFloat(getComputedStyle(content).fontSize) || 0;
+          return fontSize > 0 ? Math.min(rect.right, rect.left + fontSize) : rect.right;
         }
         consumed += segment.length;
       }
