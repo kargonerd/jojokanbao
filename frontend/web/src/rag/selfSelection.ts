@@ -322,9 +322,12 @@ export function createSelfSelection(
     // text and inline elements the first rect may sit on a middle line, which
     // would drop the handles inside the selection instead of at its edges.
     rects.sort((a, b) => a.top - b.top || a.left - b.left);
-    // Justified lines produce line-wide rects that include the trailing
-    // whitespace, so bands would paint past the last glyph. Trim each band's
-    // right edge to the actual text extent (what ::selection covers).
+    // Line rects include trailing whitespace (justification padding, source
+    // spaces), so bands paint past the last glyph. Trim each band's right edge
+    // to the last real glyph on that line. Per-character rects are used
+    // instead of collapsed-caret positions: some engines (ArkWeb) return a
+    // zero rect for collapsed ranges, which broke a caret-based search.
+    const TRIM_CHAR_BUDGET = 1200;
     const textSegments: Array<{ node: Text; start: number; length: number }> = [];
     const walker = doc.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -335,49 +338,32 @@ export function createSelfSelection(
       textSegments.push({ node, start: from, length: to - from });
     }
     const totalChars = textSegments.reduce((sum, segment) => sum + segment.length, 0);
-    const measure = doc.createRange();
-    const positionFor = (index: number): { node: Text; offset: number } | null => {
-      let consumed = 0;
+    if (totalChars <= TRIM_CHAR_BUDGET) {
+      const measure = doc.createRange();
+      const glyphRightByBand = rects.map(() => 0);
+      let measured = 0;
       for (const segment of textSegments) {
-        if (index <= consumed + segment.length) {
-          return { node: segment.node, offset: segment.start + (index - consumed) };
+        for (let i = 0; i < segment.length && measured < TRIM_CHAR_BUDGET; i++, measured++) {
+          const char = segment.node.data[segment.start + i];
+          if (!char || /\s/.test(char)) continue;
+          measure.setStart(segment.node, segment.start + i);
+          measure.setEnd(segment.node, Math.min(segment.start + i + 1, segment.node.data.length));
+          const rect = measure.getBoundingClientRect();
+          if (rect.width <= 0) continue;
+          const center = rect.top + rect.height / 2;
+          let bandIndex = -1;
+          for (let b = 0; b < rects.length; b++) {
+            const band = rects[b]!;
+            if (center >= band.top && center <= band.top + band.height) { bandIndex = b; break; }
+          }
+          if (bandIndex >= 0) glyphRightByBand[bandIndex] = Math.max(glyphRightByBand[bandIndex] ?? 0, rect.right);
         }
-        consumed += segment.length;
       }
-      return null;
-    };
-    const topAt = (index: number): number => {
-      const position = positionFor(index);
-      if (!position) return Number.POSITIVE_INFINITY;
-      measure.setStart(position.node, position.offset);
-      measure.setEnd(position.node, position.offset);
-      return measure.getBoundingClientRect().top;
-    };
-    // Largest offset on the band's line: the first offset whose caret drops
-    // below the band (binary search — caret tops are non-decreasing).
-    const lineEndIndex = (bandTop: number): number => {
-      let low = 0;
-      let high = totalChars;
-      while (low < high) {
-        const middle = (low + high) >> 1;
-        if (topAt(middle) > bandTop + 2) high = middle;
-        else low = middle + 1;
+      for (let b = 0; b < rects.length; b++) {
+        const band = rects[b]!;
+        const right = glyphRightByBand[b] ?? 0;
+        if (right > 0 && right > band.left) band.width = Math.max(2, right - band.left);
       }
-      return low;
-    };
-    const glyphRight = (bandTop: number): number | null => {
-      const end = lineEndIndex(bandTop);
-      if (end <= 0) return null;
-      const position = positionFor(end - 1);
-      if (!position) return null;
-      measure.setStart(position.node, position.offset);
-      measure.setEnd(position.node, Math.min(position.offset + 1, position.node.data.length));
-      const rect = measure.getBoundingClientRect();
-      return rect.width > 0 ? rect.right : null;
-    };
-    for (const band of rects) {
-      const right = glyphRight(band.top);
-      if (right !== null && right > band.left) band.width = Math.max(2, right - band.left);
     }
     try {
       const darkMode = Boolean(doc.querySelector(".book-reader-dark"));
