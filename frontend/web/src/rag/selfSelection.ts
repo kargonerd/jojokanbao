@@ -128,6 +128,8 @@ export function createSelfSelection(
   // with the content children lifted to z1.
   const highlightLayer = doc.createElement("div");
   highlightLayer.setAttribute("data-self-selection-layer", "");
+  // Build marker: lets a page be checked for a stale engine instance.
+  highlightLayer.setAttribute("data-self-selection-v", "5");
   Object.assign(highlightLayer.style, {
     position: "absolute", left: "0", top: "0", width: "0", height: "0",
     pointerEvents: "none", zIndex: "0", overflow: "visible",
@@ -612,6 +614,15 @@ export function createSelfSelection(
     if (content.contains(event.target as Node)) event.preventDefault();
   };
 
+  // A resize/rotation/DevTools device switch reflows the text; bands and
+  // handles must follow, otherwise they sit at the old coordinates.
+  const onWindowResize = (): void => {
+    if (state === "idle") return;
+    draw();
+    events.onDrag?.(buildRange());
+  };
+  window.addEventListener("resize", onWindowResize);
+  window.visualViewport?.addEventListener("resize", onWindowResize);
   content.addEventListener("touchstart", onTouchStart, { passive: true });
   content.addEventListener("touchmove", onTouchMove, { passive: false });
   content.addEventListener("touchend", onTouchEnd, { passive: true });
@@ -632,6 +643,8 @@ export function createSelfSelection(
       window.clearTimeout(longPressTimer);
       stopEdgeScroll();
       liftObserver.disconnect();
+      window.removeEventListener("resize", onWindowResize);
+      window.visualViewport?.removeEventListener("resize", onWindowResize);
       highlightLayer.remove();
       uiLayer.remove();
       for (const [element, saved] of adjustedChildren) {
