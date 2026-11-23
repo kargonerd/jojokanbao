@@ -398,6 +398,24 @@ export function BookReader({
       rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
     });
   };
+  // Mouse-first dismiss fallback: some engines do not collapse a selection on
+  // a click inside it, which leaves the highlight and the toolbar stuck until
+  // a second click. While a selection is shown, any mouse press outside the
+  // toolbar clears it (and collapses any native range) immediately.
+  const selectionClearRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (!textSelection) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      if (event.pointerType !== "mouse") return;
+      const target = event.target as Element | null;
+      if (target?.closest(".book-selection-tools")) return;
+      window.getSelection()?.removeAllRanges();
+      selectionClearRef.current();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [textSelection]);
+
   // The jieba dictionary serves every mode and device; desktop double-click
   // upgrades its native word pick with it. Prefetch once, shortly after mount.
   useEffect(() => {
@@ -1174,6 +1192,8 @@ export function BookReader({
     setTextSelection(undefined);
     setThoughtSelection(undefined);
   }
+
+  selectionClearRef.current = clearSelection;
 
   function clearAnnotationSelection(anchor: TextAnchor, chapterId: string): void {
     clearSelection();
