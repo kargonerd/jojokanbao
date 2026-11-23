@@ -361,7 +361,7 @@ export function BookReader({
           selfSelectionRangeRef.current = range;
           selfSelectionFinishHandler.current(range);
         },
-      }, { axis: paged ? "horizontal" : "vertical" });
+      }, { axis: paged ? "horizontal" : "vertical", edgeScroll: !paged });
       selfSelectionRef.current = controller;
       // The popover is position: fixed, so follow the live selection on scroll.
       reposition = () => {

@@ -99,6 +99,9 @@ type ManipulatingKind = "gesture" | "handle-start" | "handle-end";
 export interface SelfSelectionOptions {
   /** Reading axis of the scroller: vertical (scroll mode) or horizontal (paged mode). */
   axis?: "vertical" | "horizontal";
+  /** Auto-scroll near the edge while dragging (default true). Paged mode turns
+   * it off: a page turn mid-selection leaves the flow between columns. */
+  edgeScroll?: boolean;
 }
 
 export function createSelfSelection(
@@ -108,6 +111,7 @@ export function createSelfSelection(
   options: SelfSelectionOptions = {},
 ): SelfSelectionController {
   const axis = options.axis ?? "vertical";
+  const edgeScrollEnabled = options.edgeScroll !== false;
   const doc = content.ownerDocument;
   const layer = doc.createElement("div");
   layer.setAttribute("data-self-selection-layer", "");
@@ -137,21 +141,35 @@ export function createSelfSelection(
   const previousUserSelect = content.style.userSelect;
   content.style.userSelect = "none";
   content.style.webkitUserSelect = "none";
-  const adjustedChildren: Array<{ element: HTMLElement; position: string; zIndex: string }> = [];
+  const adjustedChildren = new Map<HTMLElement, { position: string; zIndex: string }>();
   // Lift every real box to z1 so the z0 highlight paints under the glyphs.
   // display:contents wrappers have no box to lift — descend into them
-  // (paged mode wraps chapters in one for the speech pipeline).
+  // (paged mode wraps chapters in one for the speech pipeline). Runs before
+  // every draw: paged chapters load after attach, and React re-renders can
+  // overwrite the inline z-index we set.
   const liftChild = (child: Element, depth: number): void => {
-    if (!(child instanceof HTMLElement) || depth > 4) return;
+    if (!(child instanceof HTMLElement) || depth > 6) return;
     if (getComputedStyle(child).display === "contents") {
       for (const grandChild of Array.from(child.children)) liftChild(grandChild, depth + 1);
       return;
     }
-    adjustedChildren.push({ element: child, position: child.style.position, zIndex: child.style.zIndex });
-    child.style.position = "relative";
-    child.style.zIndex = "1";
+    if (child.style.zIndex !== "1" || child.style.position !== "relative") {
+      if (!adjustedChildren.has(child)) {
+        adjustedChildren.set(child, { position: child.style.position, zIndex: child.style.zIndex });
+      }
+      child.style.position = "relative";
+      child.style.zIndex = "1";
+    }
   };
-  for (const child of Array.from(content.children)) liftChild(child, 0);
+  const ensureLifted = (): void => {
+    for (const child of Array.from(content.children)) {
+      // Never touch our own layers: lifting the band layer to z1 would paint
+      // the highlight over the glyphs (same z, later in DOM order).
+      if (child === highlightLayer || child === uiLayer) continue;
+      liftChild(child, 0);
+    }
+  };
+  ensureLifted();
   content.append(highlightLayer, uiLayer);
 
   let state: "idle" | "manipulating" | "selected" = "idle";
@@ -251,6 +269,7 @@ export function createSelfSelection(
   }
 
   function draw(): void {
+    ensureLifted();
     const range = buildRange();
     highlight.replaceChildren();
     handleStart.style.display = "none";
@@ -291,7 +310,7 @@ export function createSelfSelection(
         Object.assign(band.style, {
           position: "absolute", left: `${left}px`, top: `${top}px`,
           width: `${width}px`, height: `${height}px`,
-          background: "rgba(230,197,197,.55)",
+          background: "#e6c5c5",
         } as CSSStyleDeclaration);
         highlight.appendChild(band);
       }
@@ -328,6 +347,7 @@ export function createSelfSelection(
   }
 
   function startEdgeScroll(): void {
+    if (!edgeScrollEnabled) return;
     if (edgeScrollTimer !== undefined || !lastTouchPoint) return;
     edgeScrollTimer = window.setInterval(() => {
       if (!lastTouchPoint) return;
@@ -360,6 +380,7 @@ export function createSelfSelection(
   }
 
   function trackEdgeScroll(point: TouchPoint): void {
+    if (!edgeScrollEnabled) return;
     const bounds = scroller.getBoundingClientRect();
     const nearEdge = axis === "horizontal"
       ? point.x > bounds.right - EDGE_SCROLL_ZONE || point.x - bounds.left < EDGE_SCROLL_ZONE
@@ -533,9 +554,9 @@ export function createSelfSelection(
       stopEdgeScroll();
       highlightLayer.remove();
       uiLayer.remove();
-      for (const { element, position, zIndex } of adjustedChildren) {
-        element.style.position = position;
-        element.style.zIndex = zIndex;
+      for (const [element, saved] of adjustedChildren) {
+        element.style.position = saved.position;
+        element.style.zIndex = saved.zIndex;
       }
       content.style.userSelect = previousUserSelect;
       content.style.webkitUserSelect = "";
