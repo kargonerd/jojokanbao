@@ -2,6 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { configureZhWordCutting, createSelfSelection, type SelfSelectionController } from "../src/rag/selfSelection";
 
+function makeMouse(type: string, x: number, y: number, extra: { detail?: number; button?: number } = {}): MouseEvent {
+  return new MouseEvent(type, {
+    bubbles: true, cancelable: true, clientX: x, clientY: y,
+    button: extra.button ?? 0, detail: extra.detail ?? 1,
+  });
+}
+
 function makeTouch(type: string, x: number, y: number): TouchEvent {
   const event = new Event(type, { bubbles: true, cancelable: true }) as unknown as TouchEvent;
   const touch = { clientX: x, clientY: y, identifier: 1 } as Touch;
@@ -172,13 +179,53 @@ describe("selfSelection", () => {
     content.dispatchEvent(makeTouch("touchend", 15, 100));
     expect(controller.hasSelection()).toBe(true);
 
-    // The start handle sits at (10, 20) content-relative; grab and drag left.
-    content.dispatchEvent(makeTouch("touchstart", 12, 22));
+    // The start handle hangs under the first band's bottom edge (10, 44).
+    content.dispatchEvent(makeTouch("touchstart", 12, 46));
     expect(events.onClear).toHaveBeenCalledTimes(2);
     content.dispatchEvent(makeTouch("touchmove", 2, 22));
     content.dispatchEvent(makeTouch("touchend", 2, 22));
     const range = events.onFinish.mock.calls.at(-1)![0] as Range;
     expect(range.toString()).toBe("llo world fro");
+  });
+
+  it("double-click selects the word under the pointer", () => {
+    const events = { onFinish: vi.fn() };
+    controller = createSelfSelection(content, scroller, events);
+    caretAt.mockImplementation((point: { x: number }) => ({ node: text, offset: point.x }));
+
+    content.dispatchEvent(makeMouse("mousedown", 8, 100, { detail: 2 }));
+    content.dispatchEvent(makeMouse("mouseup", 8, 100, { detail: 2 }));
+
+    expect(events.onFinish).toHaveBeenCalledTimes(1);
+    expect((events.onFinish.mock.calls[0]![0] as Range).toString()).toBe("world");
+    expect(controller.hasSelection()).toBe(true);
+  });
+
+  it("mouse drag selects from the press point, not the whole word", () => {
+    const events = { onFinish: vi.fn() };
+    controller = createSelfSelection(content, scroller, events);
+    caretAt.mockImplementation((point: { x: number }) => ({ node: text, offset: point.x }));
+
+    content.dispatchEvent(makeMouse("mousedown", 0, 100));
+    document.dispatchEvent(makeMouse("mousemove", 15, 100));
+    document.dispatchEvent(makeMouse("mouseup", 15, 100));
+
+    expect((events.onFinish.mock.calls.at(-1)![0] as Range).toString()).toBe("hello world fro");
+  });
+
+  it("a mouse click inside the selection dismisses it", () => {
+    const events = { onFinish: vi.fn(), onClear: vi.fn() };
+    controller = createSelfSelection(content, scroller, events);
+    caretAt.mockImplementation((point: { x: number }) => ({ node: text, offset: point.x }));
+
+    content.dispatchEvent(makeMouse("mousedown", 6, 100, { detail: 2 }));
+    content.dispatchEvent(makeMouse("mouseup", 6, 100, { detail: 2 }));
+    expect(controller.hasSelection()).toBe(true);
+
+    content.dispatchEvent(makeMouse("mousedown", 6, 100));
+    document.dispatchEvent(makeMouse("mouseup", 6, 100));
+
+    expect(controller.hasSelection()).toBe(false);
   });
 
   it("clear() dismisses the selection and notify the host", () => {

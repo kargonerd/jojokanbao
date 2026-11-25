@@ -54,24 +54,25 @@ export function prefetchZhWordDictionary(): Promise<void> {
   zhDictionaryLoading ??= import("jieba-wasm")
     .then(async (module) => {
       await module.default();
-      // Search-mode tokenize yields dictionary words with exact offsets and
-      // the finer-grained variants (严肃[0,2] 认真[2,4] 严肃认真[0,4]).
-      // The shortest token covering the caret is the most granular dictionary
-      // word — the same unit iOS selects on a double-click — and every offset
-      // comes from the segmenter itself, no guessing.
+      // Accurate mode (max-probability path + HMM) is the canonical jieba
+      // segmentation: 马克思 stays one word and 认真 is not cut into 真.
+      // Search mode would additionally emit every sub-word (马克|思 for
+      // 马克思) and picking the shortest one is what selected half a word.
       zhWordCutter = (text: string, offset: number) => {
         const windowStart = Math.max(0, offset - 64);
         const windowEnd = Math.min(text.length, offset + 64);
         const slice = text.slice(windowStart, windowEnd);
         const localOffset = offset - windowStart;
-        let best: { start: number; end: number } | null = null;
-        for (const token of module.tokenize(slice, "search", true)) {
-          if (localOffset < token.start || localOffset >= token.end) continue;
-          if (!best || token.end - token.start < best.end - best.start) {
-            best = { start: windowStart + token.start, end: windowStart + token.end };
+        let cursor = 0;
+        for (const word of module.cut(slice, true)) {
+          const start = cursor;
+          const end = start + word.length;
+          cursor = end;
+          if (localOffset >= start && localOffset < end) {
+            return { start: windowStart + start, end: windowStart + end };
           }
         }
-        return best;
+        return null;
       };
     })
     .catch(() => {
@@ -129,7 +130,7 @@ export function createSelfSelection(
   const highlightLayer = doc.createElement("div");
   highlightLayer.setAttribute("data-self-selection-layer", "");
   // Build marker: lets a page be checked for a stale engine instance.
-  highlightLayer.setAttribute("data-self-selection-v", "5");
+  highlightLayer.setAttribute("data-self-selection-v", "6");
   Object.assign(highlightLayer.style, {
     position: "absolute", left: "0", top: "0", width: "0", height: "0",
     pointerEvents: "none", zIndex: "0", overflow: "visible",
@@ -206,6 +207,13 @@ export function createSelfSelection(
   let wordStart: CaretPoint | null = null;
   let wordEnd: CaretPoint | null = null;
   let edgeScrollTimer: number | undefined;
+  // Mouse gesture state (desktop): the same engine drives drag-to-select and
+  // double-click word selection, so the trimmed bands and handles are shared.
+  let mouseDownPoint: TouchPoint | null = null;
+  let mouseDragging = false;
+  // Touch-emulated mouse events arrive ~300ms after a tap; ignore them or a
+  // tap would immediately reopen the selection it just dismissed.
+  let lastTouchAt = 0;
 
   const moved = (point: TouchPoint): boolean => {
     if (!touchStartPoint) return false;
@@ -534,7 +542,8 @@ export function createSelfSelection(
 
   /** Dragging during a gesture extends the word selection outward. */
   function extendGesture(caret: CaretPoint): void {
-    if (!wordStart || !wordEnd) return;
+    // A mouse drag starts from the exact character under the press, not a word.
+    if (!wordStart || !wordEnd) { focus = caret; return; }
     if (compareCarets(caret, wordStart) <= 0) anchor = caret;
     else if (compareCarets(caret, wordEnd) >= 0) focus = caret;
     // Inside the original word: keep the word selection untouched.
@@ -569,11 +578,14 @@ export function createSelfSelection(
 
   function handleNear(point: TouchPoint): "start" | "end" | null {
     const bounds = content.getBoundingClientRect();
+    // The grab box is the droplet itself (18px wide, hanging below the line).
+    // A generous radius stole presses inside the selection — the selection then
+    // never dismissed and the text looked stuck.
     const near = (handle: HTMLDivElement): boolean => {
       if (handle.style.display === "none") return false;
       const left = parseFloat(handle.style.left) + bounds.left;
       const top = parseFloat(handle.style.top) + bounds.top;
-      return Math.abs(point.x - left) <= HANDLE_GRAB_PX && Math.abs(point.y - top) <= HANDLE_GRAB_PX;
+      return Math.abs(point.x - left) <= 11 && point.y >= top - 4 && point.y <= top + 20;
     };
     if (near(handleStart)) return "start";
     if (near(handleEnd)) return "end";
@@ -581,6 +593,7 @@ export function createSelfSelection(
   }
 
   function onTouchStart(event: TouchEvent): void {
+    lastTouchAt = Date.now();
     if (event.touches.length !== 1) return;
     const touch = event.touches[0]!;
     const point = { x: touch.clientX, y: touch.clientY };
@@ -605,6 +618,7 @@ export function createSelfSelection(
   }
 
   function onTouchMove(event: TouchEvent): void {
+    lastTouchAt = Date.now();
     if (event.touches.length !== 1) return;
     const touch = event.touches[0]!;
     const point = { x: touch.clientX, y: touch.clientY };
@@ -622,6 +636,7 @@ export function createSelfSelection(
   }
 
   function onTouchEnd(): void {
+    lastTouchAt = Date.now();
     window.clearTimeout(longPressTimer);
     if (manipulating) {
       finishManipulating();
@@ -633,6 +648,81 @@ export function createSelfSelection(
 
   function onTouchCancel(): void {
     window.clearTimeout(longPressTimer);
+    if (manipulating) finishManipulating();
+  }
+
+  /** Select the word under a point and publish it (desktop double-click). */
+  function selectWordAt(point: TouchPoint): void {
+    const caret = caretAt(point);
+    if (!caret) return;
+    const word = wordAt(caret);
+    anchor = word.start;
+    focus = word.end;
+    wordStart = word.start;
+    wordEnd = word.end;
+    manipulating = null;
+    state = "selected";
+    events.onClear?.();
+    draw();
+    const range = buildRange();
+    if (range) events.onFinish?.(range);
+  }
+
+  function onMouseDown(event: MouseEvent): void {
+    if (event.button !== 0) return;
+    if (Date.now() - lastTouchAt < 1_000) return;
+    const point = { x: event.clientX, y: event.clientY };
+    mouseDownPoint = point;
+    mouseDragging = false;
+    touchStartPoint = point;
+    lastTouchPoint = point;
+    if (state === "selected") {
+      const handle = handleNear(point);
+      if (handle) {
+        event.preventDefault();
+        beginManipulating(handle === "start" ? "handle-start" : "handle-end", point);
+        events.onClear?.();
+        return;
+      }
+    }
+    if (event.detail >= 2) {
+      event.preventDefault();
+      selectWordAt(point);
+      return;
+    }
+    const caret = caretAt(point);
+    if (!caret) return;
+    // Suppress the native selection: its justify handling paints the whole
+    // line box out to the margin, which is the very artefact this engine
+    // exists to avoid.
+    event.preventDefault();
+    window.getSelection()?.removeAllRanges();
+    anchor = caret;
+    focus = caret;
+    wordStart = null;
+    wordEnd = null;
+    manipulating = "gesture";
+    state = "manipulating";
+    events.onClear?.();
+  }
+
+  function onMouseMove(event: MouseEvent): void {
+    if (!mouseDownPoint || !manipulating) return;
+    const point = { x: event.clientX, y: event.clientY };
+    if (!mouseDragging) {
+      if (!moved(point)) return;
+      mouseDragging = true;
+    }
+    event.preventDefault();
+    updateFocus(point);
+    trackEdgeScroll(point);
+  }
+
+  function onMouseUp(): void {
+    if (!mouseDownPoint) return;
+    mouseDownPoint = null;
+    mouseDragging = false;
+    stopEdgeScroll();
     if (manipulating) finishManipulating();
   }
 
@@ -665,6 +755,9 @@ export function createSelfSelection(
   };
   window.addEventListener("resize", onWindowResize);
   window.visualViewport?.addEventListener("resize", onWindowResize);
+  content.addEventListener("mousedown", onMouseDown);
+  doc.addEventListener("mousemove", onMouseMove, { passive: false });
+  doc.addEventListener("mouseup", onMouseUp);
   content.addEventListener("touchstart", onTouchStart, { passive: true });
   content.addEventListener("touchmove", onTouchMove, { passive: false });
   content.addEventListener("touchend", onTouchEnd, { passive: true });
@@ -677,6 +770,9 @@ export function createSelfSelection(
     getRange: () => (state === "selected" ? buildRange() : null),
     clear,
     destroy: () => {
+      content.removeEventListener("mousedown", onMouseDown);
+      doc.removeEventListener("mousemove", onMouseMove);
+      doc.removeEventListener("mouseup", onMouseUp);
       content.removeEventListener("touchstart", onTouchStart);
       content.removeEventListener("touchmove", onTouchMove);
       content.removeEventListener("touchend", onTouchEnd);

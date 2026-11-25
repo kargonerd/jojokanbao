@@ -336,12 +336,11 @@ export function BookReader({
   const selfSelectionDismissedAtRef = useRef(0);
 
   useEffect(() => {
-    // Coarse-pointer devices only (phones/tablets): a narrow desktop window —
-    // including touchscreen laptops, whose primary pointer is the mouse —
-    // would otherwise lose mouse selection entirely (the engine sets
-    // user-select: none while active, and Chromium does not paint ::selection
-    // on user-select:none content).
-    if (!mobileViewport || !window.matchMedia?.("(pointer: coarse)").matches) return;
+    // Every pointer type goes through this engine. Touch uses long-press; the
+    // mouse uses drag and double-click. Do NOT leave desktop on the native
+    // selection: Chromium paints ::selection for justified CJK straight to the
+    // right margin (the trailing line box), which is exactly the "pink in the
+    // blank space" artefact, and it shows no handles.
     const paged = mode === "paged";
     const content = paged ? flowRef.current : contentRef.current;
     const scroller = paged ? flowRef.current : scrollRef.current;
@@ -409,6 +408,9 @@ export function BookReader({
       if (event.pointerType !== "mouse") return;
       const target = event.target as Element | null;
       if (target?.closest(".book-selection-tools")) return;
+      // The engine clears its own selection on mousedown, and it needs that
+      // press to reach a handle: clearing here would cancel a handle drag.
+      if (selfSelectionRef.current?.isActive()) return;
       window.getSelection()?.removeAllRanges();
       selectionClearRef.current();
     };
@@ -432,7 +434,9 @@ export function BookReader({
       // Gate on the pointer type, not the viewport width: a mouse user in a
       // narrow window must keep the jieba word too.
       if (event.button !== 0 || event.detail < 2) return;
-      if (window.matchMedia?.("(pointer: coarse)").matches) return;
+      // The self-drawn engine owns double-click word selection now; running
+      // both paths would race a native range against the trimmed bands.
+      if (selfSelectionRef.current) return;
       const content = mode === "paged" ? flowRef.current : contentRef.current;
       if (!content) return;
       if (!(event.target instanceof Node) || !content.contains(event.target)) return;
