@@ -14,6 +14,14 @@ export interface PdfSearchTarget {
   outline?: PdfOutlinePosition;
 }
 
+/** A one-shot highlight for an article clicked in the outline. */
+export interface PdfOutlineHighlightTarget {
+  page: number;
+  title: string;
+  outline: PdfOutlinePosition;
+  token: number;
+}
+
 export interface PdfSearchResult {
   status: "outline" | "found" | "no-text" | "not-found" | "unavailable";
   matches: number;
@@ -23,6 +31,21 @@ interface TextPosition { node: Text; start: number; end: number }
 
 export function normalizePdfSearchText(value: string): string {
   return value.normalize("NFKC").toLocaleLowerCase().replace(/[\s\u00ad\u200b]/gu, "");
+}
+
+const TRAILING_COLUMN_LABEL = /[（(][^（）()]{1,20}[）)]\s*$/u;
+
+/** Bookmark titles often append a column label that is printed separately. */
+export function pdfOutlineTitleCandidates(title: string): string[] {
+  const candidates: string[] = [];
+  let value = title.trim();
+  while (value && !candidates.includes(value)) {
+    candidates.push(value);
+    const next = value.replace(TRAILING_COLUMN_LABEL, "").trim();
+    if (next === value) break;
+    value = next;
+  }
+  return candidates;
 }
 
 /** Match across PDF.js spans while retaining the original DOM offsets. */
