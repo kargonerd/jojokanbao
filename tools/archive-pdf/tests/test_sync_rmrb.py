@@ -67,13 +67,13 @@ class SyncTests(unittest.TestCase):
         </MAP>
         <ul class="news-list">
           <li><span>·</span><a href="../../../content/202611/28/content_1.html">左侧头条</a></li>
-          <li><span>·</span><a href="../../../content/202611/28/content_2.html">右侧报道</a></li>
+          <li><span>·</span><a href="../../../content/202611/28/content_2.html">右侧&nbsp;报道</a></li>
         </ul>
         """
         source = sync.parse_page_source(html, "https://example.test/page.pdf", 1)
         self.assertEqual(source.label, "第01版（要闻）")
         self.assertEqual((source.image_width, source.image_height), (400, 575))
-        self.assertEqual([title for title, _ in source.articles], ["左侧头条", "右侧报道"])
+        self.assertEqual([title for title, _ in source.articles], ["左侧头条", "右侧 报道"])
         self.assertEqual(source.articles[0][1], (10.0, 40.0, 290.0, 200.0))
 
     def test_bookmark_rect_converts_image_space_to_pdf_space(self):

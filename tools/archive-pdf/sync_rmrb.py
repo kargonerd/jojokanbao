@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from pathlib import Path
 import argparse
+import html
 import json
 import os
 import re
@@ -76,7 +77,8 @@ AREA_TAG = re.compile(r"<Area\b[^>]*>", re.I)
 
 
 def plain_text(value):
-    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", value)).strip()
+    text = html.unescape(re.sub(r"<[^>]+>", "", value))
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def parse_page_source(html, url, page):
