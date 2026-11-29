@@ -1,7 +1,7 @@
 import { useParams, useNavigate, useSearchParams, useLocation } from "react-router-dom";
 import { type CSSProperties, useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useReadingAnalytics } from "../../analytics/useReadingAnalytics";
-import { fetchPdfDownloadBytes, findPdfOutlineLocation, resolvePdfOutlineDestination, PdfViewer, usePdfDocument, type PdfOutlineItem, type PdfOutlineLocation, type PdfSearchResult } from "@jojo/pdf-viewer";
+import { fetchPdfDownloadBytes, findPdfOutlineLocation, resolvePdfOutlineDestination, PdfViewer, usePdfDocument, type PdfOutlineHighlightTarget, type PdfOutlineItem, type PdfOutlineLocation, type PdfSearchResult } from "@jojo/pdf-viewer";
 import { formatArchiveIssueLabel, isAdaptiveCalendarDateAvailable } from "@jojo/content";
 import { EmptyState, DatePicker, Toolbar, YearPicker } from "@jojo/ui";
 import { PUBLICATIONS, type PublicationName } from "../publications";
@@ -267,6 +267,7 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
   const [outlineState, setOutlineState] = useState<{ document: object; items: PdfOutlineItem[] } | null>(null);
   const [searchOutline, setSearchOutline] = useState<{ document: object; key: string; location: PdfOutlineLocation | null } | null>(null);
   const [outlineJump, setOutlineJump] = useState<{ page: number | null } | null>(null);
+  const [outlineHighlight, setOutlineHighlight] = useState<PdfOutlineHighlightTarget | null>(null);
   const [renderedInitialPageKey, setRenderedInitialPageKey] = useState("");
   const [seqDropdownOpen, setSeqDropdownOpen] = useState(false);
   const [jumpToPageNum, setJumpToPageNum] = useState(1);
@@ -284,6 +285,7 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
   const shareResetTimer = useRef<number | null>(null);
   const alignedInitialPageRef = useRef<string | null>(null);
   const renderedPagesRef = useRef(new Set<number>());
+  const outlineHighlightTokenRef = useRef(0);
 
   const archivePdf = useArchivePdf(name, routeId);
   const pdfUrl = archivePdf.source?.url ?? "";
@@ -427,6 +429,7 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
   useEffect(() => {
     renderedPagesRef.current = new Set();
     setOutlineJump(null);
+    setOutlineHighlight(null);
   }, [pdfDoc]);
 
   const handleInitialPageRendered = useCallback((pageNumber: number) => {
@@ -454,6 +457,12 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
     const timer = window.setTimeout(() => setOutlineJump(null), 15_000);
     return () => window.clearTimeout(timer);
   }, [outlineJump]);
+
+  useEffect(() => {
+    if (!outlineHighlight) return;
+    const timer = window.setTimeout(() => setOutlineHighlight(null), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [outlineHighlight]);
 
   // ─── Navigation handlers ───
   const handleSeqChange = (newSeq: number) => {
@@ -484,6 +493,15 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
       setOutlineJump(null);
     } else {
       setOutlineJump({ page: location.page });
+    }
+    if (location.position) {
+      outlineHighlightTokenRef.current += 1;
+      setOutlineHighlight({
+        page: location.page, title: item.title,
+        outline: location.position, token: outlineHighlightTokenRef.current,
+      });
+    } else {
+      setOutlineHighlight(null);
     }
     setCurrentPage(location.page);
     setJumpToPageNum(location.page);
@@ -984,6 +1002,7 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
             enableTextLayer={config.enableTextLayer ?? true}
             suppressPageLoading={showInitialLoading}
             searchTarget={searchActive && outlineSearchReady ? { page: searchPage, query: "", quote: searchText, ...(outlinePosition ? { outline: outlinePosition } : {}) } : undefined}
+            highlightTarget={!searchActive ? outlineHighlight ?? undefined : undefined}
             onSearchResult={setSearchResult}
           />
         )}
