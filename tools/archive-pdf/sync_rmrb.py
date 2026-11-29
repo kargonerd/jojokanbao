@@ -81,7 +81,8 @@ def plain_text(value):
 
 def parse_page_source(html, url, page):
     label_match = re.search(r"第\s*0?\d+\s*版[：:]\s*([^<\r\n]+)", html)
-    label = plain_text(label_match.group(1)) if label_match else ""
+    name = plain_text(label_match.group(1)) if label_match else ""
+    label = f"第{page:02d}版（{name}）" if name else f"第{page:02d}版"
     image = re.search(r'<img[^>]*width="(\d+)"[^>]*height="(\d+)"', html)
     image_width, image_height = (int(image.group(1)), int(image.group(2))) if image else (None, None)
 
@@ -120,7 +121,7 @@ def parse_page_source(html, url, page):
         if xs and ys:
             articles.append((titles[content], (min(xs), min(ys), max(xs), max(ys))))
     return PageSource(
-        url=url, label=label or f"第{page:02d}版",
+        url=url, label=label,
         image_width=image_width, image_height=image_height,
         articles=tuple(articles),
     )

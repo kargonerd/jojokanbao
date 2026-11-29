@@ -71,7 +71,7 @@ class SyncTests(unittest.TestCase):
         </ul>
         """
         source = sync.parse_page_source(html, "https://example.test/page.pdf", 1)
-        self.assertEqual(source.label, "要闻")
+        self.assertEqual(source.label, "第01版（要闻）")
         self.assertEqual((source.image_width, source.image_height), (400, 575))
         self.assertEqual([title for title, _ in source.articles], ["左侧头条", "右侧报道"])
         self.assertEqual(source.articles[0][1], (10.0, 40.0, 290.0, 200.0))
