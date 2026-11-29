@@ -324,6 +324,7 @@ def parse_args():
     parser.add_argument("--reuse-legacy", action="store_true", help="Use old B2 PDFs as migration input when Canonical lacks them.")
     parser.add_argument("--force", action="store_true", help="Refresh the source PDF and publish a new immutable asset.")
     parser.add_argument("--dry-run", action="store_true", help="Stage exact publication files locally without uploading.")
+    parser.add_argument("--continue-on-error", action="store_true", help="Log a failed date and continue with the next one.")
     parser.add_argument("--source-dir", type=Path, help="Use local YYYYMMDD.pdf files instead of downloading from paper.people.com.cn.")
     return parser.parse_args()
 
@@ -344,11 +345,20 @@ def main():
     report_path = WORK_DIR / "publication.json"
     report_path.write_text("[]\n", encoding="utf-8")
     day = first
+    failures = []
     while day <= args.date:
-        report = sync_day(day, force=args.force, dry_run=args.dry_run, reuse_legacy=args.reuse_legacy, source_dir=args.source_dir)
-        if report:
-            reports.append(report)
-            report_path.write_text(json.dumps(reports, indent=2) + "\n", encoding="utf-8")
+        try:
+            report = sync_day(day, force=args.force, dry_run=args.dry_run, reuse_legacy=args.reuse_legacy, source_dir=args.source_dir)
+        except Exception as error:
+            if not args.continue_on_error:
+                raise
+            failures.append({"date": day.isoformat(), "error": f"{type(error).__name__}: {error}"})
+            print(f"{day}: FAILED {type(error).__name__}: {error}", file=sys.stderr, flush=True)
+            (WORK_DIR / "failures.json").write_text(json.dumps(failures, indent=2) + "\n", encoding="utf-8")
+        else:
+            if report:
+                reports.append(report)
+                report_path.write_text(json.dumps(reports, indent=2) + "\n", encoding="utf-8")
         day += timedelta(days=1)
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     (WORK_DIR / "publication.json").write_text(json.dumps(reports, indent=2) + "\n", encoding="utf-8")
