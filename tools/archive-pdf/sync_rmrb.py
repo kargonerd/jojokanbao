@@ -52,7 +52,9 @@ def delivery_remote():
 def get_text(session, url):
     response = session.get(url, headers=HEADERS, timeout=30)
     response.raise_for_status()
-    return response.text
+    # Publisher pages declare UTF-8 in <meta> but omit it from Content-Type;
+    # requests otherwise falls back to ISO-8859-1 and mangles every title.
+    return response.content.decode("utf-8")
 
 
 @dataclass(frozen=True)
