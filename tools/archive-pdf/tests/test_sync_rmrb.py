@@ -13,6 +13,13 @@ import sync_rmrb as sync
 
 
 class SyncTests(unittest.TestCase):
+    def test_get_text_decodes_utf8_when_header_omits_charset(self):
+        response = Mock()
+        response.content = "第01版：要闻".encode("utf-8")
+        session = Mock()
+        session.get.return_value = response
+        self.assertEqual(sync.get_text(session, "https://example.test"), "第01版：要闻")
+
     def test_rejects_partial_page_list(self):
         with patch.object(sync, "get_text", side_effect=["pageLink pageLink", "attachement/a.pdf", "missing"]):
             with self.assertRaisesRegex(RuntimeError, "incomplete"):
