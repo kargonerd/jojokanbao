@@ -38,7 +38,7 @@ describe("人民日报 configuration", () => {
   it("loads page outlines only for years that contain edition-level bookmarks", () => {
     const available = PUBLICATIONS.rmrb!.pageOutlineAvailable!;
     expect(available("19460515")).toBe(true);
-    expect(available("19480101")).toBe(false);
+    expect(available("19480101")).toBe(true);
     expect(available("19490101")).toBe(true);
     expect(available("20071231")).toBe(true);
     expect(available("20080101")).toBe(false);
@@ -46,7 +46,9 @@ describe("人民日报 configuration", () => {
     expect(available("20110326")).toBe(true);
     expect(available("20120101")).toBe(true);
     expect(available("20140111")).toBe(false);
-    expect(available("20260718")).toBe(false);
+    expect(available("20241130")).toBe(false);
+    expect(available("20241201")).toBe(true);
+    expect(available("20260718")).toBe(true);
   });
 });
 

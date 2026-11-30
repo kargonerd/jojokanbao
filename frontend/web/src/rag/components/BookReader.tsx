@@ -12,7 +12,7 @@ import {
 } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { analytics } from "@jojo/analytics";
-import { createNativeMenuSuppressor, type NativeMenuSuppressor } from "../../rag/nativeSelectionMenu";
+import { createHoldTextSelection } from "../../rag/holdTextSelection";
 import { IoBookOutline, IoCopyOutline, IoCreateOutline, IoDownloadOutline, IoFlagOutline, IoListOutline, IoRadioButtonOnOutline, IoSearchOutline, IoSparklesOutline, IoTextOutline } from "react-icons/io5";
 import { bookProgressPercent, estimatedReadingMinutes, formatReadingTime, type SpeechLocation } from "@jojo/content";
 import { createSpeechReader, SPEECH_EXCLUDED_ELEMENTS } from "@jojo/content/speech-dom";
@@ -987,36 +987,12 @@ export function BookReader({
     revealElement(target);
   }
 
-  // Touch platforms draw a copy/share menu over the selection and above the
-  // page. Re-applying the range programmatically keeps that menu away; events
-  // from our own re-application are ignored so the toolbar never flickers.
-  const menuSuppressorRef = useRef<NativeMenuSuppressor | undefined>(undefined);
-  menuSuppressorRef.current ??= createNativeMenuSuppressor({
-    selection: () => window.getSelection(),
-    schedule: (task, delay) => window.setTimeout(task, delay),
-  });
-  const menuSuppressor = menuSuppressorRef.current;
-  const suppressArmTimer = useRef<number | undefined>(undefined);
-  const armMenuSuppression = useCallback((): void => {
-    if (navigator.maxTouchPoints === 0) return;
-    window.clearTimeout(suppressArmTimer.current);
-    suppressArmTimer.current = window.setTimeout(() => menuSuppressor.arm(), 300);
-  }, []);
-
-  const cancelMenuSuppression = useCallback((): void => {
-    window.clearTimeout(suppressArmTimer.current);
-  }, []);
-
   const captureTextSelection = useCallback((): void => {
     if (readerOverlayOpen) return;
-    // Selection events caused by our own remove/re-add round trip must not
-    // collapse the captured state or re-trigger the suppression.
-    if (menuSuppressor.busy) return;
     if (document.activeElement?.closest(".book-selection-tools")) return;
     const selection = window.getSelection();
     if (!selection || selection.isCollapsed || !selection.rangeCount) {
       setTextSelection(undefined);
-      cancelMenuSuppression();
       return;
     }
     const range = selection.getRangeAt(0);
@@ -1035,8 +1011,7 @@ export function BookReader({
       anchor,
       rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
     });
-    armMenuSuppression();
-  }, [activeChapterId, armMenuSuppression, cancelMenuSuppression, chapterRoot, menuSuppressor, readerOverlayOpen]);
+  }, [activeChapterId, chapterRoot, readerOverlayOpen]);
 
   useEffect(() => {
     const onContextMenu = (event: MouseEvent) => {
@@ -1055,13 +1030,64 @@ export function BookReader({
     document.addEventListener("scroll", reposition, true);
     window.addEventListener("resize", reposition);
     return () => {
-      window.clearTimeout(suppressArmTimer.current);
       document.removeEventListener("selectionchange", captureTextSelection);
       document.removeEventListener("contextmenu", onContextMenu);
       document.removeEventListener("scroll", reposition, true);
       window.removeEventListener("resize", reposition);
     };
   }, [captureTextSelection]);
+
+  // A long-press whose touch began while the reading surface was still moving
+  // never selects natively on Chromium — and the suppression outlives the
+  // visible motion by a second or two, in scroll glides as well as page-turn
+  // animations. Capture the word ourselves whenever that is the case.
+  const readerOverlayOpenRef = useRef(readerOverlayOpen);
+  readerOverlayOpenRef.current = readerOverlayOpen;
+  const lastScrollAtRef = useRef(0);
+  useEffect(() => {
+    if (!mobileViewport) return;
+    const surface = mode === "scroll" ? scrollRef.current : flowRef.current;
+    if (!surface) return;
+    const onSurfaceScroll = (): void => { lastScrollAtRef.current = performance.now(); };
+    const hold = createHoldTextSelection({
+      surface: () => mode === "scroll" ? scrollRef.current : flowRef.current,
+      selection: () => window.getSelection(),
+      schedule: (task, delayMs) => {
+        const id = window.setTimeout(task, delayMs);
+        return () => window.clearTimeout(id);
+      },
+      blocked: () => readerOverlayOpenRef.current,
+      recentMotion: () => performance.now() - lastScrollAtRef.current < 2000,
+      // Outwait the native long-press: it starts selecting around 500ms, so a
+      // still-collapsed selection at 700ms means the native gesture lost this
+      // press and the fallback is safe to take over without a fight.
+      holdMs: mode === "scroll" ? 700 : undefined,
+      ...(mode === "scroll" ? {} : {
+        // The page-turn animation slides the text away from under the finger:
+        // a selection made mid-flight ends up in an off-screen column. Snap to
+        // the page the turn is heading for (currentPageRef is its target), so
+        // the passage stays where the finger left it.
+        freeze: (flow: HTMLElement) => {
+          const gap = Number.parseFloat(window.getComputedStyle(flow).columnGap) || 64;
+          flow.scrollLeft = currentPageRef.current * (flow.clientWidth + gap);
+        },
+        driftTriggers: true,
+      }),
+    });
+    surface.addEventListener("touchstart", hold.onTouchStart, { passive: true });
+    surface.addEventListener("touchmove", hold.onTouchMove, { passive: true });
+    surface.addEventListener("touchend", hold.onTouchEnd, { passive: true });
+    surface.addEventListener("touchcancel", hold.onTouchCancel, { passive: true });
+    surface.addEventListener("scroll", onSurfaceScroll, { passive: true });
+    return () => {
+      surface.removeEventListener("touchstart", hold.onTouchStart);
+      surface.removeEventListener("touchmove", hold.onTouchMove);
+      surface.removeEventListener("touchend", hold.onTouchEnd);
+      surface.removeEventListener("touchcancel", hold.onTouchCancel);
+      surface.removeEventListener("scroll", onSurfaceScroll);
+      hold.dispose();
+    };
+  }, [mode, mobileViewport]);
 
   function capturePointerTextSelection(): void {
     window.setTimeout(captureTextSelection, 0);
@@ -1163,7 +1189,6 @@ export function BookReader({
   function reportBlocked(operation: "underline" | "thought", reason: string): void {
     analytics.track("annotation_blocked", { operation, reason });
   }
-
 
   async function underlineSelection(): Promise<void> {
     // Never fail silently: a reader who taps and sees nothing cannot report it.
@@ -1305,6 +1330,7 @@ export function BookReader({
   }
 
   function updateScrollProgress(): void {
+    lastScrollAtRef.current = performance.now();
     cancelReaderTap();
     if (continuous) { setTextSelection(undefined); return; }
     const reader = scrollRef.current;
@@ -1504,7 +1530,7 @@ export function BookReader({
 
     {expandedImage && <div role="dialog" aria-modal="true" aria-label="图片预览" onClick={() => setExpandedImage(undefined)} className="fixed inset-0 z-[70] flex items-center justify-center bg-black/85 p-5 md:p-10">
       <button type="button" onClick={() => setExpandedImage(undefined)} className="flex h-full w-full cursor-zoom-out flex-col items-center justify-center gap-3 border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-white" aria-label="关闭图片预览">
-        <img src={expandedImage.src} alt={expandedImage.alt || "放大图片"} className="max-h-[80dvh] max-w-full cursor-zoom-out object-contain" />
+        <img src={expandedImage.src} alt={expandedImage.alt || "放大图片"} className="max-h-[calc(var(--app-viewport-height)*.8)] max-w-full cursor-zoom-out object-contain" />
         {expandedImage.alt && expandedImage.alt !== "正文图片" && <span className="font-sans text-xs text-white/75">{expandedImage.alt}</span>}
       </button>
     </div>}
