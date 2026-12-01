@@ -65,7 +65,7 @@ try {
     ),
   ].join("\n");
 
-  for (const publication of ["rmrb", "ckxx", "hq", "rmhb", "sjzs"]) {
+  for (const publication of ["rmrb", "ckxx", "whb", "hq", "rmhb", "sjzs"]) {
     if (!sitemap.includes(`https://reader.jojokanbao.cn/archive/${publication}`)) {
       await fail(`sitemap is missing the canonical Archive path for ${publication}`);
     }
