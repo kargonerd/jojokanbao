@@ -220,7 +220,15 @@ test.describe('Real Electron client', () => {
       await page.getByRole('button', { name: '立即刷新' }).click();
 
       await expect.poll(
-        () => page.evaluate(() => document.querySelector('meta[name="jojo-ota-e2e"]')?.getAttribute('content')),
+        async () => {
+          try {
+            return await page.evaluate(
+              () => document.querySelector('meta[name="jojo-ota-e2e"]')?.getAttribute('content') ?? null,
+            );
+          } catch {
+            return null;
+          }
+        },
         { timeout: 15_000 },
       ).toBe('r99');
 
