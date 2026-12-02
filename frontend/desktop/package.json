@@ -94,6 +94,9 @@
       "syncDesktopName": true,
       "synopsis": "JOJO看报桌面阅读客户端"
     },
+    "deb": {
+      "packageName": "jojo-kanbao"
+    },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,

@@ -49,8 +49,8 @@ describe('UpdateNotice', () => {
     });
 
     render(<UpdateNotice />);
-    expect(await screen.findByText('前端更新 0.0.14+5 已就绪')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '立即载入' }));
+    expect(await screen.findByText('新内容已就绪')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '立即刷新' }));
     await waitFor(() => expect(install).toHaveBeenCalledOnce());
   });
 });
