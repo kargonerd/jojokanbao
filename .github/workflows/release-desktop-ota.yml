@@ -151,6 +151,9 @@ jobs:
             --bundle "$downloaded"
 
       - name: Publish signed OTA manifest pointer and verify CDN
+        env:
+          TENCENTCLOUD_SECRET_ID: ${{ secrets.COS_SECRET_ID }}
+          TENCENTCLOUD_SECRET_KEY: ${{ secrets.COS_SECRET_KEY }}
         shell: bash
         run: |
           set -euo pipefail
@@ -159,11 +162,17 @@ jobs:
             --header-upload "Cache-Control: no-cache, max-age=60"
 
           manifest_url="${JOJO_RELEASE_CDN_BASE%/}/releases/desktop/stable/renderer-ota/latest.json"
+          if [[ -n "$TENCENTCLOUD_SECRET_ID" && -n "$TENCENTCLOUD_SECRET_KEY" ]]; then
+            node tools/archive-pdf/purge-cache.mjs "$manifest_url"
+          fi
+
           for attempt in $(seq 1 12); do
-            if curl --fail --silent --show-error "${manifest_url}?release=${GITHUB_SHA}_${attempt}" -o "$RUNNER_TEMP/desktop-ota/cdn-latest.json"; then
+            if curl --fail --silent --show-error -H "Cache-Control: no-cache" "${manifest_url}?release=${GITHUB_SHA}_${attempt}" -o "$RUNNER_TEMP/desktop-ota/cdn-latest.json"; then
               if node tools/release/desktop-ota.mjs verify \
                 --manifest "$RUNNER_TEMP/desktop-ota/cdn-latest.json" \
-                --public-key frontend/desktop/electron/ota-public-key.pem; then
+                --public-key frontend/desktop/electron/ota-public-key.pem \
+                --expected-version "${{ steps.meta.outputs.version }}" \
+                --expected-revision "${{ steps.meta.outputs.revision }}"; then
                 break
               fi
             fi
