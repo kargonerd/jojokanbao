@@ -13,10 +13,13 @@ let state = {
 };
 let getMainWindow = () => undefined;
 let beforeInstall = () => undefined;
+let rendererOta;
+let onReloadRenderer = () => undefined;
 let checkTimer;
 let intervalTimer;
 let handlersRegistered = false;
 let eventsRegistered = false;
+let nativeUpdateDetected = false;
 
 function updaterSupported() {
   return app.isPackaged
@@ -24,9 +27,17 @@ function updaterSupported() {
     && (process.platform !== 'linux' || Boolean(process.env.APPIMAGE));
 }
 
+function anyUpdaterSupported() {
+  return updaterSupported() || Boolean(rendererOta?.isConfigured());
+}
+
 function packagedUpdateMessage() {
   if (process.platform === 'darwin') return '请前往官网下载并安装最新版本。';
   return '请前往官网下载并安装最新版本。AppImage 版支持自动更新。';
+}
+
+function currentVersionLabel() {
+  return rendererOta?.getCurrentRendererVersion?.() || app.getVersion();
 }
 
 function publicError(error) {
@@ -41,8 +52,85 @@ function publish(patch) {
   return state;
 }
 
+async function runRendererOtaCheck() {
+  if (!rendererOta?.isConfigured()) {
+    return publish({
+      supported: updaterSupported(),
+      kind: 'native',
+      phase: 'not-available',
+      progress: undefined,
+      currentVersion: currentVersionLabel(),
+      message: '当前已是最新版本。',
+      checkedAt: new Date().toISOString(),
+    });
+  }
+
+  const result = await rendererOta.checkAndStage({
+    onAvailable: (version) => {
+      publish({
+        supported: true,
+        kind: 'renderer',
+        phase: 'available',
+        availableVersion: version,
+        message: `发现新版前端 ${version}，准备下载…`,
+      });
+    },
+    onProgress: (percent) => {
+      publish({
+        supported: true,
+        kind: 'renderer',
+        phase: 'downloading',
+        progress: percent,
+        message: `正在下载前端更新 ${percent}%`,
+      });
+    },
+  });
+
+  const checkedAt = new Date().toISOString();
+  if (result.status === 'staged') {
+    return publish({
+      supported: true,
+      kind: 'renderer',
+      phase: 'downloaded',
+      progress: 100,
+      currentVersion: currentVersionLabel(),
+      availableVersion: result.version,
+      message: `前端更新 ${result.version} 已就绪，重新载入后生效。`,
+      checkedAt,
+    });
+  }
+
+  if (result.status === 'incompatible-shell') {
+    return publish({
+      supported: true,
+      kind: 'renderer',
+      phase: 'not-available',
+      progress: undefined,
+      currentVersion: currentVersionLabel(),
+      availableVersion: undefined,
+      message: updaterSupported()
+        ? '发现新版本前端，等待客户端完整更新…'
+        : `发现新版前端（需升级客户端至 ${result.minShellVersion}），请前往官网下载最新版。`,
+      checkedAt,
+    });
+  }
+
+  return publish({
+    supported: true,
+    kind: updaterSupported() ? 'native' : 'renderer',
+    phase: 'not-available',
+    progress: undefined,
+    currentVersion: currentVersionLabel(),
+    availableVersion: undefined,
+    message: updaterSupported()
+      ? '当前已是最新版本。'
+      : '当前前端已是最新版本；桌面底座更新请从官网下载。',
+    checkedAt,
+  });
+}
+
 async function checkForUpdates(manual = false) {
-  if (!updaterSupported()) {
+  if (!anyUpdaterSupported()) {
     return publish({
       supported: false,
       phase: 'idle',
@@ -52,11 +140,19 @@ async function checkForUpdates(manual = false) {
     });
   }
   if (state.phase === 'checking' || state.phase === 'downloading') return state;
-  publish({ supported: true, phase: 'checking', message: '正在检查新版本…' });
+  if (state.phase === 'downloaded' && state.kind === 'native') return state;
+
+  nativeUpdateDetected = false;
+  publish({ supported: true, phase: 'checking', progress: undefined, message: '正在检查新版本…' });
   try {
-    await autoUpdater.checkForUpdates();
+    if (updaterSupported()) {
+      await autoUpdater.checkForUpdates();
+    }
+    if (!nativeUpdateDetected) {
+      await runRendererOtaCheck();
+    }
   } catch (error) {
-    publish({ supported: true, phase: 'error', message: `检查失败：${publicError(error)}` });
+    publish({ supported: true, phase: 'error', progress: undefined, message: `检查失败：${publicError(error)}` });
   }
   return state;
 }
@@ -69,25 +165,29 @@ function registerUpdaterEvents() {
   autoUpdater.allowDowngrade = false;
   autoUpdater.allowPrerelease = false;
   autoUpdater.on('checking-for-update', () => {
-    publish({ supported: true, phase: 'checking', message: '正在检查新版本…' });
+    publish({ supported: true, kind: 'native', phase: 'checking', message: '正在检查新版本…' });
   });
   autoUpdater.on('update-available', (info) => {
-    publish({ supported: true, phase: 'available', availableVersion: info.version, message: `发现新版本 ${info.version}，准备下载…` });
+    nativeUpdateDetected = true;
+    publish({ supported: true, kind: 'native', phase: 'available', availableVersion: info.version, message: `发现新版本 ${info.version}，准备下载…` });
   });
   autoUpdater.on('download-progress', (progress) => {
     publish({
       supported: true,
+      kind: 'native',
       phase: 'downloading',
       progress: Math.max(0, Math.min(100, Math.round(progress.percent))),
       message: `正在下载 ${Math.round(progress.percent)}%`,
     });
   });
   autoUpdater.on('update-not-available', () => {
-    publish({ supported: true, phase: 'not-available', progress: undefined, message: '当前已是最新版本。', checkedAt: new Date().toISOString() });
+    // Handled after checkForUpdates resolves so renderer OTA can run before reporting up-to-date.
   });
   autoUpdater.on('update-downloaded', (info) => {
+    nativeUpdateDetected = true;
     publish({
       supported: true,
+      kind: 'native',
       phase: 'downloaded',
       progress: 100,
       availableVersion: info.version,
@@ -96,7 +196,7 @@ function registerUpdaterEvents() {
     });
   });
   autoUpdater.on('error', (error) => {
-    publish({ supported: true, phase: 'error', message: `更新失败：${publicError(error)}` });
+    publish({ supported: true, kind: 'native', phase: 'error', message: `更新失败：${publicError(error)}` });
   });
 }
 
@@ -115,28 +215,51 @@ function registerUpdaterIpc() {
     authorize(event);
     return checkForUpdates(true);
   });
-  ipcMain.handle('jojo-updater:install', (event) => {
+  ipcMain.handle('jojo-updater:install', async (event) => {
     authorize(event);
     if (state.phase !== 'downloaded') throw new Error('update-not-downloaded');
+    if (state.kind === 'renderer' && rendererOta) {
+      const activated = await rendererOta.activatePending();
+      publish({
+        supported: true,
+        kind: 'renderer',
+        phase: 'not-available',
+        progress: undefined,
+        currentVersion: activated.bundle.id,
+        availableVersion: undefined,
+        message: `已应用前端更新 ${activated.bundle.id}。`,
+        checkedAt: new Date().toISOString(),
+      });
+      await onReloadRenderer(activated.indexPath);
+      return;
+    }
     beforeInstall();
     autoUpdater.quitAndInstall(false, true);
+  });
+  ipcMain.handle('jojo-updater:renderer-healthy', async (event) => {
+    authorize(event);
+    return rendererOta ? rendererOta.markHealthy() : { cleared: false };
   });
 }
 
 export function setupDesktopUpdater(options) {
   getMainWindow = options.getMainWindow;
   beforeInstall = options.beforeInstall;
+  rendererOta = options.rendererOta;
+  onReloadRenderer = options.onReloadRenderer ?? (() => undefined);
+
+  const supported = anyUpdaterSupported();
   state = {
     ...state,
-    supported: updaterSupported(),
-    currentVersion: app.getVersion(),
-    message: updaterSupported()
+    supported,
+    currentVersion: currentVersionLabel(),
+    message: supported
       ? '将在后台定期检查更新。'
       : app.isPackaged ? packagedUpdateMessage() : state.message,
   };
   registerUpdaterIpc();
-  if (!updaterSupported()) return;
-  registerUpdaterEvents();
+  if (!supported) return;
+  if (updaterSupported()) registerUpdaterEvents();
   checkTimer = setTimeout(() => void checkForUpdates(), initialCheckDelay);
   intervalTimer = setInterval(() => void checkForUpdates(), checkInterval);
 }

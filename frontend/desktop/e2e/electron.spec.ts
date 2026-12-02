@@ -1,10 +1,12 @@
 import { expect, test, _electron as electron, type ElectronApplication } from '@playwright/test';
+import { generateKeyPairSync } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { buildSignedRendererOta } from '../../../tools/release/desktop-ota.mjs';
 
 test.describe('Real Electron client', () => {
   test('starts the sandboxed client and navigates core desktop features', async () => {
@@ -128,6 +130,117 @@ test.describe('Real Electron client', () => {
     } finally {
       await application?.close();
       await new Promise<void>((resolve) => gatewayServer.close(() => resolve()));
+      await rm(userDataDir, { recursive: true, force: true });
+    }
+  });
+
+  test('downloads, verifies, applies, and marks healthy a signed renderer JS OTA update', async () => {
+    const desktopRoot = path.resolve(import.meta.dirname, '..');
+    const pkg = JSON.parse(await readFile(path.join(desktopRoot, 'package.json'), 'utf8')) as { version: string };
+    const workDir = await mkdtemp(path.join(tmpdir(), 'jojo-desktop-ota-e2e-'));
+    const userDataDir = await mkdtemp(path.join(tmpdir(), 'jojo-desktop-ota-user-'));
+    const stagedDist = path.join(workDir, 'dist');
+    await cp(path.join(desktopRoot, 'dist'), stagedDist, { recursive: true });
+    const indexPath = path.join(stagedDist, 'index.html');
+    const originalHtml = await readFile(indexPath, 'utf8');
+    await writeFile(indexPath, originalHtml.replace('<head>', '<head><meta name="jojo-ota-e2e" content="r99">'));
+
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519', {
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+
+    const bundleName = `jojo-desktop-renderer-${pkg.version}-r99.tar.gz`;
+    const bundlePath = path.join(workDir, bundleName);
+    const manifestPath = path.join(workDir, 'latest.json');
+
+    let serverPort = 0;
+    const otaServer = createServer(async (request, response) => {
+      if (request.url === '/releases/desktop/stable/renderer-ota/latest.json') {
+        const body = await readFile(manifestPath);
+        response.writeHead(200, { 'content-type': 'application/json', 'content-length': String(body.length) });
+        response.end(body);
+        return;
+      }
+      if (request.url === `/releases/desktop/stable/renderer-ota/bundles/${bundleName}`) {
+        const body = await readFile(bundlePath);
+        response.writeHead(200, { 'content-type': 'application/gzip', 'content-length': String(body.length) });
+        response.end(body);
+        return;
+      }
+      response.writeHead(404);
+      response.end('not found');
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      otaServer.once('error', reject);
+      otaServer.listen(0, '127.0.0.1', resolve);
+    });
+    serverPort = (otaServer.address() as AddressInfo).port;
+
+    await buildSignedRendererOta({
+      inputDir: stagedDist,
+      outputBundlePath: bundlePath,
+      outputManifestPath: manifestPath,
+      version: pkg.version,
+      revision: 99,
+      minShellVersion: pkg.version,
+      bundleUrl: `http://127.0.0.1:${serverPort}/releases/desktop/stable/renderer-ota/bundles/${bundleName}`,
+      publishedAt: '2026-12-02T02:00:00Z',
+      releaseNotes: 'Desktop E2E OTA',
+      rolloutPercentage: 100,
+      privateKeyPem: privateKey,
+      publicKeyPem: publicKey,
+    });
+
+    let application: ElectronApplication | undefined;
+    try {
+      application = await electron.launch({
+        args: ['electron/main.js', `--user-data-dir=${userDataDir}`],
+        cwd: desktopRoot,
+        env: {
+          ...process.env,
+          JOJO_DESKTOP_RENDERER_URL: '',
+          JOJO_DESKTOP_OTA_BASE_URL: `http://127.0.0.1:${serverPort}`,
+          JOJO_DESKTOP_OTA_PUBLIC_KEY: publicKey,
+        },
+      });
+      const page = await application.firstWindow();
+      await expect.poll(() => page.evaluate(() => window.jojoDesktop?.appName), { timeout: 20_000 }).toBe('jojo-desktop');
+
+      const checkResult = await page.evaluate(() => window.jojoDesktop?.updates?.check());
+      expect(checkResult, JSON.stringify(checkResult)).toMatchObject({
+        supported: true,
+        kind: 'renderer',
+        phase: 'downloaded',
+        availableVersion: `${pkg.version}+99`,
+      });
+
+      await expect(page.getByText(`前端更新 ${pkg.version}+99 已就绪`)).toBeVisible();
+      await page.getByRole('button', { name: '立即载入' }).click();
+
+      await expect.poll(
+        () => page.evaluate(() => document.querySelector('meta[name="jojo-ota-e2e"]')?.getAttribute('content')),
+        { timeout: 15_000 },
+      ).toBe('r99');
+
+      const appInfo = await page.evaluate(() => window.jojoDesktop?.getAppInfo?.());
+      expect(appInfo?.rendererVersion).toBe(`${pkg.version}+99`);
+
+      await expect.poll(async () => {
+        const state = JSON.parse(await readFile(path.join(userDataDir, 'renderer-ota', 'state.json'), 'utf8')) as {
+          probation: unknown;
+          active?: { id?: string };
+        };
+        return { activeId: state.active?.id, probation: state.probation };
+      }).toEqual({
+        activeId: `${pkg.version}+99`,
+        probation: null,
+      });
+    } finally {
+      await application?.close();
+      await new Promise<void>((resolve) => otaServer.close(() => resolve()));
+      await rm(workDir, { recursive: true, force: true });
       await rm(userDataDir, { recursive: true, force: true });
     }
   });

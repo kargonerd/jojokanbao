@@ -11,3 +11,11 @@ test("publishes the initial desktop release without signing credentials", () => 
   assert.match(workflow, /--mac dmg zip --arm64/);
   assert.match(workflow, /--linux AppImage deb --x64/);
 });
+
+test("publishes signed desktop renderer JS OTA bundles to B2", async () => {
+  const otaWorkflow = await readFile(new URL("../../.github/workflows/release-desktop-ota.yml", import.meta.url), "utf8");
+  assert.match(otaWorkflow, /DESKTOP_OTA_SIGNING_KEY/);
+  assert.match(otaWorkflow, /desktop-ota\.mjs pack/);
+  assert.match(otaWorkflow, /desktop-ota\.mjs verify/);
+  assert.match(otaWorkflow, /releases\/desktop\/stable\/renderer-ota\/latest\.json/);
+});
