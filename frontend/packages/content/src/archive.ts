@@ -6,7 +6,7 @@ export const ARCHIVE_CDN_ORIGIN = "https://blacknews.jojokanbao.cn";
 // `/content/search` endpoint; every client now goes through CONTENT_SEARCH_API.
 export const CONTENT_SEARCH_API = "https://s1.jojokanbao.cn/content/search";
 
-export const ARCHIVE_PUBLICATION_NAMES = ["rmrb", "ckxx", "hq", "rmhb", "sjzs"] as const;
+export const ARCHIVE_PUBLICATION_NAMES = ["rmrb", "ckxx", "whb", "hq", "rmhb", "sjzs"] as const;
 export type ArchivePublicationName = (typeof ARCHIVE_PUBLICATION_NAMES)[number];
 
 export interface ArchivePublicationSummary {
@@ -22,6 +22,7 @@ export interface ArchivePublicationSummary {
 export const ARCHIVE_PUBLICATIONS = [
   { id: "rmrb", title: "人民日报", englishTitle: "PEOPLE'S DAILY", years: "1946 — 至今", kind: "报纸", type: "newspaper", defaultIssueId: "19760910" },
   { id: "ckxx", title: "参考消息", englishTitle: "REFERENCE NEWS", years: "1957 — 1998", kind: "报纸", type: "newspaper", defaultIssueId: "19760910" },
+  { id: "whb", title: "文汇报", englishTitle: "WEN HUI BAO", years: "1938 — 1999", kind: "报纸", type: "newspaper", defaultIssueId: "19760910" },
   { id: "hq", title: "红旗", englishTitle: "RED FLAG", years: "1958 — 1988", kind: "杂志", type: "magazine", defaultIssueId: "196419" },
   { id: "rmhb", title: "人民画报", englishTitle: "CHINA PICTORIAL", years: "1950 — 1976", kind: "杂志", type: "magazine", defaultIssueId: "197292" },
   { id: "sjzs", title: "世界知识", englishTitle: "WORLD AFFAIRS", years: "1934 — 2025", kind: "杂志", type: "magazine", defaultIssueId: "196513" },

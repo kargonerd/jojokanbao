@@ -4,7 +4,7 @@ import { JoxClient, transformJoxBytes } from "../src/jox";
 import { gzipSync, strToU8 } from "fflate";
 
 function fixture(publication = "rmrb", issue = "1976-10-09") {
-  const newspaper = publication === "rmrb" || publication === "ckxx";
+  const newspaper = publication === "rmrb" || publication === "ckxx" || publication === "whb";
   const indexKey = `content/newspapers/${publication}/index.jox`;
   const itemPath = newspaper ? `items/${issue.slice(0, 4)}/${issue.slice(5, 7)}/${issue}/manifest.jox` : `items/${issue.slice(0, 4)}/${issue}/manifest.jox`;
   const manifestKey = `${indexKey.slice(0, -9)}${itemPath}`;
@@ -26,14 +26,14 @@ function fixture(publication = "rmrb", issue = "1976-10-09") {
 }
 
 describe("Archive Delivery PDFs", () => {
-  it.each([["rmrb", "1976-10-09", "19761009"], ["ckxx", "1976-09-10", "19760910"],
+  it.each([["rmrb", "1976-10-09", "19761009"], ["ckxx", "1976-09-10", "19760910"], ["whb", "1976-09-10", "19760910"],
     ["hq", "196419", "196419"], ["rmhb", "197292", "197292"], ["sjzs", "196513", "196513"]] as const)(
     "resolves %s from the catalog, index and manifest", async (publication, itemKey, routeId) => {
       const { client, manifestKey, fetchFn } = fixture(publication, itemKey);
       const objectKey = manifestKey.replace("manifest.jox", "assets/changed-name.pdf.jox");
       await expect(loadArchivePdf(client, publication, routeId)).resolves.toEqual({ objectKey, url: `https://cdn.example/${objectKey}?v=new-revision` });
       expect(fetchFn).toHaveBeenCalledTimes(3);
-      expect(fetchFn.mock.calls.every(([input]) => !/\/(RMRB|CKXX|HQ|RMHB|SJZS)\//.test(String(input)))).toBe(true);
+      expect(fetchFn.mock.calls.every(([input]) => !/\/(RMRB|CKXX|WHB|HQ|RMHB|SJZS)\//.test(String(input)))).toBe(true);
     },
   );
 
