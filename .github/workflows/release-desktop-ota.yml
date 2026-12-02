@@ -40,10 +40,6 @@ jobs:
       B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
       DESKTOP_OTA_SIGNING_KEY: ${{ secrets.DESKTOP_OTA_SIGNING_KEY }}
       JOJO_RELEASE_CDN_BASE: ${{ vars.DOWNLOAD_CDN_BASE || 'https://blacknews.jojokanbao.cn' }}
-      VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
-      VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
-      VITE_POSTHOG_TOKEN: ${{ vars.POSTHOG_PROJECT_TOKEN }}
-      VITE_POSTHOG_HOST: ${{ vars.POSTHOG_API_HOST }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
@@ -59,6 +55,8 @@ jobs:
         env:
           INPUT_MIN_SHELL: ${{ inputs.min_shell_version }}
           INPUT_MESSAGE: ${{ inputs.message }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
         shell: bash
         run: |
           set -euo pipefail
@@ -97,9 +95,15 @@ jobs:
       - name: Verify desktop renderer and release tooling
         run: |
           pnpm --filter @jojo/release-tools test
-          pnpm --filter @jojo/desktop typecheck
-          pnpm --filter @jojo/desktop test
-          pnpm --filter @jojo/desktop build
+          pnpm turbo run typecheck test --filter=@jojo/desktop
+
+      - name: Build desktop renderer
+        env:
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_POSTHOG_TOKEN: ${{ vars.POSTHOG_PROJECT_TOKEN }}
+          VITE_POSTHOG_HOST: ${{ vars.POSTHOG_API_HOST }}
+        run: pnpm --filter @jojo/desktop build
 
       - name: Pack and sign renderer OTA bundle
         env:
