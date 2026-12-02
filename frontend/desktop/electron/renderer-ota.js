@@ -2,7 +2,7 @@ import { createHash, randomUUID, verify } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { extractTarGzSafe } from './ota-archive.js';
+import { extractTarGzSafe } from './ota-bundle.js';
 
 export const DEFAULT_OTA_CDN_BASE = 'https://blacknews.jojokanbao.cn';
 const MANIFEST_PATH = '/releases/desktop/stable/renderer-ota/latest.json';

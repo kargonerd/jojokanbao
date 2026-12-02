@@ -2,7 +2,7 @@ import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { packDirectoryToTarGz } from '../../frontend/desktop/electron/ota-archive.js';
+import { packDirectoryToTarGz } from '../../frontend/desktop/electron/ota-bundle.js';
 
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+$/;
 

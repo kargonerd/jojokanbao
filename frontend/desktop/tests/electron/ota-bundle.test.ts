@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
-import { extractTarGzSafe, packDirectoryToTarGz } from '../../electron/ota-archive.js';
+import { extractTarGzSafe, packDirectoryToTarGz } from '../../electron/ota-bundle.js';
 
 const tempDirs: string[] = [];
 
@@ -39,7 +39,7 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-describe('ota-archive', () => {
+describe('ota-bundle', () => {
   it('round-trips nested assets including long paths deterministically', async () => {
     const source = await makeTempDir('jojo-ota-src-');
     const target = await makeTempDir('jojo-ota-dst-');
