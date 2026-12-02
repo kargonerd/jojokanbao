@@ -216,8 +216,8 @@ test.describe('Real Electron client', () => {
         availableVersion: `${pkg.version}+99`,
       });
 
-      await expect(page.getByText(`前端更新 ${pkg.version}+99 已就绪`)).toBeVisible();
-      await page.getByRole('button', { name: '立即载入' }).click();
+      await expect(page.getByText('新内容已就绪')).toBeVisible();
+      await page.getByRole('button', { name: '立即刷新' }).click();
 
       await expect.poll(
         () => page.evaluate(() => document.querySelector('meta[name="jojo-ota-e2e"]')?.getAttribute('content')),

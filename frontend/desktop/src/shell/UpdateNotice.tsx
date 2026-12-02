@@ -30,12 +30,12 @@ export function UpdateNotice() {
   return (
     <aside className="desktop-update-notice" aria-live="polite" aria-label="应用更新已就绪">
       <div>
-        <strong>{isRendererOta ? `前端更新 ${state.availableVersion} 已就绪` : `新版本 ${state.availableVersion} 已就绪`}</strong>
-        <span>{isRendererOta ? '点击立即载入，或下次打开自动生效。' : '重启 JOJO 看报后即可完成更新。'}</span>
+        <strong>{isRendererOta ? '新内容已就绪' : `新版本 ${state.availableVersion} 已就绪`}</strong>
+        <span>{isRendererOta ? '刷新后即可使用，下次打开也会自动生效。' : '重启 JOJO 看报后即可完成更新。'}</span>
       </div>
       <button type="button" onClick={() => setDismissedVersion(state.availableVersion)}>稍后</button>
       <button className="is-primary" type="button" onClick={() => void window.jojoDesktop?.updates?.install()}>
-        {isRendererOta ? '立即载入' : '重启安装'}
+        {isRendererOta ? '立即刷新' : '重启安装'}
       </button>
     </aside>
   );

@@ -100,6 +100,9 @@ export function SettingsPage() {
   };
 
   const closeBehaviorDescription = closeBehaviorOptions.find((option) => option.value === closeBehavior)?.description;
+  const rendererRevision = appInfo?.rendererVersion && appInfo.rendererVersion !== appInfo.version
+    ? appInfo.rendererVersion.split('+')[1]
+    : undefined;
 
   return (
     <main className="desktop-settings">
@@ -161,7 +164,7 @@ export function SettingsPage() {
           <div className="desktop-preference-control">
             {updateState?.phase === 'downloaded' ? (
               <button type="button" onClick={() => void window.jojoDesktop?.updates?.install()}>
-                {updateState.kind === 'renderer' ? '立即载入' : '重启安装'}
+                {updateState.kind === 'renderer' ? '立即刷新' : '重启安装'}
               </button>
             ) : (
               <button
@@ -192,9 +195,7 @@ export function SettingsPage() {
         <span>JOJO看报</span>
         <span>
           版本 {appInfo?.version ?? '开发预览'}
-          {appInfo?.rendererVersion && appInfo.rendererVersion !== appInfo.version
-            ? `（前端 ${appInfo.rendererVersion}）`
-            : ''}
+          {rendererRevision ? ` (#${rendererRevision})` : ''}
         </span>
         <span>{appInfo ? `${appInfo.platform} · ${appInfo.arch}` : '浏览器预览'}</span>
       </footer>

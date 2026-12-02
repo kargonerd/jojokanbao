@@ -60,7 +60,7 @@ CDN 完成配置前，发行工作流会在“Verify … through CDN”步骤失
 
 | 客户端 | 更新内容 | 机制 | 用户确认 |
 | --- | --- | --- | --- |
-| Windows / macOS / Linux | 桌面前端 JS 与静态资源 | 主进程验证 Ed25519 签名与 `minShellVersion`，下载校验 `.tar.gz` 到 `userData/renderer-ota`；2 次启动未健康回报则自动回滚 | 下次启动生效，或点击通知中的“立即载入”即时重载 |
+| Windows / macOS / Linux | 桌面前端 JS 与静态资源 | 主进程验证 Ed25519 签名与 `minShellVersion`，下载校验 `.tar.gz` 到 `userData/renderer-ota`；2 次启动未健康回报则自动回滚 | 下次启动生效，或点击通知中的“立即刷新”即时生效 |
 | Windows / Linux AppImage | 原生桌面包 | `electron-updater` 读取各平台 `latest*.yml` | 后台下载，安装前提示重启 |
 | macOS / Linux DEB | 原生桌面包 | 官网下载；macOS 签名上线后再启用应用内更新 | 系统安装流程确认 |
 | Android 标准版 / 墨水版 | JS 与静态资源 | EAS Update；按 runtime version 和渠道隔离 | 下次启动自动生效，也可在设置中手动检查 |

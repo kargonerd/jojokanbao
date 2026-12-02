@@ -72,7 +72,7 @@ async function runRendererOtaCheck() {
         kind: 'renderer',
         phase: 'available',
         availableVersion: version,
-        message: `发现新版前端 ${version}，准备下载…`,
+        message: '发现可用更新，准备下载…',
       });
     },
     onProgress: (percent) => {
@@ -81,7 +81,7 @@ async function runRendererOtaCheck() {
         kind: 'renderer',
         phase: 'downloading',
         progress: percent,
-        message: `正在下载前端更新 ${percent}%`,
+        message: `正在下载更新 ${percent}%`,
       });
     },
   });
@@ -95,7 +95,7 @@ async function runRendererOtaCheck() {
       progress: 100,
       currentVersion: currentVersionLabel(),
       availableVersion: result.version,
-      message: `前端更新 ${result.version} 已就绪，重新载入后生效。`,
+      message: '新内容已就绪，刷新后即可生效。',
       checkedAt,
     });
   }
@@ -109,8 +109,8 @@ async function runRendererOtaCheck() {
       currentVersion: currentVersionLabel(),
       availableVersion: undefined,
       message: updaterSupported()
-        ? '发现新版本前端，等待客户端完整更新…'
-        : `发现新版前端（需升级客户端至 ${result.minShellVersion}），请前往官网下载最新版。`,
+        ? '发现新版本，正在等待客户端升级…'
+        : `有新版本可用，请前往官网下载最新版客户端（需 ${result.minShellVersion} 或更高版本）。`,
       checkedAt,
     });
   }
@@ -124,7 +124,7 @@ async function runRendererOtaCheck() {
     availableVersion: undefined,
     message: updaterSupported()
       ? '当前已是最新版本。'
-      : '当前前端已是最新版本；桌面底座更新请从官网下载。',
+      : '当前已是最新内容，客户端大版本升级请前往官网下载。',
     checkedAt,
   });
 }
@@ -227,7 +227,7 @@ function registerUpdaterIpc() {
         progress: undefined,
         currentVersion: activated.bundle.id,
         availableVersion: undefined,
-        message: `已应用前端更新 ${activated.bundle.id}。`,
+        message: '已更新至最新内容。',
         checkedAt: new Date().toISOString(),
       });
       await onReloadRenderer(activated.indexPath);
