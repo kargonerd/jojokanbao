@@ -2,7 +2,7 @@ import { FeedbackDialog } from "@jojo/web/desktop";
 import { Link } from "react-router-dom";
 import { useEffect, useState } from 'react';
 
-type AppInfo = { version: string; platform: string; arch: string };
+type AppInfo = { version: string; rendererVersion?: string; platform: string; arch: string };
 type CloseBehavior = 'ask' | 'tray' | 'quit';
 
 const closeBehaviorOptions: Array<{
@@ -160,7 +160,9 @@ export function SettingsPage() {
           </div>
           <div className="desktop-preference-control">
             {updateState?.phase === 'downloaded' ? (
-              <button type="button" onClick={() => void window.jojoDesktop?.updates?.install()}>重启安装</button>
+              <button type="button" onClick={() => void window.jojoDesktop?.updates?.install()}>
+                {updateState.kind === 'renderer' ? '立即载入' : '重启安装'}
+              </button>
             ) : (
               <button
                 type="button"
@@ -188,7 +190,12 @@ export function SettingsPage() {
 
       <footer className="desktop-settings-about" aria-label="关于 JOJO看报">
         <span>JOJO看报</span>
-        <span>版本 {appInfo?.version ?? '开发预览'}</span>
+        <span>
+          版本 {appInfo?.version ?? '开发预览'}
+          {appInfo?.rendererVersion && appInfo.rendererVersion !== appInfo.version
+            ? `（前端 ${appInfo.rendererVersion}）`
+            : ''}
+        </span>
         <span>{appInfo ? `${appInfo.platform} · ${appInfo.arch}` : '浏览器预览'}</span>
       </footer>
 

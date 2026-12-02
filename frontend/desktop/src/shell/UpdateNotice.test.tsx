@@ -37,4 +37,20 @@ describe('UpdateNotice', () => {
     fireEvent.click(await screen.findByRole('button', { name: '稍后' }));
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
   });
+
+  it('offers instant reload for staged renderer OTA updates', async () => {
+    window.jojoDesktop!.updates!.getState = vi.fn().mockResolvedValue({
+      supported: true,
+      kind: 'renderer',
+      phase: 'downloaded',
+      currentVersion: '0.0.14',
+      availableVersion: '0.0.14+5',
+      message: '前端更新已就绪',
+    });
+
+    render(<UpdateNotice />);
+    expect(await screen.findByText('前端更新 0.0.14+5 已就绪')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '立即载入' }));
+    await waitFor(() => expect(install).toHaveBeenCalledOnce());
+  });
 });

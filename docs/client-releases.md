@@ -20,6 +20,7 @@ jojo-newspaper/
         mac-arm64/     *.dmg, *.zip, *.blockmap, latest-mac.yml
         mac-x64/       *.dmg, *.zip, *.blockmap, latest-mac.yml
         linux-x64/     *.AppImage, *.deb, *.blockmap, latest-linux.yml
+        renderer-ota/  bundles/*.tar.gz, latest.json
         catalog.json
         SHA256SUMS.txt
     mobile/
@@ -59,6 +60,7 @@ CDN 完成配置前，发行工作流会在“Verify … through CDN”步骤失
 
 | 客户端 | 更新内容 | 机制 | 用户确认 |
 | --- | --- | --- | --- |
+| Windows / macOS / Linux | 桌面前端 JS 与静态资源 | 主进程验证 Ed25519 签名与 `minShellVersion`，下载校验 `.tar.gz` 到 `userData/renderer-ota`；2 次启动未健康回报则自动回滚 | 下次启动生效，或点击通知中的“立即载入”即时重载 |
 | Windows / Linux AppImage | 原生桌面包 | `electron-updater` 读取各平台 `latest*.yml` | 后台下载，安装前提示重启 |
 | macOS / Linux DEB | 原生桌面包 | 官网下载；macOS 签名上线后再启用应用内更新 | 系统安装流程确认 |
 | Android 标准版 / 墨水版 | JS 与静态资源 | EAS Update；按 runtime version 和渠道隔离 | 下次启动自动生效，也可在设置中手动检查 |
@@ -95,6 +97,7 @@ GitHub Actions variables：
 GitHub Actions secrets：
 
 - B2：`B2_KEY_ID`、`B2_APPLICATION_KEY`、`B2_BUCKET`
+- Desktop JS OTA：`DESKTOP_OTA_SIGNING_KEY`（Ed25519 PKCS#8 私钥 PEM，对应公钥保存在 `frontend/desktop/electron/ota-public-key.pem`；可用 `node tools/release/desktop-ota.mjs keygen` 轮换）
 - Expo：`EXPO_TOKEN`
 首个桌面稳定版暂不配置 Windows 或 macOS 代码签名。GitHub Release 会明确标注未签名；Windows
 安装时会显示未知发布者提示，macOS 需要用户确认打开且暂不启用应用内自动更新。以后接入签名时，
@@ -110,7 +113,9 @@ GitHub Actions secrets：
 4. 工作流构建并校验安装包，将其写入 B2，公开 GitHub Release，再发布渠道指针。
 5. 检查 `https://reader.jojokanbao.cn/download`，并从真实设备完成一次升级验证。
 
-仅修改 JS/资源且不涉及原生兼容性时，手动运行 `Release · Mobile OTA Rollout`：选择
+仅修改桌面端 JS/资源且不涉及 `electron/main.js`、`preload.cjs` 或原生兼容变更时，手动运行 `Release · Desktop JS OTA`：填写更新说明、`rollout_percentage`，必要时指定 `min_shell_version`（若改过 IPC 协议或主进程能力，需先通过 `desktop-vX.Y.Z` 发布新原生底座）。
+
+仅修改移动端 JS/资源且不涉及原生兼容性时，手动运行 `Release · Mobile OTA Rollout`：选择
 `publish`、客户端变体、初始灰度比例和清晰的用户可读说明。观察 EAS insights 后，使用任务
 摘要中的 update group ID 执行 `adjust` 放量，或执行 `rollback` 回滚。
 
