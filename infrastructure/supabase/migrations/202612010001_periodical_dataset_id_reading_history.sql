@@ -1,4 +1,5 @@
--- Allow Wen Hui Bao ('whb') periodical entries in synced reading history.
+-- Validate periodical publication IDs by Dataset ID format rather than a
+-- hardcoded allowlist so new periodicals do not require database migrations.
 create or replace function public.sync_reading_history(p_user_id uuid, p_records jsonb, p_cleared_at bigint default 0)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
@@ -32,7 +33,8 @@ begin
           and (not entry ? 'chapterId' or (jsonb_typeof(entry->'chapterId') = 'string' and char_length(entry->>'chapterId') between 1 and 500))
           and (not entry ? 'chapterProgress' or (jsonb_typeof(entry->'chapterProgress') = 'number' and (entry->>'chapterProgress')::numeric between 0 and 1))
         when 'periodical' then
-          entry->>'publication' in ('rmrb', 'ckxx', 'whb', 'hq', 'rmhb', 'sjzs')
+          jsonb_typeof(entry->'publication') = 'string'
+          and entry->>'publication' ~ '^[a-z0-9][a-z0-9-]{0,63}$'
           and jsonb_typeof(entry->'issueId') = 'string' and entry->>'issueId' ~ '^\d{6}(\d{2})?$'
           and jsonb_typeof(entry->'currentPage') = 'number' and entry->>'currentPage' ~ '^\d+$' and (entry->>'currentPage')::numeric between 1 and 100000
           and jsonb_typeof(entry->'totalPages') = 'number' and entry->>'totalPages' ~ '^\d+$' and (entry->>'totalPages')::numeric between 0 and 100000
