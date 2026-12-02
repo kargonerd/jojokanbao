@@ -407,6 +407,7 @@ export class DesktopRendererOtaManager {
 
     const manifestUrl = resolveOtaManifestUrl(this.configuredBaseUrl, this.isPackaged);
     const manifestResponse = await this.fetchImpl(manifestUrl, {
+      cache: 'no-store',
       headers: { accept: 'application/json', 'cache-control': 'no-cache' },
       redirect: 'manual',
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),

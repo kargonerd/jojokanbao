@@ -210,6 +210,15 @@ async function runCli(argv) {
     const manifest = JSON.parse(await readFile(flags.manifest, 'utf8'));
     const publicKeyPem = await readFile(flags['public-key'], 'utf8');
     const payload = verifyOtaManifestSignature(manifest, publicKeyPem);
+    if (flags['expected-version'] && payload.version !== flags['expected-version']) {
+      throw new Error(`Expected OTA version ${flags['expected-version']}, received ${payload.version}`);
+    }
+    if (flags['expected-revision'] !== undefined) {
+      const expectedRevision = Number.parseInt(flags['expected-revision'], 10);
+      if (payload.revision !== expectedRevision) {
+        throw new Error(`Expected OTA revision ${expectedRevision}, received ${payload.revision}`);
+      }
+    }
     if (flags.bundle) {
       const archive = await readFile(flags.bundle);
       const actualSha = createHash('sha256').update(archive).digest('hex');

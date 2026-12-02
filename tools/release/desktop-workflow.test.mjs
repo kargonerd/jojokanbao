@@ -17,5 +17,7 @@ test("publishes signed desktop renderer JS OTA bundles to B2", async () => {
   assert.match(otaWorkflow, /DESKTOP_OTA_SIGNING_KEY/);
   assert.match(otaWorkflow, /desktop-ota\.mjs pack/);
   assert.match(otaWorkflow, /desktop-ota\.mjs verify/);
+  assert.match(otaWorkflow, /--expected-revision/);
+  assert.match(otaWorkflow, /purge-cache\.mjs/);
   assert.match(otaWorkflow, /releases\/desktop\/stable\/renderer-ota\/latest\.json/);
 });
