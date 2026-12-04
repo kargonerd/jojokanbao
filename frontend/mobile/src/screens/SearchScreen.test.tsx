@@ -19,6 +19,22 @@ vi.mock("react-native", () => ({
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ navigate: mocks.navigate }) }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "main" }));
 vi.mock("../components/ScreenHeader", () => ({ ScreenHeader: () => null }));
+vi.mock("../components/SearchDateFilter", async () => {
+  const { createElement } = await import("react");
+  return {
+    EMPTY_SEARCH_DATE_RANGE: { startDate: "", endDate: "" },
+    // The sheet itself is covered by SearchDateFilter.test; here the stub only
+    // exposes the applied range and lets a test drive a change.
+    SearchDateFilter: ({ value, onChange }: {
+      value: { startDate: string; endDate: string };
+      onChange: (value: { startDate: string; endDate: string }) => void;
+    }) => createElement(
+      "button",
+      { onClick: () => onChange({ startDate: "19800101", endDate: "19801231" }) },
+      createElement("span", null, `时间筛选:${value.startDate || "全部"}`),
+    ),
+  };
+});
 vi.mock("../config/appVariant", () => ({ get IS_EINK_RELEASE() { return mocks.eInk; } }));
 vi.mock("../lib/haptics", () => ({ impactHaptic: vi.fn() }));
 vi.mock("../lib/search", () => ({ searchArchive: mocks.search, searchBooks: mocks.searchBooks }));
@@ -128,6 +144,29 @@ describe.each([false, true])("search article reading (eInk=%s)", (eInk) => {
     expect(button("显示全文")).toBeUndefined();
     await act(async () => button("查看原版 PDF").props.onPress());
     expect(mocks.navigate).toHaveBeenCalledWith("Reader", expect.objectContaining({ page: undefined }));
+  });
+});
+
+describe("periodical time filter", () => {
+  it("re-runs the current query with the selected range", async () => {
+    await search();
+    expect(button("时间筛选:全部")).toBeDefined();
+    await act(async () => button("时间筛选:全部").props.onClick());
+    expect(mocks.search).toHaveBeenLastCalledWith(expect.objectContaining({
+      keyword: "测试", page: 1, startDate: "1980-01-01", endDate: "1980-12-31",
+    }));
+    expect(button("时间筛选:19800101")).toBeDefined();
+  });
+
+  it("keeps the range on later pages and drops it for book search", async () => {
+    await search();
+    await act(async () => button("时间筛选:全部").props.onClick());
+    await act(async () => button("加载更多").props.onClick());
+    expect(mocks.search).toHaveBeenLastCalledWith(expect.objectContaining({
+      page: 2, startDate: "1980-01-01", endDate: "1980-12-31",
+    }));
+    await act(async () => button("书籍").props.onPress());
+    expect(button("时间筛选:19800101")).toBeUndefined();
   });
 });
 
