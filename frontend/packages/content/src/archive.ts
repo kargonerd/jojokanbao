@@ -86,6 +86,27 @@ export function getLatestRmrbAvailableDate(now = new Date()): string {
   ].join("");
 }
 
+export const ARCHIVE_EARLIEST_ISSUE_ID = "19460515";
+
+export interface SearchPeriodPreset {
+  value: string;
+  label: string;
+  startDate: string;
+  endDate: string;
+}
+
+// Search date shortcuts shared by Web and native clients so both offer the
+// same historical boundaries. An empty `endDate` means "up to the latest
+// available issue", which each client resolves at render time.
+export const SEARCH_PERIOD_PRESETS: readonly SearchPeriodPreset[] = [
+  { value: "new-democratic", label: "新民主主义革命", startDate: "19460515", endDate: "19490930" },
+  { value: "socialist-construction", label: "社会主义革命和建设", startDate: "19491001", endDate: "19781217" },
+  { value: "great-leap-forward", label: "大跃进", startDate: "19580101", endDate: "19601231" },
+  { value: "cultural-revolution", label: "“文革”十年", startDate: "19660516", endDate: "19761006" },
+  { value: "reform-opening", label: "改革开放新时期", startDate: "19781218", endDate: "20121107" },
+  { value: "new-era", label: "新时代", startDate: "20121108", endDate: "" },
+];
+
 // Inclusive gaps in the protected archive. Keep this domain rule in the shared
 // package so Web and native date pickers cannot offer known-missing issues.
 const RMRB_MISSING_RANGES: ReadonlyArray<readonly [string, string]> = [

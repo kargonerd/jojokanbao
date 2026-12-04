@@ -3,6 +3,7 @@ import {
   ARCHIVE_PUBLICATION_NAMES,
   isLibrarySourceEnabled,
   searchResultTitle,
+  toSearchApiDate,
   type ArchivePublicationName,
 } from "@jojo/content";
 import { useNavigation, type NavigationProp } from "@react-navigation/native";
@@ -19,6 +20,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ScreenHeader } from "../components/ScreenHeader";
+import { EMPTY_SEARCH_DATE_RANGE, SearchDateFilter, type SearchDateRange } from "../components/SearchDateFilter";
 import { IS_EINK_RELEASE } from "../config/appVariant";
 import { impactHaptic } from "../lib/haptics";
 import { REMOVE_CLIPPED_SUBVIEWS } from "../lib/nativePerformance";
@@ -173,6 +175,7 @@ export function SearchScreen() {
   const [scope, setScope] = useState<SearchScope>("periodical");
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
+  const [dateRange, setDateRange] = useState<SearchDateRange>(EMPTY_SEARCH_DATE_RANGE);
   const [results, setResults] = useState<ArchiveSearchResult[]>([]);
   const [bookResults, setBookResults] = useState<BookSearchResult[]>([]);
   const [visibleBooks, setVisibleBooks] = useState<MobileBook[]>([]);
@@ -189,6 +192,10 @@ export function SearchScreen() {
   const listRef = useRef<FlatList<SearchListItem>>(null);
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
+  // Search requests read the range from this ref so a filter change can kick
+  // off the reload before the next render commits the new state.
+  const dateRangeRef = useRef(dateRange);
+  dateRangeRef.current = dateRange;
   const booksRef = useRef(visibleBooks);
   booksRef.current = visibleBooks;
 
@@ -210,7 +217,14 @@ export function SearchScreen() {
   useEffect(() => () => controllerRef.current?.abort(), []);
 
   async function fetchPeriodicalPage(keyword: string, nextPage: number, signal: AbortSignal): Promise<PageBatch> {
-    const response = await searchArchive({ keyword, page: nextPage, size: PAGE_SIZE, signal });
+    const { startDate, endDate } = dateRangeRef.current;
+    const response = await searchArchive({
+      keyword,
+      page: nextPage,
+      size: PAGE_SIZE,
+      signal,
+      ...(startDate && endDate ? { startDate: toSearchApiDate(startDate), endDate: toSearchApiDate(endDate) } : {}),
+    });
     return { batch: response.results, total: response.total, reachedEnd: response.results.length < PAGE_SIZE };
   }
 
@@ -313,6 +327,13 @@ export function SearchScreen() {
     void submit(page + 1);
   }
 
+  function applyDateRange(next: SearchDateRange) {
+    dateRangeRef.current = next;
+    setDateRange(next);
+    // Re-run the current query so the visible list matches the new range.
+    if (submittedQuery) void submit(1, submittedQuery);
+  }
+
   function switchScope(nextScope: SearchScope) {
     if (nextScope === scope) return;
     controllerRef.current?.abort();
@@ -325,6 +346,9 @@ export function SearchScreen() {
     setReachedEnd(false);
     setLoadMoreError(false);
     setError("");
+    // Only periodicals support a date filter, so a scope switch drops it.
+    dateRangeRef.current = EMPTY_SEARCH_DATE_RANGE;
+    setDateRange(EMPTY_SEARCH_DATE_RANGE);
     // A failed or empty catalog load must not permanently disable book search.
     if (nextScope === "book" && visibleBooks.length === 0) setBooksReady(false);
   }
@@ -379,6 +403,16 @@ export function SearchScreen() {
             <Text style={[styles.searchButtonText, { color: theme.inverse, fontFamily: theme.sans }]}>搜索</Text>
           </Pressable>
         </View>
+        {scope === "periodical" && submittedQuery ? (
+          <View style={styles.filterSlot}>
+            <SearchDateFilter
+              value={dateRange}
+              onChange={applyDateRange}
+              hapticsEnabled={hapticsEnabled}
+              theme={theme}
+            />
+          </View>
+        ) : null}
       </View>
 
       {loading ? (
@@ -482,6 +516,7 @@ const styles = StyleSheet.create({
   scopeTab: { paddingHorizontal: 14, paddingVertical: 9, borderBottomWidth: 2, borderBottomColor: "transparent" },
   scopeTabText: { fontSize: 12, fontWeight: "800" },
   searchBox: { minHeight: 59, borderWidth: 2, paddingLeft: 12, paddingRight: 8, flexDirection: "row", alignItems: "center", gap: 8 },
+  filterSlot: { marginTop: 10 },
   input: { height: 54, flex: 1, minWidth: 0, paddingVertical: 0, fontSize: 15 },
   searchButton: { width: 70, height: 40, alignItems: "center", justifyContent: "center" },
   searchButtonText: { fontSize: 12, fontWeight: "900" },

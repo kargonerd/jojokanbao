@@ -3,10 +3,12 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 import axios from "axios";
 import { analytics } from "@jojo/analytics";
 import {
+  ARCHIVE_EARLIEST_ISSUE_ID,
   ARCHIVE_PUBLICATIONS,
   ARCHIVE_PUBLICATION_BY_ID,
   ARCHIVE_PUBLICATION_NAMES,
   CONTENT_SEARCH_API,
+  SEARCH_PERIOD_PRESETS,
   searchResultQuote,
   searchResultTitle,
   withSearchLocation,
@@ -79,16 +81,6 @@ const SORT_OPTIONS = [
   { value: "match", label: "最佳匹配" },
   { value: "timeAsc", label: "时间升序" },
   { value: "timeDesc", label: "时间降序" },
-] as const;
-
-const EARLIEST_AVAILABLE_DATE = "19460515";
-const SEARCH_PERIODS = [
-  { value: "new-democratic", label: "新民主主义革命", startDate: "19460515", endDate: "19490930" },
-  { value: "socialist-construction", label: "社会主义革命和建设", startDate: "19491001", endDate: "19781217" },
-  { value: "great-leap-forward", label: "大跃进", startDate: "19580101", endDate: "19601231" },
-  { value: "cultural-revolution", label: "“文革”十年", startDate: "19660516", endDate: "19761006" },
-  { value: "reform-opening", label: "改革开放新时期", startDate: "19781218", endDate: "20121107" },
-  { value: "new-era", label: "新时代", startDate: "20121108", endDate: "" },
 ] as const;
 
 const SEARCH_CONTENT_TYPES: readonly SearchContentTypeOption[] = [
@@ -307,7 +299,7 @@ export function SearchPage({
   const bookSearchReady = requestedContentType !== "book" || bookCatalogReady;
   const activeBookCatalogError = requestedContentType === "book" && bookCatalogError;
   const latestAvailableDate = getLatestRmrbAvailableDate();
-  const disableUnavailableDate = (date: string) => date < EARLIEST_AVAILABLE_DATE || date > latestAvailableDate;
+  const disableUnavailableDate = (date: string) => date < ARCHIVE_EARLIEST_ISSUE_ID || date > latestAvailableDate;
 
   useEffect(() => {
 
@@ -693,7 +685,7 @@ export function SearchPage({
                   disabledEndDate={disableUnavailableDate}
                   editable
                   shortcutLabel="常用时期"
-                  shortcuts={SEARCH_PERIODS.map((period) => ({
+                  shortcuts={SEARCH_PERIOD_PRESETS.map((period) => ({
                     ...period,
                     endDate: period.endDate || latestAvailableDate,
                   }))}
