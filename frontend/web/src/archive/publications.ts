@@ -55,6 +55,9 @@ export const PUBLICATIONS: Record<PublicationName, PublicationConfig> = {
   ckxx: {
     name: "ckxx", label: "参考消息", type: "newspaper", defaultId: "19760910",
   },
+  whb: {
+    name: "whb", label: "文汇报", type: "newspaper", defaultId: "19760910",
+  },
   hq: {
     name: "hq", label: "红旗", type: "magazine", defaultId: "196419",
     genSeqText: genSeqTextDefault,

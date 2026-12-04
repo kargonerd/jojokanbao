@@ -21,7 +21,7 @@ test.beforeEach(async ({ page }) => {
     const publication = key.split("/")[2] ?? "rmrb";
     let value: unknown;
     if (key === "catalog.jox") {
-      value = { formatVersion: "jojo-catalog/1", datasets: ["rmrb", "ckxx", "hq", "rmhb", "sjzs"].map(datasetId => ({ datasetId, indexObject: `content/newspapers/${datasetId}/index.jox` })) };
+      value = { formatVersion: "jojo-catalog/1", datasets: ["rmrb", "ckxx", "whb", "hq", "rmhb", "sjzs"].map(datasetId => ({ datasetId, indexObject: `content/newspapers/${datasetId}/index.jox` })) };
     } else if (key.endsWith("/index.jox")) {
       value = { formatVersion: "jojo-delivery-index/1", datasetId: publication,
         itemPath: "items/{YYYY}/{MM}/{YYYY-MM-DD}/manifest.jox",
