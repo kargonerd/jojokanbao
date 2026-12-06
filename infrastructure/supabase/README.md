@@ -201,42 +201,28 @@ it never receives direct access to the private invitation tables.
 
 ## Reader nicknames
 
-Every profile has a unique `display_name` such as `雪豹-TGH`, selected by a
-database trigger from a private pool of 3,000 animal and plant names.
-The three-letter suffix omits `I` and `O` to avoid confusion with digits. It
-provides 41,472,000 possible generated names without loading the pool into the
-Web client. Exactly 2,700 base names are three Chinese characters or fewer;
-the remaining 300 longer names preserve some variety without requiring a
-separate weighting rule in the database trigger.
+Every profile has a `display_name` such as `雪豹` or `青琥珀`, assigned by a
+database trigger from a private pool of 47,721 curated Simplified-Chinese
+2–3 character names (`private.profile_name_pool`) via an `O(1)` sequence
+(`private.profile_name_seq`). Pure 2–3 character words across animals, plants,
+nature, and cultural objects appear first (`seq = 1..1472`), followed by
+shuffled 3-character prefixed and suffixed pen names.
 
-The checked-in pool includes 173 curated familiar names such as `东北虎`,
-`牡丹`, and `蒲公英`, together with 2,827 names derived from *The National
-Checklist of Taiwan (Catalogue of Life in Taiwan, TaiCOL)* Version 1.13. The derived names
-use accepted species records, are normalized to Simplified Chinese, and are
-distributed across taxonomic classes instead of being dominated by insects.
-Source attribution:
+The trigger ignores client-supplied signup metadata, skips any name already
+present in `public.profiles`, and works without holding a table-wide lock.
+Authenticated browser clients cannot update `display_name`. Existing profiles
+may retain stripped legacy base names up to 7 Chinese characters and historical
+duplicates, while every newly allocated nickname is guaranteed not to collide.
 
-- Shao K, Chung K (2024), Taiwan Biodiversity Information Facility (TaiBIF)
-- DOI: https://doi.org/10.15468/auw1kd
-- License: https://creativecommons.org/licenses/by/4.0/
-
-The SQL pool is reproducible from the pinned Darwin Core archive:
+The SQL pool is reproducible using standard-library Python:
 
 ```bash
-python -m pip install -r supabase/scripts/requirements.txt
 python supabase/scripts/build_profile_name_pool.py
 ```
 
-The builder verifies the source archive checksum before replacing the checked-in
-migration, so an upstream dataset change cannot silently alter assigned-name
-inputs.
-
-The trigger ignores client-supplied signup metadata, so accounts created
-outside the Web client follow the same rule. The migration assigns generated
-names to existing profiles and enforces uniqueness in the database.
-Authenticated browser clients cannot update them. A future reviewed migration
-may introduce reader-controlled renaming without weakening the current
-default.
+The builder uses a fixed deterministic shuffle seed so regenerating the checked-in
+migration is repeatable. A future reviewed migration may introduce
+reader-controlled renaming without weakening the current default.
 
 ## Database backup and recovery plan
 
