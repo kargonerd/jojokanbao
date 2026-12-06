@@ -688,7 +688,7 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
 
   // ─── Document title ───
   useEffect(() => {
-    const titles: Record<string, string> = { rmrb: "人民日报", ckxx: "参考消息", hq: "红旗", rmhb: "人民画报", sjzs: "世界知识" };
+    const titles: Record<string, string> = { rmrb: "人民日报", ckxx: "参考消息", whb: "文汇报", hq: "红旗", rmhb: "人民画报", sjzs: "世界知识" };
     document.title = `${titles[name] || name} ${id} - JOJO看报`;
   }, [name, id]);
 

@@ -1,4 +1,5 @@
 import { BrowserWindow, Menu, Tray, app, ipcMain, nativeImage, net, protocol, screen, session, shell } from 'electron';
+import { readFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,9 +17,21 @@ import {
   resolveDesktopSearchOrigin,
 } from './search-gateway.js';
 import { getDefaultWindowBounds, getRestorableWindowBounds } from './window-state.js';
+import { DesktopRendererOtaManager } from './renderer-ota.js';
 import { setupDesktopUpdater, stopDesktopUpdater } from './updater.js';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
+const resolveShellVersion = () => {
+  const electronVersion = app.getVersion();
+  if (app.isPackaged && /^\d+\.\d+\.\d+$/.test(electronVersion)) return electronVersion;
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(currentDir, '../package.json'), 'utf8'));
+    if (typeof pkg.version === 'string' && /^\d+\.\d+\.\d+$/.test(pkg.version)) return pkg.version;
+  } catch {
+    // Fall back to Electron's reported version when package metadata is absent.
+  }
+  return electronVersion;
+};
 const brandIconPath = path.join(currentDir, '../dist/brand/jojo-kanbao-mark.png');
 const windowsIconPath = path.join(currentDir, 'assets/icon.ico');
 const appIconPath = process.platform === 'win32' ? windowsIconPath : brandIconPath;
@@ -35,6 +48,8 @@ let mainWindow;
 let tray;
 let isQuitting = false;
 let pendingCloseWindow;
+let rendererOtaManager;
+let activeRendererEntry;
 let closeBehavior = 'ask';
 let ragWorkspaceEnabled = false;
 let timesWorkspaceEnabled = false;
@@ -306,8 +321,25 @@ async function createWindow() {
     if (url.startsWith('https://') || url.startsWith('mailto:')) void shell.openExternal(url);
   });
 
+  const handleProbationFailure = async () => {
+    if (!rendererOtaManager?.probationActive || window.isDestroyed()) return;
+    const recovery = await rendererOtaManager.rollbackActiveProbation().catch(() => null);
+    if (recovery?.rolledBack && !window.isDestroyed()) {
+      activeRendererEntry = { indexPath: recovery.indexPath, usingOta: Boolean(recovery.activeBundle) };
+      await window.loadFile(recovery.indexPath);
+    }
+  };
+  window.webContents.on('did-fail-load', (_event, errorCode, _desc, _url, isMainFrame) => {
+    if (isMainFrame && errorCode !== -3) void handleProbationFailure();
+  });
+  window.webContents.on('render-process-gone', () => {
+    void handleProbationFailure();
+  });
+
   if (rendererUrl) {
     void window.loadURL(rendererUrl);
+  } else if (activeRendererEntry?.usingOta) {
+    void window.loadFile(activeRendererEntry.indexPath);
   } else {
     void window.loadFile(path.join(currentDir, '../dist/index.html'));
   }
@@ -315,7 +347,8 @@ async function createWindow() {
 }
 
 ipcMain.handle('jojo-desktop:app-info', () => ({
-  version: app.getVersion(),
+  version: resolveShellVersion(),
+  rendererVersion: rendererOtaManager?.getCurrentRendererVersion?.() ?? resolveShellVersion(),
   platform: process.platform,
   arch: process.arch
 }));
@@ -388,6 +421,16 @@ if (!hasSingleInstanceLock) {
       readerOrigin,
       agentOrigin,
     }));
+    rendererOtaManager = new DesktopRendererOtaManager({
+      userDataDir: app.getPath('userData'),
+      builtinIndexPath: path.join(currentDir, '../dist/index.html'),
+      shellVersion: resolveShellVersion(),
+      isPackaged: app.isPackaged,
+      configuredBaseUrl: process.env.JOJO_DESKTOP_OTA_BASE_URL,
+      publicKeyPem: !app.isPackaged ? process.env.JOJO_DESKTOP_OTA_PUBLIC_KEY : undefined,
+      fetch: (target, init) => net.fetch(target, init),
+    });
+    activeRendererEntry = await rendererOtaManager.resolveStartupEntry();
     closeBehavior = await readCloseBehavior();
     setupApplicationMenu();
     setupTray();
@@ -395,6 +438,13 @@ if (!hasSingleInstanceLock) {
     setupDesktopUpdater({
       getMainWindow: () => mainWindow,
       beforeInstall: () => { isQuitting = true; },
+      rendererOta: rendererOtaManager,
+      onReloadRenderer: async (indexPath) => {
+        activeRendererEntry = { indexPath, usingOta: true };
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          await mainWindow.loadFile(indexPath);
+        }
+      },
     });
 
     app.on('activate', () => {

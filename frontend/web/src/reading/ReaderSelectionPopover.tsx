@@ -2,7 +2,7 @@ import { positionReaderSelection, type ReaderSelectionRect } from "@jojo/ui/read
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import "./ReaderSelectionPopover.css";
 
-export function ReaderSelectionPopover({ rect, width, children }: { rect: ReaderSelectionRect; width: number; children: ReactNode }) {
+export function ReaderSelectionPopover({ rect, width, onDismiss, children }: { rect: ReaderSelectionRect; width: number; onDismiss?: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState({ width, height: 64, left: 0, top: 48, right: window.innerWidth, bottom: window.innerHeight - 16 });
   useLayoutEffect(() => {
@@ -26,7 +26,8 @@ export function ReaderSelectionPopover({ rect, width, children }: { rect: Reader
   // the passage is safe again. The positioner keeps its clearance switch as the
   // documented fallback for engines that ignore the suppression.
   const position = positionReaderSelection(rect, layout, layout);
-  return <div ref={ref} onPointerDown={(event) => { if ((event.target as Element).closest("button")) event.preventDefault(); }} className="book-selection-tools" data-side={position?.above ? "above" : "below"}
+  return <div ref={ref} onPointerDown={(event) => { if ((event.target as Element).closest("button")) event.preventDefault(); }}
+    onClick={(event) => { if (!(event.target as Element).closest("button")) onDismiss?.(); }} className="book-selection-tools" data-side={position?.above ? "above" : "below"}
     style={{ width, left: position?.left, top: position?.top, visibility: position ? "visible" : "hidden", maxWidth: Math.max(0, layout.right - layout.left - 24), maxHeight: Math.max(64, layout.bottom - layout.top - 16) }}>
     {children}
     <span aria-hidden="true" className="book-selection-arrow" style={{ left: position?.arrowLeft }} />

@@ -1476,4 +1476,133 @@ describe("BookReader", () => {
     expect(screen.queryByRole("complementary", { name: "划线详情" })).toBeNull();
     expect(annotationApi.loadAnnotationThreads).not.toHaveBeenCalled();
   });
+
+  it("keeps selection toolbar visible on scroll and unlocks paging after copying", async () => {
+    window.localStorage.setItem("jojo-reader-mode", "scroll");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      const { container } = renderReader();
+      const paragraph = screen.getByText("这是正文。");
+      const range = document.createRange();
+      range.selectNodeContents(paragraph);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+      fireEvent(document, new Event("selectionchange"));
+
+      expect(await screen.findByRole("toolbar", { name: "选中文字工具" })).toBeTruthy();
+
+      // Scrolling in scroll mode must keep the toolbar alive rather than wiping textSelection.
+      fireEvent.scroll(container.querySelector("[data-book-reading-surface]")!);
+      expect(screen.getByRole("toolbar", { name: "选中文字工具" })).toBeTruthy();
+
+      // Switch to paged mode, create a self-drawn selection via double-click, and copy:
+      // highlights/handles must clear and paging must remain unlocked.
+      fireEvent.click(screen.getByRole("button", { name: "文字设置" }));
+      fireEvent.click(screen.getByRole("button", { name: "翻页" }));
+      const target = screen.getByText("这是正文。");
+      const textNode = target.firstChild as Text;
+      const originalClientRects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects");
+      Object.defineProperty(Range.prototype, "getClientRects", {
+        configurable: true,
+        value: () => [{ left: 240, top: 220, width: 60, height: 30, right: 300, bottom: 250 }],
+      });
+      Object.defineProperty(document, "caretRangeFromPoint", {
+        value: () => {
+          const caret = document.createRange();
+          caret.setStart(textNode, 0);
+          caret.collapse(true);
+          return caret;
+        },
+        configurable: true,
+        writable: true,
+      });
+      try {
+        fireEvent.mouseDown(target, { button: 0, detail: 2, clientX: 260, clientY: 235 });
+        fireEvent.mouseUp(document, { button: 0, clientX: 260, clientY: 235 });
+        // Browser synthesizes a click event right after mouseup; it must not dismiss the selection.
+        fireEvent.click(target, { clientX: 260, clientY: 235 });
+        expect(await screen.findByRole("toolbar", { name: "选中文字工具" })).toBeTruthy();
+        expect((container.querySelector("[data-self-selection-handle='start']") as HTMLElement).style.display).toBe("block");
+
+        fireEvent.click(screen.getByRole("button", { name: "复制" }));
+        await waitFor(() => expect(writeText).toHaveBeenCalled());
+        expect(screen.queryByRole("toolbar", { name: "选中文字工具" })).toBeNull();
+        expect((container.querySelector("[data-self-selection-handle='start']") as HTMLElement).style.display).toBe("none");
+
+        // Paging button ("下一页") must still advance to the next chapter instead of locking.
+        fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+        expect(screen.getByRole("button", { name: "上一页" })).toBeTruthy();
+      } finally {
+        Reflect.deleteProperty(document, "caretRangeFromPoint");
+        if (originalClientRects) Object.defineProperty(Range.prototype, "getClientRects", originalClientRects);
+      }
+    } finally {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
+    }
+  });
+
+  it("resets touch toolbar guard after unmount and blocks image lightbox right after drag-selection", async () => {
+    window.localStorage.setItem("jojo-reader-mode", "scroll");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const originalClientRects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects");
+    Object.defineProperty(Range.prototype, "getClientRects", {
+      configurable: true,
+      value: () => [{ left: 240, top: 220, width: 80, height: 30, right: 320, bottom: 250 }],
+    });
+    try {
+      const { container } = renderReader();
+      const target = screen.getByText("这是正文。");
+      const textNode = target.firstChild as Text;
+      const img = document.createElement("img");
+      img.src = "https://example.com/diagram.png";
+      img.alt = "示意图";
+      target.appendChild(img);
+
+      Object.defineProperty(document, "caretRangeFromPoint", {
+        value: (x: number) => {
+          const caret = document.createRange();
+          caret.setStart(textNode, x > 260 ? textNode.data.length : 0);
+          caret.collapse(true);
+          return caret;
+        },
+        configurable: true,
+        writable: true,
+      });
+
+      // Drag-select onto the inline image and let the browser synthesize a click on img:
+      // it must keep the selection without opening the image preview modal.
+      fireEvent.mouseDown(target, { button: 0, detail: 1, clientX: 250, clientY: 235 });
+      fireEvent.mouseMove(document, { button: 0, clientX: 300, clientY: 235 });
+      fireEvent.mouseUp(document, { button: 0, clientX: 300, clientY: 235 });
+      fireEvent.click(img, { clientX: 300, clientY: 235 });
+      expect(await screen.findByRole("toolbar", { name: "选中文字工具" })).toBeTruthy();
+      expect(screen.queryByRole("dialog", { name: "图片预览" })).toBeNull();
+
+      // Tap Copy via touch (pointerdown clears & unmounts before click fires), then select again
+      // and click "纠错" via mouse: mouse click must open FeedbackDialog without getting swallowed.
+      const copyButton = screen.getByRole("button", { name: "复制" });
+      fireEvent.pointerDown(copyButton, { pointerType: "touch" });
+      await waitFor(() => expect(writeText).toHaveBeenCalled());
+      expect(screen.queryByRole("toolbar", { name: "选中文字工具" })).toBeNull();
+
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      fireEvent.mouseDown(target, { button: 0, detail: 2, clientX: 260, clientY: 235 });
+      fireEvent.mouseUp(document, { button: 0, clientX: 260, clientY: 235 });
+      expect(await screen.findByRole("toolbar", { name: "选中文字工具" })).toBeTruthy();
+
+      const correctionButton = screen.getByRole("button", { name: "内容纠错" });
+      fireEvent.pointerDown(correctionButton, { pointerType: "mouse" });
+      fireEvent.click(correctionButton);
+      expect(await screen.findByRole("dialog")).toBeTruthy();
+      expect(container.querySelector("[data-self-selection-v]")).toBeTruthy();
+    } finally {
+      Reflect.deleteProperty(document, "caretRangeFromPoint");
+      if (originalClientRects) Object.defineProperty(Range.prototype, "getClientRects", originalClientRects);
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
+    }
+  });
 });

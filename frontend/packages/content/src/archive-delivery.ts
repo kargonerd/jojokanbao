@@ -75,7 +75,7 @@ export async function loadArchiveIssueKeys(
 }
 
 /**
- * The PDF availability calendar of a newspaper Dataset ("rmrb"/"ckxx").
+ * The PDF availability calendar of a newspaper Dataset ("rmrb"/"ckxx"/"whb").
  * Newspapers derive their items from itemPath instead of enumerating dates, so
  * the dataset index publishes a jojo-periodical-availability adaptive calendar
  * describing exactly which days have PDFs; date pickers should gate on it.
