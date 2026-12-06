@@ -6,7 +6,7 @@ export const ARCHIVE_CDN_ORIGIN = "https://blacknews.jojokanbao.cn";
 // `/content/search` endpoint; every client now goes through CONTENT_SEARCH_API.
 export const CONTENT_SEARCH_API = "https://s1.jojokanbao.cn/content/search";
 
-export const ARCHIVE_PUBLICATION_NAMES = ["rmrb", "ckxx", "hq", "rmhb", "sjzs"] as const;
+export const ARCHIVE_PUBLICATION_NAMES = ["rmrb", "ckxx", "whb", "hq", "rmhb", "sjzs"] as const;
 export type ArchivePublicationName = (typeof ARCHIVE_PUBLICATION_NAMES)[number];
 
 export interface ArchivePublicationSummary {
@@ -22,6 +22,7 @@ export interface ArchivePublicationSummary {
 export const ARCHIVE_PUBLICATIONS = [
   { id: "rmrb", title: "人民日报", englishTitle: "PEOPLE'S DAILY", years: "1946 — 至今", kind: "报纸", type: "newspaper", defaultIssueId: "19760910" },
   { id: "ckxx", title: "参考消息", englishTitle: "REFERENCE NEWS", years: "1957 — 1998", kind: "报纸", type: "newspaper", defaultIssueId: "19760910" },
+  { id: "whb", title: "文汇报", englishTitle: "WEN HUI BAO", years: "1938 — 1999", kind: "报纸", type: "newspaper", defaultIssueId: "19760910" },
   { id: "hq", title: "红旗", englishTitle: "RED FLAG", years: "1958 — 1988", kind: "杂志", type: "magazine", defaultIssueId: "196419" },
   { id: "rmhb", title: "人民画报", englishTitle: "CHINA PICTORIAL", years: "1950 — 1976", kind: "杂志", type: "magazine", defaultIssueId: "197292" },
   { id: "sjzs", title: "世界知识", englishTitle: "WORLD AFFAIRS", years: "1934 — 2025", kind: "杂志", type: "magazine", defaultIssueId: "196513" },
@@ -84,6 +85,27 @@ export function getLatestRmrbAvailableDate(now = new Date()): string {
     String(chinaNow.getUTCDate()).padStart(2, "0"),
   ].join("");
 }
+
+export const ARCHIVE_EARLIEST_ISSUE_ID = "19460515";
+
+export interface SearchPeriodPreset {
+  value: string;
+  label: string;
+  startDate: string;
+  endDate: string;
+}
+
+// Search date shortcuts shared by Web and native clients so both offer the
+// same historical boundaries. An empty `endDate` means "up to the latest
+// available issue", which each client resolves at render time.
+export const SEARCH_PERIOD_PRESETS: readonly SearchPeriodPreset[] = [
+  { value: "new-democratic", label: "新民主主义革命", startDate: "19460515", endDate: "19490930" },
+  { value: "socialist-construction", label: "社会主义革命和建设", startDate: "19491001", endDate: "19781217" },
+  { value: "great-leap-forward", label: "大跃进", startDate: "19580101", endDate: "19601231" },
+  { value: "cultural-revolution", label: "“文革”十年", startDate: "19660516", endDate: "19761006" },
+  { value: "reform-opening", label: "改革开放新时期", startDate: "19781218", endDate: "20121107" },
+  { value: "new-era", label: "新时代", startDate: "20121108", endDate: "" },
+];
 
 // Inclusive gaps in the protected archive. Keep this domain rule in the shared
 // package so Web and native date pickers cannot offer known-missing issues.

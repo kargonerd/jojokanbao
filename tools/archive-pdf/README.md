@@ -34,6 +34,9 @@ pnpm backfill:archive-pdf
   for item-enumerated Jox Delivery datasets (hq/sjzs/rmhb).
 - `canonicalize_magazines.py` rebuilds missing Hugging Face Canonical items and
   PDFs from already-published Jox Delivery assets.
+- `import_newspaper.py` and `jox_protect.mjs` stage, publish, and verify bulk
+  local newspaper PDF archives (`<year>/<YYYY-MM-DD>.pdf`) to both Hugging Face
+  Canonical and B2 Delivery (including `catalog.jox` registration).
 
 ## Magazine backfill
 

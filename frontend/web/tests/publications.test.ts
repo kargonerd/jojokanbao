@@ -3,7 +3,7 @@ import { PUBLICATIONS } from "../src/archive/publications";
 import { yearSeqMapFromItemKeys } from "../src/archive/useArchiveIssueOptions";
 
 describe("publication catalog invariants", () => {
-  it("keeps all five route keys, labels, types, and defaults stable", () => {
+  it("keeps all six route keys, labels, types, and defaults stable", () => {
     expect(Object.entries(PUBLICATIONS).map(([key, publication]) => ({
       key,
       label: publication.label,
@@ -12,6 +12,7 @@ describe("publication catalog invariants", () => {
     }))).toEqual([
       { key: "rmrb", label: "人民日报", type: "newspaper", defaultId: "19760910" },
       { key: "ckxx", label: "参考消息", type: "newspaper", defaultId: "19760910" },
+      { key: "whb", label: "文汇报", type: "newspaper", defaultId: "19760910" },
       { key: "hq", label: "红旗", type: "magazine", defaultId: "196419" },
       { key: "rmhb", label: "人民画报", type: "magazine", defaultId: "197292" },
       { key: "sjzs", label: "世界知识", type: "magazine", defaultId: "196513" },
@@ -38,7 +39,7 @@ describe("人民日报 configuration", () => {
   it("loads page outlines only for years that contain edition-level bookmarks", () => {
     const available = PUBLICATIONS.rmrb!.pageOutlineAvailable!;
     expect(available("19460515")).toBe(true);
-    expect(available("19480101")).toBe(false);
+    expect(available("19480101")).toBe(true);
     expect(available("19490101")).toBe(true);
     expect(available("20071231")).toBe(true);
     expect(available("20080101")).toBe(false);
@@ -46,7 +47,9 @@ describe("人民日报 configuration", () => {
     expect(available("20110326")).toBe(true);
     expect(available("20120101")).toBe(true);
     expect(available("20140111")).toBe(false);
-    expect(available("20260718")).toBe(false);
+    expect(available("20241130")).toBe(false);
+    expect(available("20241201")).toBe(true);
+    expect(available("20260718")).toBe(true);
   });
 });
 

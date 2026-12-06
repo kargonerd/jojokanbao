@@ -44,7 +44,11 @@ function DesktopRuntime() {
   const accountInitialized = useAccountSessionStore((state) => state.initialized);
   const userId = useAccountSessionStore((state) => state.userId);
 
-  useEffect(() => { startOfflineAccountSync(); return startAccountSessionSync(); }, []);
+  useEffect(() => {
+    void window.jojoDesktop?.updates?.markRendererHealthy?.().catch(() => undefined);
+    startOfflineAccountSync();
+    return startAccountSessionSync();
+  }, []);
   useEffect(() => {
     if (accountInitialized) {
       const authenticated = Boolean(userId);
