@@ -8,10 +8,15 @@ export function isCopyrightChapterTitle(title: string): boolean {
   return /^(?:版权信息|版權信息|版权页|版權頁)$/u.test(title.normalize("NFKC").replace(/\s/gu, ""));
 }
 
-export function removeCopyrightToc(nodes: JojoTocNode[], removedIds: Set<string>): JojoTocNode[] {
+/** A printed table of contents duplicates the reader's generated navigation. */
+export function isPrintedTocChapterTitle(title: string): boolean {
+  return /^(?:原书目录|原書目錄|目录|目錄|目次)$/u.test(title.normalize("NFKC").replace(/\s/gu, ""));
+}
+
+export function removeFrontMatterToc(nodes: JojoTocNode[], removedIds: Set<string>): JojoTocNode[] {
   return nodes.flatMap((node) => {
-    const children = removeCopyrightToc(node.children ?? [], removedIds);
-    if (isCopyrightChapterTitle(node.title)) return children;
+    const children = removeFrontMatterToc(node.children ?? [], removedIds);
+    if (isCopyrightChapterTitle(node.title) || isPrintedTocChapterTitle(node.title)) return children;
     if (node.targetId && removedIds.has(node.targetId)) {
       if (!children.length) return [];
       const { targetId: _targetId, anchorId: _anchorId, ...parent } = node;

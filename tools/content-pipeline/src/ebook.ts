@@ -308,6 +308,9 @@ async function decodeEpub(sourcePath: string, source: Uint8Array): Promise<Decod
       errors.push({ file: entry.file, error: "spine 引用的文件不存在" });
       continue;
     }
+    // A navigation document is a reading aid, not book content. Pandoc-style
+    // EPUBs often list it in the spine, which would duplicate the title page.
+    if (nav && entry.file === nav.file) continue;
     const $ = loadEpubXml(raw);
     for (const element of $("link[href]").toArray()) {
       const link = $(element);

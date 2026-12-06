@@ -196,9 +196,10 @@
 }
 
 .prose-editorial blockquote:not([data-role="aside"]) {
-  margin: 1.35em 1.8em;
-  padding: 0;
-  border: 0;
+  margin: 1.6em 0;
+  padding: .55em 1.1em;
+  border-left: 2px solid var(--color-red);
+  background: color-mix(in srgb, var(--color-red) 4%, transparent);
   color: color-mix(in srgb, currentColor 84%, var(--color-red));
   font-family: "Noto Serif SC", "STKaiti", "KaiTi", serif;
 }

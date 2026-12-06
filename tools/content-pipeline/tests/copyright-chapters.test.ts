@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import JSZip from "jszip";
-import { isCopyrightChapterTitle, removeCopyrightToc, removeCopyrightEpubChapters } from "../src/copyright-chapters";
+import {
+  isCopyrightChapterTitle,
+  isPrintedTocChapterTitle,
+  removeCopyrightEpubChapters,
+  removeFrontMatterToc,
+} from "../src/copyright-chapters";
 import { buildEpub } from "../src/epub";
 
 describe("copyright chapters", () => {
@@ -10,6 +15,14 @@ describe("copyright chapters", () => {
 
   it.each(["论版权信息", "第一章 版权制度", "版权信息的历史", "第一卷", "出版说明"])("preserves ordinary chapters: %s", (title) => {
     expect(isCopyrightChapterTitle(title)).toBe(false);
+  });
+
+  it.each(["原书目录", "原書目錄", "目录", "目錄", " 目次\n"])("recognizes a printed table of contents: %s", (title) => {
+    expect(isPrintedTocChapterTitle(title)).toBe(true);
+  });
+
+  it.each(["目录学", "第一章 目录", "书目", "出版说明"])("preserves chapters that are not a printed contents page: %s", (title) => {
+    expect(isPrintedTocChapterTitle(title)).toBe(false);
   });
 
   it("removes copyright navigation while preserving volume containers, IDs and order", () => {
@@ -22,7 +35,7 @@ describe("copyright chapters", () => {
         { ...body, id: "toc:body-2", order: 9 },
       ] },
     ];
-    expect(removeCopyrightToc(input, new Set(["chapter:2"]))).toEqual([
+    expect(removeFrontMatterToc(input, new Set(["chapter:2"]))).toEqual([
       { id: "toc:volume", title: "第一卷", order: 1, children: [body] },
       { ...body, id: "toc:body-2", order: 9 },
     ]);

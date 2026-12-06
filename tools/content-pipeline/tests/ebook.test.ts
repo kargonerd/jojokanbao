@@ -148,6 +148,27 @@ describe("Kindle PalmDOC decoding", () => {
     }
   });
 
+  it("does not import a navigation document that is also listed in the spine", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "jojo-epub-nav-spine-test-"));
+    try {
+      const zip = new JSZip();
+      zip.file("mimetype", "application/epub+zip");
+      zip.file("META-INF/container.xml", `<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>`);
+      zip.file("OEBPS/content.opf", `<?xml version="1.0"?><package xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>导航书</dc:title><dc:creator>作者</dc:creator><dc:identifier>nav-spine-id</dc:identifier></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="nav"/><itemref idref="c1"/></spine></package>`);
+      zip.file("OEBPS/nav.xhtml", `<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><h1>导航书</h1><ol><li><a href="chapter.xhtml">第一章</a></li></ol></nav></body></html>`);
+      zip.file("OEBPS/chapter.xhtml", `<html><body><h1>第一章</h1><p>正文</p></body></html>`);
+      const file = path.join(directory, "导航书.epub");
+      await writeFile(file, await zip.generateAsync({ type: "uint8array" }));
+
+      const decoded = await decodeEbookFile(file);
+      expect(decoded.chapters).toHaveLength(1);
+      expect(decoded.chapters[0]!.title).toBe("第一章");
+      expect(decoded.diagnostics.errors).toEqual([]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("rewrites a printed EPUB contents chapter to stable chapter and anchor targets", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "jojo-epub-links-test-"));
     try {
