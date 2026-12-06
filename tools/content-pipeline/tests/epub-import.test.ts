@@ -293,6 +293,7 @@ describe("EPUB import compatibility and integrity", () => {
     const report = await buildContentPipeline({ librarySource: "jojo", inputPaths: [file], outputDirectory: output });
     expect(report).toMatchObject({ acceptedFiles: 1, chapters: 1 });
     const item = JSON.parse(gunzipSync(await readFile(path.join(output, report.itemsBuilt[0]!.canonicalObject))).toString("utf8")) as JojoCanonicalItem;
+    if (item.content.schema !== "jojo-content/book/1") throw new Error("expected a book content schema");
     expect(item.content.chapters.map((chapter) => chapter.title)).toEqual(["正文"]);
     expect(item.content.toc.map((node) => node.title)).toEqual(["正文"]);
     const html = item.content.chapters.map((chapter) => chapter.body.value).join("\n");
