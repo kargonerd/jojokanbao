@@ -70,6 +70,7 @@ function subscribeToUnreadNotifications(userId: string): () => void {
 }
 
 export function useUnreadNotifications() {
+  const initialized = useAccountSessionStore((state) => state.initialized);
   const userId = useAccountSessionStore((state) => state.userId);
   const unreadCount = useNotificationStore((state) => state.userId === userId ? state.unreadCount : 0);
 
@@ -81,5 +82,5 @@ export function useUnreadNotifications() {
     return subscribeToUnreadNotifications(userId);
   }, [userId]);
 
-  return { userId, unreadCount };
+  return { initialized, userId, unreadCount };
 }
