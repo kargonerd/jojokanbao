@@ -77,6 +77,7 @@
 .notification-seen-divider span { flex: 0 0 auto; }
 .notifications-more { display: block; margin: 24px auto 0; border: 0; border-bottom: 1px solid var(--color-red); padding: 7px 2px; color: var(--color-red); background: transparent; font: 700 11px var(--font-sans, sans-serif); cursor: pointer; }
 .notifications-more:disabled { opacity: .45; cursor: default; }
+.notifications-page--checking,
 .notifications-page--signed-out { display: grid; place-items: center; }
 .notifications-page--signed-out section { max-width: 520px; border-left: 4px solid var(--color-red); padding: 24px 28px; background: #fff; }
 .notifications-page--signed-out h1 { margin: 0 0 8px; font-size: clamp(26px, 4vw, 38px); font-weight: 500; }
