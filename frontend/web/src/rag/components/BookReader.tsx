@@ -12,7 +12,7 @@ import {
 } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { analytics } from "@jojo/analytics";
-import { createHoldTextSelection } from "../../rag/holdTextSelection";
+import { createSelfSelection, prefetchZhWordDictionary, wordRangeAtPoint, type SelectionBand, type SelfSelectionController } from "../../rag/selfSelection";
 import { IoBookOutline, IoCopyOutline, IoCreateOutline, IoDownloadOutline, IoFlagOutline, IoListOutline, IoRadioButtonOnOutline, IoSearchOutline, IoSparklesOutline, IoTextOutline } from "react-icons/io5";
 import { bookProgressPercent, estimatedReadingMinutes, formatReadingTime, type SpeechLocation } from "@jojo/content";
 import { createSpeechReader, SPEECH_EXCLUDED_ELEMENTS } from "@jojo/content/speech-dom";
@@ -67,6 +67,14 @@ const RANGE_KEYS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "
 
 function rangeFill(percent: number): CSSProperties {
   return { "--reader-range-fill": `${Math.max(0, Math.min(100, percent))}%` } as CSSProperties;
+}
+
+function selectionRectFromBand(band: SelectionBand): ReaderSelectionRect {
+  return { left: band.left, top: band.top, right: band.left + band.width, bottom: band.top + band.height };
+}
+
+function selectionRectFromDom(rect: DOMRect): ReaderSelectionRect {
+  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
 }
 
 function scopedAnchor(root: HTMLElement | null | undefined, id: string): HTMLElement | undefined {
@@ -253,6 +261,7 @@ export function BookReader({
   const [pageMetrics, setPageMetrics] = useState<PageMetrics>(DEFAULT_PAGE_METRICS);
   const [trailingBlankPage, setTrailingBlankPage] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLElement>(null);
   const flowRef = useRef<HTMLDivElement>(null);
   const continuousRef = useRef<ContinuousBookContentHandle>(null);
   const visibleChapterRef = useRef(activeChapterId);
@@ -319,6 +328,158 @@ export function BookReader({
   }, [activeChapterId, continuous]);
   const annotationAccess = Boolean(currentUserId);
   const annotations = useAnnotationThreads(annotationSubject, annotationAccess, currentUserId);
+
+  // --- self-drawn selection (Web / Android / iOS / HarmonyOS) -------------
+  // Touch browsers draw their own copy/share menu over a native selection and
+  // Chromium paints ::selection across block indents and trailing justified
+  // spaces. selfSelection.ts owns long-press, drag, word picking and handles,
+  // handing the finished Range to textSelection so toolbar & anchoring stay unified.
+  const selfSelectionRef = useRef<SelfSelectionController | undefined>(undefined);
+  const selfSelectionRangeRef = useRef<Range | undefined>(undefined);
+  const selfSelectionFinishHandler = useRef<(range: Range, rect?: SelectionBand) => void>(() => {});
+  // Set whenever the engine dismisses or finishes a selection: the synthetic
+  // click right after mouseup/touchend must not turn the page, toggle chrome,
+  // or immediately dismiss the newly created selection.
+  const selfSelectionDismissedAtRef = useRef(0);
+  const selfSelectionFinishedAtRef = useRef(0);
+  const lastTouchToolbarActionAtRef = useRef(0);
+
+  const hasLiveSelection = useCallback((): boolean => {
+    if (selfSelectionRef.current?.isActive()) return true;
+    const selection = window.getSelection();
+    return Boolean(selection && !selection.isCollapsed && selection.toString());
+  }, []);
+
+  useEffect(() => {
+    const paged = mode === "paged";
+    const content = paged ? flowRef.current : contentRef.current;
+    const scroller = paged ? flowRef.current : scrollRef.current;
+    if (!content || !scroller || selfSelectionRef.current) return;
+    let reposition: (() => void) | undefined;
+    try {
+      const controller = createSelfSelection(content, scroller, {
+        onClear: () => {
+          selfSelectionRangeRef.current = undefined;
+          selfSelectionDismissedAtRef.current = Date.now();
+          setTextSelection(undefined);
+        },
+        onDrag: (range) => {
+          selfSelectionRangeRef.current = range ?? undefined;
+        },
+        onFinish: (range, rect) => {
+          selfSelectionRangeRef.current = range;
+          selfSelectionFinishedAtRef.current = Date.now();
+          selfSelectionFinishHandler.current(range, rect);
+        },
+      }, { axis: paged ? "horizontal" : "vertical", edgeScroll: !paged });
+      selfSelectionRef.current = controller;
+      // The popover is position: fixed, so follow the live selection on scroll/resize.
+      reposition = () => {
+        const range = selfSelectionRangeRef.current;
+        if (!range || !selfSelectionRef.current?.hasSelection()) return;
+        const rect = selfSelectionRef.current.getBoundingRect();
+        const nextRect = rect ? selectionRectFromBand(rect) : selectionRectFromDom(range.getBoundingClientRect());
+        setTextSelection((current) => current ? { ...current, rect: nextRect } : undefined);
+      };
+      document.addEventListener("scroll", reposition, true);
+      window.addEventListener("resize", reposition);
+      window.visualViewport?.addEventListener("resize", reposition);
+      window.visualViewport?.addEventListener("scroll", reposition);
+    } catch { /* jsdom/unsupported environment */ }
+    return () => {
+      if (reposition) {
+        document.removeEventListener("scroll", reposition, true);
+        window.removeEventListener("resize", reposition);
+        window.visualViewport?.removeEventListener("resize", reposition);
+        window.visualViewport?.removeEventListener("scroll", reposition);
+      }
+      selfSelectionRef.current?.destroy();
+      selfSelectionRef.current = undefined;
+      selfSelectionRangeRef.current = undefined;
+    };
+  }, [mode]);
+
+  // Repaint highlights/handles and update popover rect when typography or theme changes.
+  useEffect(() => {
+    if (!selfSelectionRef.current?.isActive()) return;
+    selfSelectionRef.current.redraw();
+    const rect = selfSelectionRef.current.getBoundingRect();
+    if (rect) {
+      setTextSelection((current) => current ? { ...current, rect: selectionRectFromBand(rect) } : undefined);
+    }
+  }, [fontSize, paperColor, paperTexture, columnsPerSpread]);
+
+  selfSelectionFinishHandler.current = (range, measuredRect) => {
+    const ancestor = range.commonAncestorContainer;
+    const selectionElement = ancestor instanceof Element ? ancestor : ancestor.parentElement;
+    const selectedChapter = selectionElement?.closest<HTMLElement>("[data-book-chapter-id]");
+    const root = selectedChapter?.querySelector<HTMLElement>("[data-speech-content]") ?? chapterRoot();
+    const anchor = root && textAnchorFromRange(root, range, 1_200);
+    if (!anchor) { setTextSelection(undefined); return; }
+    const rect = measuredRect ? selectionRectFromBand(measuredRect) : selectionRectFromDom(range.getBoundingClientRect());
+    setTextSelection({
+      chapterId: selectedChapter?.dataset.bookChapterId ?? activeChapterId,
+      text: anchor.quote,
+      anchor,
+      rect,
+    });
+  };
+  // Mouse-first dismiss fallback: some engines do not collapse a selection on
+  // a click inside it, which leaves the highlight and the toolbar stuck until
+  // a second click. While a selection is shown, any mouse press outside the
+  // toolbar clears it (and collapses any native range) immediately.
+  const selectionClearRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (!textSelection) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      if (event.pointerType !== "mouse") return;
+      const target = event.target as Node | null;
+      if (target instanceof Element && target.closest(".book-selection-tools")) return;
+      // The engine clears its own selection on mousedown inside its surface
+      // (and needs that press to reach a handle); presses outside the reading
+      // surface (outer margins, header) must dismiss immediately.
+      const surface = mode === "paged" ? flowRef.current : contentRef.current;
+      if (selfSelectionRef.current?.isActive() && target && surface?.contains(target)) return;
+      selectionClearRef.current();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [textSelection, mode]);
+
+  // The jieba dictionary serves every mode and device; desktop double-click
+  // upgrades its native word pick with it. Prefetch once, shortly after mount.
+  useEffect(() => {
+    const warmup = window.setTimeout(() => { void prefetchZhWordDictionary(); }, 1_500);
+    return () => window.clearTimeout(warmup);
+  }, []);
+
+  useEffect(() => {
+    const onMouseDown = (event: MouseEvent): void => {
+      // Mouse users: replace the browser's double-click word pick (Chromium's
+      // CJK dictionary is per-character, e.g. 真 inside 认真) with the jieba
+      // boundaries. preventDefault on the second mousedown suppresses the
+      // native word selection, which would otherwise race our range and win.
+      // Gate on the pointer type, not the viewport width: a mouse user in a
+      // narrow window must keep the jieba word too.
+      if (event.button !== 0 || event.detail < 2) return;
+      // The self-drawn engine owns double-click word selection now; running
+      // both paths would race a native range against the trimmed bands.
+      if (selfSelectionRef.current) return;
+      const content = mode === "paged" ? flowRef.current : contentRef.current;
+      if (!content) return;
+      if (!(event.target instanceof Node) || !content.contains(event.target)) return;
+      const range = wordRangeAtPoint(content, event.clientX, event.clientY);
+      if (!range) return;
+      event.preventDefault();
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      // captureTextSelection follows on selectionchange and opens the toolbar.
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    return () => document.removeEventListener("mousedown", onMouseDown);
+  }, [mode]);
+
   const loadPublicPage = useCallback(async (cursor: string | null, signal: AbortSignal) => {
     const page = await loadPublicBookAnnotations(datasetId + ":" + itemId, currentUserId ?? null, { afterId: cursor, signal });
     return { items: page.notes, nextCursor: page.nextCursor };
@@ -392,6 +553,10 @@ export function BookReader({
   const measurePages = useCallback(() => {
     const flow = flowRef.current;
     if (!flow || mode !== "paged" || swipeRef.current?.dragging) return;
+    // The self-drawn selection mutates flow DOM on every paint (highlight
+    // bands, handles) and drives scrollLeft itself while edge-following; a
+    // re-measure here would snap the flow back to the current page mid-gesture.
+    if (selfSelectionRef.current?.isActive()) return;
     const gap = Number.parseFloat(window.getComputedStyle(flow).columnGap) || 64;
     const columnStep = (flow.clientWidth + gap) / columnsPerSpread;
     const measuredPages = Math.max(1, Math.ceil((flow.scrollWidth + gap - 1) / columnStep));
@@ -410,7 +575,9 @@ export function BookReader({
     pendingPageRef.current = null;
     if (resume) resumePositionRef.current = null;
     currentPageRef.current = requestedPage;
-    flow.scrollLeft = requestedPage * step;
+    if (Math.abs(flow.scrollLeft - requestedPage * step) >= 2) {
+      flow.scrollLeft = requestedPage * step;
+    }
     setPageMetrics({ page: requestedPage, spreads, physicalPages, columnsPerSpread, step });
     setReadingProgress(spreads <= 1 ? 100 : Math.round((requestedPage / (spreads - 1)) * 100));
   }, [activeChapterId, columnsPerSpread, mode, trailingBlankPage]);
@@ -463,8 +630,7 @@ export function BookReader({
       setSearchOpen(false);
       setAiOpen(false);
       setToolPopover(undefined);
-      setTextSelection(undefined);
-      setThoughtSelection(undefined);
+      selectionClearRef.current();
       setExpandedImage(undefined);
       setChromeHidden(false);
     };
@@ -491,8 +657,7 @@ export function BookReader({
     setReadingProgress(0);
     setPageMetrics((current) => ({ ...current, page: 0 }));
     setExpandedImage(undefined);
-    setTextSelection(undefined);
-    setThoughtSelection(undefined);
+    selectionClearRef.current();
   }, [chapterKey, continuous]);
 
   useLayoutEffect(() => {
@@ -552,9 +717,9 @@ export function BookReader({
     const root = chapterRoot(annotationChapterId);
     if (!root || contentLoading) return;
     renderAnnotationMarks(root, annotations.threads.filter((thread) => thread.sectionId === annotationChapterId), (id, rect) => {
-      if (!window.getSelection()?.isCollapsed) return;
+      if (hasLiveSelection()) return;
       setDiscussionChapterId(annotationChapterId);
-      setTextSelection(undefined);
+      selectionClearRef.current();
       if (annotations.threads.find((thread) => thread.id === id)?.underlinedByMe) {
         setActiveAnnotationId(undefined);
         setSelectedMark({ id, rect });
@@ -572,7 +737,13 @@ export function BookReader({
     const flow = flowRef.current;
     const observer = flow ? new ResizeObserver(measurePages) : undefined;
     if (flow && observer) observer.observe(flow);
-    const mutationObserver = flow ? new MutationObserver(measurePages) : undefined;
+    const mutationObserver = flow ? new MutationObserver((records) => {
+      const affectsContent = records.some((record) => {
+        const target = record.target instanceof Element ? record.target : record.target.parentElement;
+        return !target?.closest("[data-self-selection-layer]");
+      });
+      if (affectsContent) measurePages();
+    }) : undefined;
     if (flow && mutationObserver) mutationObserver.observe(flow, { childList: true, subtree: true, attributes: true });
     flow?.querySelectorAll("img").forEach((image) => image.addEventListener("load", measurePages));
     return () => {
@@ -632,13 +803,13 @@ export function BookReader({
     currentPageRef.current = bounded;
     setPageMetrics((current) => ({ ...current, page: bounded }));
     setReadingProgress(pageMetrics.spreads <= 1 ? 100 : Math.round((bounded / (pageMetrics.spreads - 1)) * 100));
-    setTextSelection(undefined);
-    setThoughtSelection(undefined);
+    selectionClearRef.current();
   }, [pageMetrics.spreads, pageMetrics.step]);
 
   const chooseChapter = useCallback((chapterId: string | undefined, destination: "start" | "end" = "start"): void => {
     if (!chapterId) return;
     setTocOpen(false);
+    selectionClearRef.current();
     if (continuous) {
       requestedScrollChapterRef.current = chapterId;
       continuousRef.current?.seek(chapterId, destination === "end" ? 100 : 0);
@@ -787,6 +958,7 @@ export function BookReader({
       const root = chapterRoot();
       if (!root) return;
       // A delayed layout/focus pass must not replace DOM nodes under an active selection.
+      if (selfSelectionRef.current?.isActive()) return;
       const selection = window.getSelection();
       if (selection && !selection.isCollapsed && selection.rangeCount && root.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
       root.querySelectorAll("mark[data-book-search-target]").forEach((mark) => mark.replaceWith(...mark.childNodes));
@@ -830,7 +1002,7 @@ export function BookReader({
       if (flowRef.current) flowRef.current.scrollLeft = currentPageRef.current * pageMetrics.step;
     }
     if (mode === "paged" && !contentLoading && !readerOverlayOpen && event.pointerType !== "mouse" && event.isPrimary !== false
-      && !(event.target as Element).closest("a,button,input,textarea,[role='button']") && !window.getSelection()?.toString()) {
+      && !(event.target as Element).closest("a,button,input,textarea,[role='button']") && !hasLiveSelection()) {
       swipeRef.current = { x: event.clientX, y: event.clientY, time: Date.now(), dragging: false, start: currentPageRef.current * pageMetrics.step, distance: 0, maxMove: 0 };
     }
     if (!mobileViewport) return;
@@ -839,11 +1011,12 @@ export function BookReader({
       if (readerTapRef.current) readerTapRef.current.canHideChrome = false;
       return;
     }
+    const selecting = hasLiveSelection();
     readerTapRef.current = {
       x: event.clientX, y: event.clientY, started: Date.now(),
-      cancelled: Boolean(window.getSelection()?.toString()),
+      cancelled: selecting,
       canHideChrome: mode === "scroll" && event.pointerType !== "mouse" && !readerOverlayOpen && !textSelection
-        && !window.getSelection()?.toString() && !(event.target as Element).closest("button,input,textarea,select,label,[role='button'],[contenteditable='true']"),
+        && !selecting && !(event.target as Element).closest("button,input,textarea,select,label,[role='button'],[contenteditable='true']"),
     };
   }
 
@@ -853,7 +1026,8 @@ export function BookReader({
     const dx = Math.abs(x - tap.x);
     const dy = Math.abs(y - tap.y);
     if (Math.hypot(dx, dy) > 10) tap.cancelled = true;
-    if (mobileViewport && mode === "scroll" && tap.canHideChrome && dy > 10 && dy > dx && !readerOverlayOpen && !textSelection && !window.getSelection()?.toString()) {
+    if (mobileViewport && mode === "scroll" && tap.canHideChrome && dy > 10 && dy > dx && !readerOverlayOpen && !textSelection && !hasLiveSelection()) {
+      selfSelectionRef.current?.cancelPending();
       setChromeHidden(true);
     }
   }
@@ -862,10 +1036,11 @@ export function BookReader({
     trackReaderMovement(event.clientX, event.clientY);
     const swipe = swipeRef.current;
     if (!swipe || !flowRef.current) return;
+    if (hasLiveSelection()) { swipeRef.current = undefined; return; }
     const dx = event.clientX - swipe.x;
     const dy = event.clientY - swipe.y;
     if (!swipe.dragging) {
-      if (Math.abs(dy) > Math.abs(dx) + 8 || window.getSelection()?.toString()) { swipeRef.current = undefined; return; }
+      if (Math.abs(dy) > Math.abs(dx) + 8) { swipeRef.current = undefined; return; }
       const previousMaxMove = swipe.maxMove;
       swipe.maxMove = Math.max(previousMaxMove, Math.abs(dx), Math.abs(dy));
       // A still finger for 450ms is a long press for text selection; a finger
@@ -873,6 +1048,7 @@ export function BookReader({
       if (Date.now() - swipe.time > 450 && previousMaxMove < 10) { swipeRef.current = undefined; return; }
       if (Math.abs(dx) < 6 || Math.abs(dx) < Math.abs(dy) * 1.15) return;
       swipe.dragging = true;
+      selfSelectionRef.current?.cancelPending();
       // A horizontal drag is never a text selection. Leaving a range behind
       // makes the next tap look like "dismiss the selection" and get ignored.
       window.getSelection()?.removeAllRanges();
@@ -900,7 +1076,8 @@ export function BookReader({
       // first tap, which used to require a second tap.
       if (mode === "paged" && mobileViewport && chromeHidden && event.pointerType !== "mouse"
         && readerTapRef.current && !readerTapRef.current.cancelled
-        && !readerOverlayOpen && !textSelection
+        && !readerOverlayOpen && !textSelection && !hasLiveSelection()
+        && Date.now() - selfSelectionDismissedAtRef.current >= 350
         && !(event.target as Element).closest("a,button,input,textarea,select,label,[role='button'],[contenteditable='true'],img,mark[data-annotation-id]")) {
         const bounds = event.currentTarget.getBoundingClientRect();
         const position = (event.clientX - bounds.left) / (bounds.width || window.innerWidth);
@@ -950,6 +1127,18 @@ export function BookReader({
       if (!tap || tap.started <= swipeEndedAtRef.current) { event.preventDefault(); return; }
     }
     if (mobileViewport && (tap?.cancelled || (tap && Date.now() - tap.started > 450))) return;
+    // Ignore the synthetic click emitted right after finishing a drag/long-press,
+    // after a touch action button unmounts the toolbar at pointerdown, or when a
+    // mobile tap just dismissed an active selection.
+    const now = Date.now();
+    if (
+      now - lastTouchToolbarActionAtRef.current < 350
+      || (selfSelectionRef.current?.hasSelection() && now - selfSelectionFinishedAtRef.current < 350)
+      || (mobileViewport && now - selfSelectionDismissedAtRef.current < 350)
+    ) {
+      event.preventDefault();
+      return;
+    }
     const image = (event.target as Element).closest<HTMLImageElement>("img");
     if (image) {
       event.preventDefault();
@@ -958,9 +1147,21 @@ export function BookReader({
     }
     const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('a[href^="#"]');
     if (!link) {
-      if (mobileViewport && event.detail < 2 && !window.getSelection()?.toString()
+      const surface = mode === "paged" ? flowRef.current : contentRef.current;
+      const targetNode = event.target as Node | null;
+      const outsideSurface = Boolean(surface && targetNode && !surface.contains(targetNode));
+      if (
+        selfSelectionRef.current?.hasSelection() &&
+        outsideSurface &&
+        Date.now() - selfSelectionFinishedAtRef.current >= 350
+      ) {
+        clearSelection();
+        return;
+      }
+      if (mobileViewport && event.detail < 2 && !hasLiveSelection()
         && !(event.target as Element).closest("a,button,input,textarea,select,label,[role='button'],[contenteditable='true']")
-        && !readerOverlayOpen && !textSelection) {
+        && !readerOverlayOpen && !textSelection
+        && Date.now() - selfSelectionDismissedAtRef.current >= 350) {
         // Keyboard/assistive clicks have no pointer position and toggle tools.
         if (mode === "paged" && (tap || event.detail > 0)) {
           const bounds = event.currentTarget.getBoundingClientRect();
@@ -989,6 +1190,10 @@ export function BookReader({
 
   const captureTextSelection = useCallback((): void => {
     if (readerOverlayOpen) return;
+    // While the self-drawn layer owns the selection (or a gesture is running),
+    // native selectionchange events (always empty here) must not clear the
+    // toolbar state.
+    if (selfSelectionRef.current?.isActive()) return;
     if (document.activeElement?.closest(".book-selection-tools")) return;
     const selection = window.getSelection();
     if (!selection || selection.isCollapsed || !selection.rangeCount) {
@@ -1004,12 +1209,12 @@ export function BookReader({
     if (selectedChapter && (!selectedChapter.contains(range.startContainer) || !selectedChapter.contains(range.endContainer))) { setTextSelection(undefined); return; }
     const anchor = root && textAnchorFromRange(root, range, 1_200);
     if (!insideReader || !anchor) { setTextSelection(undefined); return; }
-    const rect = range.getBoundingClientRect();
+    const rect = selectionRectFromDom(range.getBoundingClientRect());
     setTextSelection({
       chapterId: selectedChapter?.dataset.bookChapterId ?? activeChapterId,
       text: anchor.quote,
       anchor,
-      rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
+      rect,
     });
   }, [activeChapterId, chapterRoot, readerOverlayOpen]);
 
@@ -1024,8 +1229,8 @@ export function BookReader({
     const reposition = () => {
       const selection = window.getSelection();
       if (!selection?.rangeCount || selection.isCollapsed) return;
-      const rect = selection.getRangeAt(0).getBoundingClientRect();
-      setTextSelection((current) => current ? { ...current, rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom } } : undefined);
+      const rect = selectionRectFromDom(selection.getRangeAt(0).getBoundingClientRect());
+      setTextSelection((current) => current ? { ...current, rect } : undefined);
     };
     document.addEventListener("scroll", reposition, true);
     window.addEventListener("resize", reposition);
@@ -1036,58 +1241,10 @@ export function BookReader({
       window.removeEventListener("resize", reposition);
     };
   }, [captureTextSelection]);
-
-  // A long-press whose touch began while the reading surface was still moving
-  // never selects natively on Chromium — and the suppression outlives the
-  // visible motion by a second or two, in scroll glides as well as page-turn
-  // animations. Capture the word ourselves whenever that is the case.
-  const readerOverlayOpenRef = useRef(readerOverlayOpen);
-  readerOverlayOpenRef.current = readerOverlayOpen;
+  // Every selection is drawn by selfSelection.ts now, so master's native
+  // long-press fallback (holdTextSelection) is gone: the reader never creates
+  // a native selection, and its ::selection style is never painted.
   const lastScrollAtRef = useRef(0);
-  useEffect(() => {
-    if (!mobileViewport) return;
-    const surface = mode === "scroll" ? scrollRef.current : flowRef.current;
-    if (!surface) return;
-    const onSurfaceScroll = (): void => { lastScrollAtRef.current = performance.now(); };
-    const hold = createHoldTextSelection({
-      surface: () => mode === "scroll" ? scrollRef.current : flowRef.current,
-      selection: () => window.getSelection(),
-      schedule: (task, delayMs) => {
-        const id = window.setTimeout(task, delayMs);
-        return () => window.clearTimeout(id);
-      },
-      blocked: () => readerOverlayOpenRef.current,
-      recentMotion: () => performance.now() - lastScrollAtRef.current < 2000,
-      // Outwait the native long-press: it starts selecting around 500ms, so a
-      // still-collapsed selection at 700ms means the native gesture lost this
-      // press and the fallback is safe to take over without a fight.
-      holdMs: mode === "scroll" ? 700 : undefined,
-      ...(mode === "scroll" ? {} : {
-        // The page-turn animation slides the text away from under the finger:
-        // a selection made mid-flight ends up in an off-screen column. Snap to
-        // the page the turn is heading for (currentPageRef is its target), so
-        // the passage stays where the finger left it.
-        freeze: (flow: HTMLElement) => {
-          const gap = Number.parseFloat(window.getComputedStyle(flow).columnGap) || 64;
-          flow.scrollLeft = currentPageRef.current * (flow.clientWidth + gap);
-        },
-        driftTriggers: true,
-      }),
-    });
-    surface.addEventListener("touchstart", hold.onTouchStart, { passive: true });
-    surface.addEventListener("touchmove", hold.onTouchMove, { passive: true });
-    surface.addEventListener("touchend", hold.onTouchEnd, { passive: true });
-    surface.addEventListener("touchcancel", hold.onTouchCancel, { passive: true });
-    surface.addEventListener("scroll", onSurfaceScroll, { passive: true });
-    return () => {
-      surface.removeEventListener("touchstart", hold.onTouchStart);
-      surface.removeEventListener("touchmove", hold.onTouchMove);
-      surface.removeEventListener("touchend", hold.onTouchEnd);
-      surface.removeEventListener("touchcancel", hold.onTouchCancel);
-      surface.removeEventListener("scroll", onSurfaceScroll);
-      hold.dispose();
-    };
-  }, [mode, mobileViewport]);
 
   function capturePointerTextSelection(): void {
     window.setTimeout(captureTextSelection, 0);
@@ -1095,9 +1252,13 @@ export function BookReader({
 
   function clearSelection(): void {
     window.getSelection()?.removeAllRanges();
+    // Dismiss the self-drawn handles/highlight too when a selection is up.
+    try { selfSelectionRef.current?.clear(); } catch { /* not initialized */ }
     setTextSelection(undefined);
     setThoughtSelection(undefined);
   }
+
+  selectionClearRef.current = clearSelection;
 
   function clearAnnotationSelection(anchor: TextAnchor, chapterId: string): void {
     clearSelection();
@@ -1133,6 +1294,7 @@ export function BookReader({
     setThought("");
     setThoughtError("");
     setThoughtVisibility("public");
+    try { selfSelectionRef.current?.clear(); } catch { /* not initialized */ }
     setTextSelection(undefined);
     window.getSelection()?.removeAllRanges();
   }
@@ -1165,8 +1327,7 @@ export function BookReader({
       document.execCommand?.("copy");
       input.remove();
     }
-    window.getSelection()?.removeAllRanges();
-    setTextSelection(undefined);
+    clearSelection();
   }
 
   function selectionAnchor() {
@@ -1176,9 +1337,16 @@ export function BookReader({
   // Cancelling pointerdown keeps the selection alive, but on touch it also
   // suppresses the synthesised click, which made the toolbar look dead.
   const pointerActionRef = useRef(false);
+  useEffect(() => {
+    if (!textSelection) pointerActionRef.current = false;
+  }, [textSelection]);
   function pressAction(event: ReactPointerEvent<HTMLButtonElement>, action: () => void): void {
-    if (event.pointerType === "mouse") return;
+    if (event.pointerType === "mouse") {
+      pointerActionRef.current = false;
+      return;
+    }
     pointerActionRef.current = true;
+    lastTouchToolbarActionAtRef.current = Date.now();
     action();
   }
   function clickAction(action: () => void): void {
@@ -1190,6 +1358,8 @@ export function BookReader({
     analytics.track("annotation_blocked", { operation, reason });
   }
 
+
+
   async function underlineSelection(): Promise<void> {
     // Never fail silently: a reader who taps and sees nothing cannot report it.
     if (!currentUserId) { reportBlocked("underline", "not_signed_in"); setReaderNotice("请先登录后再划线"); return; }
@@ -1197,6 +1367,7 @@ export function BookReader({
     const anchor = selectionAnchor();
     if (!anchor) { reportBlocked("underline", "no_anchor"); setReaderNotice("没能定位到选中的文字，请重新选择"); return; }
     const savedSelection = textSelection;
+    const savedSelfRange = selfSelectionRangeRef.current?.cloneRange();
     const savedRange = window.getSelection()?.rangeCount
       ? window.getSelection()?.getRangeAt(0).cloneRange()
       : undefined;
@@ -1208,7 +1379,9 @@ export function BookReader({
       clearAnnotationSelection(anchor, annotationChapterId);
     } catch (reason) {
       if (savedSelection) setTextSelection(savedSelection);
-      if (savedRange) {
+      if (savedSelfRange) {
+        selfSelectionRef.current?.setRange(savedSelfRange);
+      } else if (savedRange) {
         window.getSelection()?.removeAllRanges();
         window.getSelection()?.addRange(savedRange);
       }
@@ -1254,8 +1427,7 @@ export function BookReader({
     setAiInitialAnswer(undefined);
     setAiInitialReferences(undefined);
     const question = `请结合《${bookTitle}》的上下文解释这段话：\n\n“${quote}”`;
-    setTextSelection(undefined);
-    setThoughtSelection(undefined);
+    clearSelection();
     setAiPreparing(quote.length <= 2_000);
     openPanel("ai");
     if (quote.length > 2_000) {
@@ -1311,8 +1483,7 @@ export function BookReader({
     setSearchOpen(panel === "search");
     setAiOpen(panel === "ai");
     setToolPopover(undefined);
-    setTextSelection(undefined);
-    setThoughtSelection(undefined);
+    clearSelection();
   }
 
   function openTool(tool: ReaderToolPopover): void {
@@ -1320,8 +1491,7 @@ export function BookReader({
     setTocOpen(false);
     setSearchOpen(false);
     setAiOpen(false);
-    setTextSelection(undefined);
-    setThoughtSelection(undefined);
+    clearSelection();
   }
 
   function locateSearchResult(hit: RagSearchHit, matchText: string): void {
@@ -1332,12 +1502,11 @@ export function BookReader({
   function updateScrollProgress(): void {
     lastScrollAtRef.current = performance.now();
     cancelReaderTap();
-    if (continuous) { setTextSelection(undefined); return; }
+    if (continuous) return;
     const reader = scrollRef.current;
     if (!reader) return;
     const range = reader.scrollHeight - reader.clientHeight;
     setReadingProgress(range <= 0 ? 100 : Math.min(100, Math.round((reader.scrollTop / range) * 100)));
-    setTextSelection(undefined);
   }
 
   function openBookAi(): void {
@@ -1468,7 +1637,7 @@ export function BookReader({
       </div>
     </BookNavigationSheet>}
 
-    {textSelection && <ReaderSelectionPopover rect={textSelection.rect} width={annotationAccess ? 360 : 216}>
+    {textSelection && <ReaderSelectionPopover rect={textSelection.rect} width={(2 + Number(annotationAccess) * 2 + Number(agentAccess)) * 72} onDismiss={clearSelection}>
       <div className="book-selection-actions" role="toolbar" aria-label="选中文字工具">
         <button type="button" onClick={() => clickAction(() => void copySelection())} onPointerDown={(event) => pressAction(event, () => void copySelection())} className="reader-selection-action"><IoCopyOutline aria-hidden="true" /><span>复制</span></button>
         {annotationAccess && <><button type="button" disabled={annotationSaving} onClick={() => clickAction(() => void underlineSelection())} onPointerDown={(event) => pressAction(event, () => void underlineSelection())} className="reader-selection-action"><span aria-hidden="true" className="book-selection-underline">A</span><span>划线</span></button>
@@ -1540,17 +1709,17 @@ export function BookReader({
       if (event.touches.length === 1) trackReaderMovement(event.touches[0]!.clientX, event.touches[0]!.clientY);
       else if (readerTapRef.current) readerTapRef.current.canHideChrome = false;
     }} onKeyUp={captureTextSelection} className="book-scroll-surface h-[calc(100%-48px)] overflow-y-auto">
-      <main className="mx-auto max-w-[920px] px-0 py-0 md:px-5 md:py-8">
-        <article className={`relative min-h-full border-0 px-6 pb-32 pt-4 shadow-none sm:px-12 md:min-h-[calc(100vh-96px)] md:border-x md:px-20 md:py-20 md:shadow-[0_16px_50px_rgba(32,32,28,.10)] ${pageClass} ${paperTexture ? "book-page-texture" : ""} ${isDark ? "md:border-[#2d312e]" : "md:border-[#ddddd6]"}`} style={{ fontSize: `${fontSize}px`, lineHeight: 2.05 }}>
-          <div className="mx-auto max-w-[730px]">{error && <p className="border-l-4 border-red bg-red/5 px-4 py-3 text-sm text-red">{error}</p>}<>{loadChapter ? <ContinuousBookContent key={`${datasetId}:${itemId}:${currentUserId ?? "guest"}`} ref={continuousRef} chapters={chapters} initialChapterId={activeChapterId} loadChapter={loadChapter} scrollRef={scrollRef} onPosition={continuousPosition} onReady={continuousContentReady} /> : <div data-speech-content>{children}</div>}</></div>
+      <main className="mx-auto flex min-h-full max-w-[920px] flex-col px-0 py-0 md:px-5 md:py-8">
+        <article ref={contentRef} className={`relative flex-1 min-h-full border-0 px-6 pb-32 pt-4 shadow-none sm:px-12 md:min-h-[calc(100vh-96px)] md:border-x md:px-20 md:py-20 md:shadow-[0_16px_50px_rgba(32,32,28,.10)] ${pageClass} ${paperTexture ? "book-page-texture" : ""} ${isDark ? "md:border-[#2d312e]" : "md:border-[#ddddd6]"}`} style={{ fontSize: `${fontSize}px`, lineHeight: 2.05 }}>
+          <div className="mx-auto max-w-[730px]">{error && <p data-self-selection-ignore="true" className="border-l-4 border-red bg-red/5 px-4 py-3 text-sm text-red">{error}</p>}<>{loadChapter ? <ContinuousBookContent key={`${datasetId}:${itemId}:${currentUserId ?? "guest"}`} ref={continuousRef} chapters={chapters} initialChapterId={activeChapterId} loadChapter={loadChapter} scrollRef={scrollRef} onPosition={continuousPosition} onReady={continuousContentReady} /> : <div data-speech-content>{children}</div>}</></div>
         </article>
       </main>
     </div> : <main className="relative h-[calc(100%-48px)] px-0 py-0 md:px-20 md:py-6">
       <div className="relative mx-auto h-full max-w-[1180px]">
-        <article ref={articleRef} onClick={handleReaderClick} onPointerDown={startReaderTap} onPointerMove={moveReaderTap} onPointerCancel={cancelReaderTap} onPointerUp={finishReaderPointer} onKeyUp={captureTextSelection} className={`relative h-full overflow-hidden border-0 px-6 pb-32 pt-4 shadow-none sm:px-10 md:border md:px-16 md:py-14 md:shadow-[0_16px_55px_rgba(32,32,28,.14)] ${pageClass} ${paperTexture ? "book-page-texture" : ""} ${isDark ? "md:border-[#2d312e]" : "md:border-[#d8d8d1]"}`}>
+        <article ref={articleRef} onClick={handleReaderClick} onPointerDown={startReaderTap} onPointerMove={moveReaderTap} onPointerCancel={cancelReaderTap} onPointerUp={finishReaderPointer} onKeyUp={captureTextSelection} className={`book-paged-article relative h-full overflow-hidden border-0 px-6 pt-4 shadow-none sm:px-10 md:border md:px-16 md:py-14 md:shadow-[0_16px_55px_rgba(32,32,28,.14)] ${pageClass} ${paperTexture ? "book-page-texture" : ""} ${isDark ? "md:border-[#2d312e]" : "md:border-[#d8d8d1]"}`}>
           {columnsPerSpread === 2 && <div className={`pointer-events-none absolute inset-y-0 left-1/2 z-10 w-10 -translate-x-1/2 ${isDark ? "bg-[linear-gradient(90deg,transparent,rgba(0,0,0,.22),transparent)]" : "bg-[linear-gradient(90deg,transparent,rgba(77,75,66,.09),transparent)]"}`} aria-hidden="true" />}
           <div ref={flowRef} data-book-page-flow data-book-reading-surface className={`relative h-full overflow-hidden [column-fill:auto] [&_img]:cursor-zoom-in [&_figure]:break-inside-avoid [&_h1]:[break-after:avoid-column] [&_h2]:[break-after:avoid-column] [&_li]:break-inside-avoid `} style={{ touchAction: "pinch-zoom", columnCount: columnsPerSpread, columnGap: columnsPerSpread === 2 ? "80px" : "48px", fontSize: `${fontSize}px`, lineHeight: 1.95 }}>
-            {error && <p className="border-l-4 border-red bg-red/5 px-4 py-3 text-sm text-red">{error}</p>}<div data-speech-content style={{ display: "contents" }}>{children}</div>
+            {error && <p data-self-selection-ignore="true" className="border-l-4 border-red bg-red/5 px-4 py-3 text-sm text-red">{error}</p>}<div data-speech-content style={{ display: "contents" }}>{children}</div>
             {trailingBlankPage && <span data-book-trailing-page className="book-page-trailing-blank" aria-hidden="true" />}
           </div>
         </article>
