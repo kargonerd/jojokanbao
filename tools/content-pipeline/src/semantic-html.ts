@@ -8,6 +8,7 @@ import type {
 } from "@jojo/content";
 import type { DecodedWereadChapter, PipelineDiagnostic } from "./models";
 import { preserveSourceFontWeight } from "./source-font-weight";
+import { PRINTED_PAGE_SUFFIX, stripPrintedPageNumber } from "./printed-page-numbers";
 
 const MATHML_TAGS = [
   "math", "mrow", "mi", "mn", "mo", "mtext", "ms", "mspace", "mfrac", "msqrt", "mroot",
@@ -109,8 +110,28 @@ function sourceImageWidth(current: ReturnType<cheerio.CheerioAPI>): string | und
   return width >= 10 && width <= 100 ? String(width) : undefined;
 }
 
-function unwrapInvalidBlockSpans($: cheerio.CheerioAPI): void {
-  $("span").each((_index, element) => {
+/** Printed page numbers in headings are paper-page artifacts, not content. */
+function stripHeadingPageNumbers($: cheerio.CheerioAPI): void {
+  $("h1,h2,h3,h4,h5,h6").each((_index, element) => {
+    const heading = $(element);
+    const text = heading.text();
+    if (stripPrintedPageNumber(text) === text) return;
+    const nodes: Array<{ type: string; data?: string; children?: unknown[] }> = [];
+    const walk = (node: { type?: string; data?: string; children?: unknown[] }): void => {
+      if (node.type === "text") nodes.push(node as { type: string; data?: string });
+      for (const child of node.children ?? []) walk(child as typeof node);
+    };
+    walk(element);
+    for (let index = nodes.length - 1; index >= 0; index -= 1) {
+      const node = nodes[index]!;
+      if (!node.data || !PRINTED_PAGE_SUFFIX.test(node.data)) continue;
+      node.data = node.data.replace(PRINTED_PAGE_SUFFIX, "");
+      break;
+    }
+  });
+}
+
+function unwrapInvalidBlockSpans($: cheerio.CheerioAPI): void {  $("span").each((_index, element) => {
     const current = $(element);
     const blocks = current.find("p,h1,h2,h3,h4,h5,h6,blockquote,ol,ul,li,figure");
     if (!blocks.length) return;
@@ -523,6 +544,7 @@ export function convertWereadChapter(
   // Arbitrary classes and inline CSS are still removed by the sanitizer.
   preserveSourceSemantics($);
   preserveSemanticAlignment($);
+  stripHeadingPageNumbers($);
   // Some exports put head-only elements directly in body. In XML mode an
   // empty <title/> later becomes an unclosed HTML RCDATA element and escapes
   // the remainder of the chapter, so remove it here as well as <head>.
