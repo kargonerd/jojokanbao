@@ -83,6 +83,17 @@ function scopedAnchor(root: HTMLElement | null | undefined, id: string): HTMLEle
   return candidate && root.contains(candidate) ? candidate : Array.from(root.querySelectorAll<HTMLElement>("[id]")).find((element) => element.id === id);
 }
 
+/**
+ * Imported section anchors are empty spans placed before a heading. CSS columns
+ * can push the heading to the next spread while the span stays behind, so use
+ * the heading itself as the page target when they are split.
+ */
+function anchorRevealTarget(anchor: HTMLElement): HTMLElement {
+  if (anchor.textContent?.trim()) return anchor;
+  const next = anchor.nextElementSibling;
+  return next && /^h[1-6]$/i.test(next.tagName) ? next as HTMLElement : anchor;
+}
+
 export interface BookReaderChapter {
   id: string;
   title: string;
@@ -984,7 +995,7 @@ export function BookReader({
   const revealAnchor = useCallback((anchorId: string): boolean => {
     const target = scopedAnchor(chapterRoot(), anchorId);
     if (!target) return false;
-    revealElement(target);
+    revealElement(anchorRevealTarget(target));
     return true;
   }, [revealElement, chapterRoot]);
 
