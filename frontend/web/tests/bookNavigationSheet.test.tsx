@@ -148,4 +148,19 @@ describe("book navigation sheet", () => {
     expect(sheet.style.height).toBe("");
     expect(sheet.closest(".book-navigation-sheet-clip")).toBeNull();
   });
+
+  it("resets any accidental scroll offset on the clip and content wrappers", () => {
+    render(<BookNavigationSheet mobile tab="toc" onTabChange={vi.fn()} onClose={vi.fn()} panelClass=""><div>目录</div></BookNavigationSheet>);
+    const sheet = screen.getByRole("complementary", { name: "目录面板" });
+    const clip = sheet.closest<HTMLElement>(".book-navigation-sheet-clip")!;
+    const content = sheet.querySelector<HTMLElement>(".book-navigation-content")!;
+
+    clip.scrollTop = 100;
+    fireEvent.scroll(clip);
+    expect(clip.scrollTop).toBe(0);
+
+    content.scrollTop = 80;
+    fireEvent.scroll(content);
+    expect(content.scrollTop).toBe(0);
+  });
 });
