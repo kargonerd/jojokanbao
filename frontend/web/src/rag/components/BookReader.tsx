@@ -933,10 +933,35 @@ export function BookReader({
     highlightJumpTarget(target);
   }, [goToPage, highlightJumpTarget, mode, pageMetrics.step]);
 
-  const revealAnchor = useCallback((anchorId: string) => {
+  const revealAnchor = useCallback((anchorId: string): boolean => {
     const target = scopedAnchor(chapterRoot(), anchorId);
-    if (target) revealElement(target);
+    if (!target) return false;
+    revealElement(target);
+    return true;
   }, [revealElement, chapterRoot]);
+
+  // Chapter bodies load asynchronously, so the anchor may not be mounted yet
+  // when the reader navigation closes. Retry briefly instead of dropping the jump.
+  const anchorRetryRef = useRef<{ token: number; timer?: number }>({ token: 0 });
+  const latestRevealAnchorRef = useRef(revealAnchor);
+  useEffect(() => { latestRevealAnchorRef.current = revealAnchor; }, [revealAnchor]);
+  useEffect(() => () => {
+    if (anchorRetryRef.current.timer !== undefined) window.clearTimeout(anchorRetryRef.current.timer);
+  }, []);
+  const revealAnchorWhenReady = useCallback((anchorId: string) => {
+    const token = anchorRetryRef.current.token + 1;
+    anchorRetryRef.current.token = token;
+    if (anchorRetryRef.current.timer !== undefined) window.clearTimeout(anchorRetryRef.current.timer);
+    let attempt = 0;
+    const tryReveal = () => {
+      if (anchorRetryRef.current.token !== token) return;
+      if (latestRevealAnchorRef.current(anchorId)) return;
+      attempt += 1;
+      if (attempt > 30) return;
+      anchorRetryRef.current.timer = window.setTimeout(tryReveal, 100);
+    };
+    tryReveal();
+  }, []);
 
   const handledAnchorRef = useRef<string | undefined>(undefined);
 
@@ -944,11 +969,20 @@ export function BookReader({
     if (!focusAnchorId || contentLoading) return;
     const anchorKey = `${chapterKey}:${focusAnchorId}`;
     if (handledAnchorRef.current === anchorKey) return;
-    const timer = window.setTimeout(() => {
-      revealAnchor(focusAnchorId);
-      handledAnchorRef.current = anchorKey;
-    }, 80);
-    return () => window.clearTimeout(timer);
+    let attempt = 0;
+    let timer: number | undefined;
+    const tryReveal = () => {
+      if (revealAnchor(focusAnchorId)) {
+        handledAnchorRef.current = anchorKey;
+        return;
+      }
+      attempt += 1;
+      if (attempt <= 20) timer = window.setTimeout(tryReveal, 80);
+    };
+    timer = window.setTimeout(tryReveal, 80);
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
   }, [contentLoading, focusAnchorId, chapterKey, pageMetrics.step, revealAnchor, positionRevision]);
 
   useEffect(() => {
@@ -1537,9 +1571,12 @@ export function BookReader({
     <ol className="book-toc-list">{filteredToc.map((item) => <li key={item.id} style={{ paddingLeft: `${item.depth * 20}px` }}>
       {item.targetId ? <button type="button" data-toc-active={activeTocId === item.id ? "true" : undefined} aria-current={activeTocId === item.id ? "location" : undefined} onClick={() => {
         setTocOpen(false);
-        if (item.targetId === activeChapterId && item.anchorId) revealAnchor(item.anchorId);
-        else if (item.anchorId) onInternalLink?.(item.targetId!, item.anchorId);
-        else chooseChapter(item.targetId);
+        if (item.anchorId) {
+          // The target chapter may still be loading, so keep retrying instead of
+          // relying on a single reveal against the previous render.
+          revealAnchorWhenReady(item.anchorId);
+          if (item.targetId !== activeChapterId) onInternalLink?.(item.targetId!, item.anchorId);
+        } else chooseChapter(item.targetId);
       }}><span>{item.title}</span>{activeTocId === item.id && <small><IoBookOutline aria-hidden="true" /> 当前读到</small>}</button> : <div className="book-toc-group">{item.title}</div>}
     </li>)}</ol>
     {filteredToc.length === 0 && <p className="px-7 py-10 text-center font-sans text-xs text-muted">没有匹配的目录项</p>}

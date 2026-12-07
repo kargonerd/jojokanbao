@@ -921,6 +921,24 @@ describe("BookReader", () => {
     expect(onChapterChange).toHaveBeenCalledWith("chapter-2");
   });
 
+  it("retries a focus anchor that mounts after the chapter renders", async () => {
+    vi.useFakeTimers();
+    window.localStorage.setItem("jojo-reader-mode", "scroll");
+    renderReader(vi.fn(), vi.fn(), { anchorId: "citation-target" });
+    const late = document.getElementById("citation-target")!;
+    vi.mocked(HTMLElement.prototype.scrollIntoView).mockClear();
+    late.id = "citation-target-pending";
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(vi.mocked(HTMLElement.prototype.scrollIntoView)).not.toHaveBeenCalled();
+
+    late.id = "citation-target";
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+
+    expect(vi.mocked(HTMLElement.prototype.scrollIntoView).mock.contexts.at(-1)).toBe(late);
+    expect(late.getAttribute("data-book-jump-target")).toBe("true");
+  });
+
   it("centers the current chapter when reopening the directory instead of starting at its first entry", async () => {
     renderReader(vi.fn(), vi.fn(), undefined, false, "chapter-2");
     fireEvent.click(screen.getByRole("button", { name: "打开目录" }));
