@@ -8,6 +8,7 @@ import type { JojoTocNode } from "@jojo/content";
 import type { DecodedWereadBook, DecodedWereadChapter } from "./models";
 import { isExternalEpubReference, loadEpubXml, resolveEpubReference as zipPath } from "./epub-xml";
 import { preserveSourceFontWeight } from "./source-font-weight";
+import { stripPrintedPageNumber } from "./printed-page-numbers";
 
 type SourceFormat = "epub" | "azw" | "mobi" | "prc";
 
@@ -265,7 +266,7 @@ async function decodeEpub(sourcePath: string, source: Uint8Array): Promise<Decod
           const li = $nav(element);
           const label = li.children("a,span").first();
           const reference = label.attr("href");
-          const title = label.text().replace(/\s+/g, " ").trim();
+          const title = stripPrintedPageNumber(label.text().replace(/\s+/g, " ").trim());
           if (title) addNavigation(reference, title, level);
           const nested = li.children("ol").first();
           if (nested.length) walk(nested, level + 1);
@@ -286,7 +287,7 @@ async function decodeEpub(sourcePath: string, source: Uint8Array): Promise<Decod
         points.each((_index, element) => {
           const point = $ncx(element);
           const reference = point.children("content").first().attr("src");
-          const title = point.children("navLabel").first().text().replace(/\s+/g, " ").trim();
+          const title = stripPrintedPageNumber(point.children("navLabel").first().text().replace(/\s+/g, " ").trim());
           if (reference && title) addNavigation(reference, title, level);
           walk(point.children("navPoint"), level + 1);
         });
@@ -368,7 +369,7 @@ async function decodeEpub(sourcePath: string, source: Uint8Array): Promise<Decod
       }
     });
     const title = navTitles.get(entry.file)
-      ?? $("h1,h2,h3,h4,h5,h6").first().text().replace(/\s+/g, " ").trim()
+      ?? stripPrintedPageNumber($("h1,h2,h3,h4,h5,h6").first().text().replace(/\s+/g, " ").trim())
       ?? "";
     const body = $("body");
     if (body.attr("id")) body.prepend($("<span></span>").attr("id", body.attr("id")!));
