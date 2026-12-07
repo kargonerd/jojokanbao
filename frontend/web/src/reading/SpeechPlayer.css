@@ -216,6 +216,12 @@
 .speech-player__provider-error { color: var(--speech-red); font-size: 12px; }
 .speech-player__provider-error button { background: transparent; border: 0; color: inherit; text-decoration: underline; }
 
+.speech-player.is-above-toolbar,
+.speech-player.is-above-toolbar .speech-player__launcher { width: 44px; height: 48px; }
+.speech-player.is-above-toolbar { top: auto; bottom: calc(120px + env(safe-area-inset-bottom)); right: 14px; transform: none; }
+@media (min-width: 640px) {
+  .speech-player.is-above-toolbar { right: 20px; }
+}
 @media (max-width: 767px) {
   .speech-player { top: auto; bottom: calc(120px + env(safe-area-inset-bottom)); right: 14px; transform: none; width: 44px; height: 48px; }
   .speech-player__launcher { width: 44px; height: 48px; }
@@ -301,6 +307,9 @@ body[data-speech-mini="article"] { padding-bottom: 76px; }
 @media (max-width: 1023px) {
   body[data-speech-mini="docked"] { padding-bottom: 76px; }
 }
+.speech-mini.is-reader.is-above-toolbar { bottom: calc(64px + env(safe-area-inset-bottom)); padding-bottom: 0; }
+.speech-mini.is-reader.is-above-toolbar .speech-mini__inner { height: 64px; max-width: 720px; }
+body[data-speech-mini="reader"][data-speech-reader-touch="true"] .book-reader-root { height: calc(var(--app-viewport-height) - 64px); }
 @media (max-width: 767px) {
   .speech-mini { padding-bottom: env(safe-area-inset-bottom); }
   .speech-mini__inner { height: 64px; padding: 0 12px; gap: 4px; }
