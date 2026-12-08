@@ -27,6 +27,8 @@ declare global {
     getAppInfo?: () => Promise<{ version: string; rendererVersion?: string; platform: string; arch: string }>;
     setFeatureAvailability?: (features: { rag: boolean; times: boolean }) => void;
     onNavigate?: (callback: (path: string) => void) => () => void;
+    onCopyRequested?: (callback: () => void) => () => void;
+    writeClipboardText?: (text: string) => Promise<boolean>;
     onCloseChoiceRequested?: (callback: () => void) => () => void;
     respondToCloseChoice?: (choice: 'tray' | 'quit' | 'cancel') => void;
     search?: (payload: Record<string, unknown>) => Promise<DesktopSearchResponse>;

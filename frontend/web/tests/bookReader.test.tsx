@@ -1799,4 +1799,80 @@ describe("BookReader", () => {
     expect(container.querySelector<HTMLElement>("[data-book-page-flow]")?.style.columnCount).toBe("2");
     expect(container.querySelector("article > [aria-hidden='true']")).toBeNull();
   });
+
+  it("selects from paper margins outside glyphs and copies on Ctrl+C or desktop menu request", async () => {
+    window.innerWidth = 1280;
+    window.innerHeight = 800;
+    const writeClipboardText = vi.fn().mockResolvedValue(true);
+    let onCopyRequested: (() => void) | undefined;
+    const originalJojoDesktop = (window as { jojoDesktop?: unknown }).jojoDesktop;
+    Object.defineProperty(window, "jojoDesktop", {
+      configurable: true,
+      value: {
+        onCopyRequested: (cb: () => void) => {
+          onCopyRequested = cb;
+          return () => { onCopyRequested = undefined; };
+        },
+        writeClipboardText,
+      },
+    });
+    const originalClientRects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects");
+    const originalBoundingRect = Object.getOwnPropertyDescriptor(Range.prototype, "getBoundingClientRect");
+    Object.defineProperty(Range.prototype, "getClientRects", {
+      configurable: true,
+      value: () => [{ left: 240, top: 220, width: 90, height: 30, right: 330, bottom: 250 }],
+    });
+    try {
+      const { container } = renderReader();
+      const article = container.querySelector("article")!;
+      const target = screen.getByText("这是正文。");
+      const textNode = target.firstChild as Text;
+      Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+        configurable: true,
+        value(this: Range) {
+          if (this.startContainer === textNode && this.endOffset - this.startOffset === 1) {
+            const left = 240 + this.startOffset * 18;
+            return { left, top: 220, right: left + 18, bottom: 250, width: 18, height: 30, x: left, y: 220, toJSON: () => ({}) };
+          }
+          return { left: 240, right: 330, top: 220, bottom: 250, width: 90, height: 30, x: 240, y: 220, toJSON: () => ({}) };
+        },
+      });
+      Object.defineProperty(document, "caretRangeFromPoint", {
+        configurable: true,
+        writable: true,
+        value: (x: number) => {
+          const caret = document.createRange();
+          const offset = Math.max(0, Math.min(textNode.data.length, Math.floor((x - 240) / 18)));
+          caret.setStart(textNode, offset);
+          caret.collapse(true);
+          return caret;
+        },
+      });
+
+      // Drag starting on <article> padding 40px left of the first character selects cleanly.
+      fireEvent.mouseDown(article, { button: 0, detail: 1, clientX: 200, clientY: 235 });
+      fireEvent.mouseMove(document, { button: 0, clientX: 330, clientY: 235 });
+      fireEvent.mouseUp(document, { button: 0, clientX: 330, clientY: 235 });
+
+      expect(await screen.findByRole("toolbar", { name: "选中文字工具" })).toBeTruthy();
+
+      // Copy event (Ctrl+C in Chromium/Electron) writes the selected prose without dismissing.
+      const setData = vi.fn();
+      const copyEvent = new Event("copy", { bubbles: true, cancelable: true }) as unknown as ClipboardEvent;
+      Object.defineProperty(copyEvent, "clipboardData", { value: { setData } });
+      document.dispatchEvent(copyEvent);
+      expect(setData).toHaveBeenCalledWith("text/plain", "这是正文。");
+      expect(screen.getByRole("toolbar", { name: "选中文字工具" })).toBeTruthy();
+
+      // Desktop menu / macOS Cmd+C bridge copies via Electron main clipboard IPC.
+      onCopyRequested?.();
+      expect(writeClipboardText).toHaveBeenCalledWith("这是正文。");
+    } finally {
+      Reflect.deleteProperty(document, "caretRangeFromPoint");
+      if (originalClientRects) Object.defineProperty(Range.prototype, "getClientRects", originalClientRects);
+      if (originalBoundingRect) Object.defineProperty(Range.prototype, "getBoundingClientRect", originalBoundingRect);
+      if (originalJojoDesktop === undefined) Reflect.deleteProperty(window, "jojoDesktop");
+      else Object.defineProperty(window, "jojoDesktop", { configurable: true, value: originalJojoDesktop });
+    }
+  });
 });

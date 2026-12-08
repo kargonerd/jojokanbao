@@ -44,6 +44,8 @@ export interface SelfSelectionOptions {
   axis?: "vertical" | "horizontal";
   /** Auto-scroll near the edge while dragging (default true). */
   edgeScroll?: boolean;
+  /** Optional outer surface for mouse drag initiation (e.g. paper padding around `content`). */
+  mouseSurface?: HTMLElement | null;
 }
 
 export interface SelfSelectionController {
@@ -52,6 +54,8 @@ export interface SelfSelectionController {
   isActive(): boolean;
   /** Current selection Range, or null when idle/collapsed. */
   getRange(): Range | null;
+  /** Plain text of the current non-collapsed selection, or empty string. */
+  getText(): string;
   /** Tight viewport-space bounding rect of the current visual bands, or null. */
   getBoundingRect(): SelectionBand | null;
   /** Programmatically restore or display a Range with highlights and handles. */
