@@ -41,3 +41,31 @@ describe("durable delivery receipts", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("orphaned queued runs", () => {
+  const run = (createdAt: string | undefined, status = "queued") => ({
+    display_title: "Maintenance · RMRB sync", status, ...(createdAt ? { created_at: createdAt } : {}),
+  });
+  const at = (offsetMs: number) => new Date(now + offsetMs).toISOString();
+
+  it("ignores a queued run that never started after two hours", async () => {
+    const f = fixture();
+    f.runs.push(run(at(-3 * 60 * 60_000)));
+    await expect(f.run()).resolves.toMatchObject({ outcome: "dispatched" });
+  });
+  it("still waits for a recently queued run", async () => {
+    const f = fixture();
+    f.runs.push(run(at(-60_000)));
+    await expect(f.run()).resolves.toMatchObject({ outcome: "skipped", reason: "active-workflows" });
+  });
+  it("keeps waiting for an in-progress run regardless of age", async () => {
+    const f = fixture();
+    f.runs.push(run(at(-3 * 60 * 60_000), "in_progress"));
+    await expect(f.run()).resolves.toMatchObject({ outcome: "skipped", reason: "active-workflows" });
+  });
+  it("treats a queued run without a timestamp as active", async () => {
+    const f = fixture();
+    f.runs.push(run(undefined));
+    await expect(f.run()).resolves.toMatchObject({ outcome: "skipped", reason: "active-workflows" });
+  });
+});
