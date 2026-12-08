@@ -988,9 +988,29 @@ export function BookReader({
     if (!flow || !pageMetrics.step) return;
     const targetRect = target.getClientRects()[0] ?? target.getBoundingClientRect();
     const targetLeft = Math.max(0, targetRect.left - flow.getBoundingClientRect().left + flow.scrollLeft);
-    goToPage(Math.floor((targetLeft + 1) / pageMetrics.step), "auto");
+    const page = Math.floor((targetLeft + 1) / pageMetrics.step);
+    goToPage(page, "auto");
     highlightJumpTarget(target);
-  }, [goToPage, highlightJumpTarget, mode, pageMetrics.step]);
+    // Platform fonts change where columns break. If the target ended up outside
+    // the visible spread, nudge one page in the matching direction.
+    const settle = (current: number, attempt: number): void => {
+      const surface = flowRef.current;
+      if (!surface) return;
+      const bounds = surface.getBoundingClientRect();
+      const rect = target.getBoundingClientRect();
+      const visible = rect.bottom > bounds.top && rect.top < bounds.bottom
+        && rect.right > bounds.left && rect.left < bounds.right;
+      if (visible || attempt >= 2) return;
+      const direction = rect.left >= bounds.right || rect.top >= bounds.bottom ? 1
+        : rect.right <= bounds.left || rect.bottom <= bounds.top ? -1 : 0;
+      if (!direction) return;
+      const next = Math.max(0, Math.min(current + direction, pageMetrics.spreads - 1));
+      if (next === current) return;
+      goToPage(next, "auto");
+      window.setTimeout(() => settle(next, attempt + 1), 60);
+    };
+    window.requestAnimationFrame(() => settle(page, 0));
+  }, [goToPage, highlightJumpTarget, mode, pageMetrics.step, pageMetrics.spreads]);
 
   const revealAnchor = useCallback((anchorId: string): boolean => {
     const target = scopedAnchor(chapterRoot(), anchorId);
