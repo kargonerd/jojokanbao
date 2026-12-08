@@ -600,4 +600,112 @@ describe("selfSelection", () => {
     expect(geometry.bands[0]).toEqual({ left: 10, top: 18, width: 68, height: 24 });
     expect(geometry.bands[1]).toEqual({ left: 420, top: 20, width: 40, height: 22 });
   });
+
+  it("allows mouse drag selection to start slightly outside glyph bounds and from outer mouseSurface padding", () => {
+    const outerSurface = document.createElement("div");
+    outerSurface.append(scroller);
+    document.body.append(outerSurface);
+
+    // Give character rects real geometry so strict isNearGlyph rejects points > 10px away.
+    Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+      configurable: true,
+      value(this: Range) {
+        if (this.startContainer === text && this.endOffset - this.startOffset === 1) {
+          return domRect(100 + this.startOffset * 10, 100, 10, 20);
+        }
+        return domRect(0, 0, 0, 0);
+      },
+    });
+
+    controller = createSelfSelection(content, scroller, {}, { mouseSurface: outerSurface });
+    caretAt.mockImplementation((point: { x: number }) => {
+      if (point.x < 40) return null; // Far margin before text: no caret until dragged into text.
+      const offset = Math.max(0, Math.min(TEXT.length, Math.floor((point.x - 100) / 10)));
+      return { node: text, offset };
+    });
+
+    // 1. Start 30px left of the first glyph (inside text-indent / paper padding): must still select!
+    outerSurface.dispatchEvent(makeMouse("mousedown", 70, 110));
+    document.dispatchEvent(makeMouse("mousemove", 150, 110));
+    document.dispatchEvent(makeMouse("mouseup", 150, 110));
+    expect(controller.getRange()?.toString()).toBe("hello");
+    controller.clear();
+
+    // 2. Double-clicking 30px away in blank margin must still stay idle.
+    outerSurface.dispatchEvent(makeMouse("mousedown", 70, 110, { detail: 2 }));
+    outerSurface.dispatchEvent(makeMouse("mouseup", 70, 110, { detail: 2 }));
+    expect(controller.hasSelection()).toBe(false);
+
+    // 3. Drag starting from outer margin where mousedown caret is null picks up once reaching text.
+    outerSurface.dispatchEvent(makeMouse("mousedown", 10, 110));
+    document.dispatchEvent(makeMouse("mousemove", 100, 110));
+    document.dispatchEvent(makeMouse("mousemove", 160, 110));
+    document.dispatchEvent(makeMouse("mouseup", 160, 110));
+    expect(controller.getRange()?.toString()).toBe("hello ");
+  });
+
+  it("copies self-selected text on copy event and Ctrl+C without hijacking inputs or native selections", async () => {
+    const p2 = document.createElement("p");
+    const p2Text = document.createTextNode("second paragraph");
+    p2.appendChild(p2Text);
+    content.appendChild(p2);
+
+    controller = createSelfSelection(content, scroller, {});
+    const range = document.createRange();
+    range.setStart(text, 28); // "test"
+    range.setEnd(p2Text, 6); // "second"
+    controller.setRange(range);
+    expect(controller.getText()).toBe("test\nsecond");
+
+    // 1. Native copy event populates clipboardData synchronously and keeps selection alive.
+    const setData = vi.fn();
+    const copyEvent = new Event("copy", { bubbles: true, cancelable: true }) as unknown as ClipboardEvent;
+    Object.defineProperty(copyEvent, "clipboardData", { value: { setData } });
+    document.dispatchEvent(copyEvent);
+    expect(setData).toHaveBeenCalledWith("text/plain", "test\nsecond");
+    expect(copyEvent.defaultPrevented).toBe(true);
+    expect(controller.hasSelection()).toBe(true);
+
+    // 2. Ctrl+C fallback writes to navigator.clipboard if browser did not emit a copy event.
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true, cancelable: true }));
+      vi.runAllTimers();
+      expect(writeText).toHaveBeenCalledWith("test\nsecond");
+
+      // 3. When an <input> is focused, neither copy event nor Ctrl+C hijacks it.
+      writeText.mockClear();
+      setData.mockClear();
+      const input = document.createElement("input");
+      document.body.appendChild(input);
+      input.focus();
+      const inputCopy = new Event("copy", { bubbles: true, cancelable: true }) as unknown as ClipboardEvent;
+      Object.defineProperty(inputCopy, "clipboardData", { value: { setData } });
+      input.dispatchEvent(inputCopy);
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true, cancelable: true }));
+      vi.runAllTimers();
+      expect(setData).not.toHaveBeenCalled();
+      expect(writeText).not.toHaveBeenCalled();
+      input.remove();
+
+      // 4. When an external native selection exists, keep it untouched.
+      const external = document.createElement("div");
+      const extText = document.createTextNode("external native");
+      external.appendChild(extText);
+      document.body.appendChild(external);
+      const nativeRange = document.createRange();
+      nativeRange.selectNodeContents(extText);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(nativeRange);
+      const extCopy = new Event("copy", { bubbles: true, cancelable: true }) as unknown as ClipboardEvent;
+      Object.defineProperty(extCopy, "clipboardData", { value: { setData } });
+      document.dispatchEvent(extCopy);
+      expect(setData).not.toHaveBeenCalled();
+      window.getSelection()?.removeAllRanges();
+    } finally {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
+    }
+  });
 });

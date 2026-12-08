@@ -10,6 +10,12 @@ contextBridge.exposeInMainWorld('jojoDesktop', {
     ipcRenderer.on('jojo-desktop:navigate', listener);
     return () => ipcRenderer.removeListener('jojo-desktop:navigate', listener);
   },
+  onCopyRequested: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('jojo-desktop:copy', listener);
+    return () => ipcRenderer.removeListener('jojo-desktop:copy', listener);
+  },
+  writeClipboardText: (text) => ipcRenderer.invoke('jojo-desktop:clipboard-write', text),
   onCloseChoiceRequested: (callback) => {
     const listener = () => callback();
     ipcRenderer.on('jojo-desktop:request-close-choice', listener);

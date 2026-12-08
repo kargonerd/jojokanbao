@@ -12,7 +12,9 @@ import {
 } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { analytics } from "@jojo/analytics";
-import { createSelfSelection, prefetchZhWordDictionary, wordRangeAtPoint, type SelectionBand, type SelfSelectionController } from "../../rag/selfSelection";
+import { copyPlainText, createSelfSelection, prefetchZhWordDictionary, wordRangeAtPoint, type SelectionBand, type SelfSelectionController } from "../../rag/selfSelection";
+import { isEditableElement } from "../selection/domFilter";
+import { subscribeDesktopCopyRequested, writeDesktopClipboardText } from "../../hostBridge";
 import { IoBookOutline, IoCopyOutline, IoCreateOutline, IoDownloadOutline, IoFlagOutline, IoListOutline, IoRadioButtonOnOutline, IoSearchOutline, IoSparklesOutline, IoTextOutline } from "react-icons/io5";
 import { bookProgressPercent, estimatedReadingMinutes, formatReadingTime, type SpeechLocation } from "@jojo/content";
 import { createSpeechReader, SPEECH_EXCLUDED_ELEMENTS } from "@jojo/content/speech-dom";
@@ -394,8 +396,10 @@ export function BookReader({
     const paged = mode === "paged";
     const content = paged ? flowRef.current : contentRef.current;
     const scroller = paged ? flowRef.current : scrollRef.current;
+    const mouseSurface = paged ? articleRef.current : scrollRef.current;
     if (!content || !scroller || selfSelectionRef.current) return;
     let reposition: (() => void) | undefined;
+    let unsubscribeDesktopCopy: (() => void) | undefined;
     try {
       const controller = createSelfSelection(content, scroller, {
         onClear: () => {
@@ -411,8 +415,16 @@ export function BookReader({
           selfSelectionFinishedAtRef.current = Date.now();
           selfSelectionFinishHandler.current(range, rect);
         },
-      }, { axis: paged ? "horizontal" : "vertical", edgeScroll: !paged });
+      }, { axis: paged ? "horizontal" : "vertical", edgeScroll: !paged, mouseSurface });
       selfSelectionRef.current = controller;
+      unsubscribeDesktopCopy = subscribeDesktopCopyRequested(() => {
+        if (isEditableElement(document.activeElement)) return;
+        const nativeSelection = window.getSelection();
+        if (nativeSelection && !nativeSelection.isCollapsed && nativeSelection.toString().length > 0) return;
+        if (!controller.hasSelection()) return;
+        const text = controller.getText();
+        if (text) void writeDesktopClipboardText(text);
+      });
       // The popover is position: fixed, so follow the live selection on scroll/resize.
       reposition = () => {
         const range = selfSelectionRangeRef.current;
@@ -427,6 +439,7 @@ export function BookReader({
       window.visualViewport?.addEventListener("scroll", reposition);
     } catch { /* jsdom/unsupported environment */ }
     return () => {
+      unsubscribeDesktopCopy?.();
       if (reposition) {
         document.removeEventListener("scroll", reposition, true);
         window.removeEventListener("resize", reposition);
@@ -464,6 +477,11 @@ export function BookReader({
       rect,
     });
   };
+  const readingMouseSurface = useCallback(
+    () => (mode === "paged" ? (articleRef.current ?? flowRef.current) : (scrollRef.current ?? contentRef.current)),
+    [mode],
+  );
+
   // Mouse-first dismiss fallback: some engines do not collapse a selection on
   // a click inside it, which leaves the highlight and the toolbar stuck until
   // a second click. While a selection is shown, any mouse press outside the
@@ -478,13 +496,13 @@ export function BookReader({
       // The engine clears its own selection on mousedown inside its surface
       // (and needs that press to reach a handle); presses outside the reading
       // surface (outer margins, header) must dismiss immediately.
-      const surface = mode === "paged" ? flowRef.current : contentRef.current;
+      const surface = readingMouseSurface();
       if (selfSelectionRef.current?.isActive() && target && surface?.contains(target)) return;
       selectionClearRef.current();
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
-  }, [textSelection, mode]);
+  }, [textSelection, readingMouseSurface]);
 
   // The jieba dictionary serves every mode and device; desktop double-click
   // upgrades its native word pick with it. Prefetch once, shortly after mount.
@@ -1260,7 +1278,7 @@ export function BookReader({
     }
     const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('a[href^="#"]');
     if (!link) {
-      const surface = mode === "paged" ? flowRef.current : contentRef.current;
+      const surface = readingMouseSurface();
       const targetNode = event.target as Node | null;
       const outsideSurface = Boolean(surface && targetNode && !surface.contains(targetNode));
       if (
@@ -1333,7 +1351,10 @@ export function BookReader({
 
   useEffect(() => {
     const onContextMenu = (event: MouseEvent) => {
-      if (!(event.target instanceof Node) || !(flowRef.current?.contains(event.target) || scrollRef.current?.contains(event.target))) return;
+      if (
+        !(event.target instanceof Node)
+        || !(articleRef.current?.contains(event.target) || flowRef.current?.contains(event.target) || scrollRef.current?.contains(event.target))
+      ) return;
       event.preventDefault();
       captureTextSelection();
     };
@@ -1428,18 +1449,7 @@ export function BookReader({
 
   async function copySelection(): Promise<void> {
     if (!textSelection) return;
-    try {
-      await navigator.clipboard.writeText(textSelection.text);
-    } catch {
-      const input = document.createElement("textarea");
-      input.value = textSelection.text;
-      input.style.position = "fixed";
-      input.style.opacity = "0";
-      document.body.append(input);
-      input.select();
-      document.execCommand?.("copy");
-      input.remove();
-    }
+    await copyPlainText(document, textSelection.text, writeDesktopClipboardText);
     clearSelection();
   }
 

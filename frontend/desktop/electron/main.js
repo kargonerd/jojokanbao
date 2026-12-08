@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, Tray, app, ipcMain, nativeImage, net, protocol, screen, session, shell } from 'electron';
+import { BrowserWindow, Menu, Tray, app, clipboard, ipcMain, nativeImage, net, protocol, screen, session, shell, webContents } from 'electron';
 import { readFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -253,7 +253,20 @@ function setupApplicationMenu() {
       label: '编辑',
       submenu: [
         { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
-        { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }
+        { role: 'cut' },
+        {
+          label: '复制',
+          accelerator: 'CmdOrCtrl+C',
+          click: () => {
+            const focused = webContents.getFocusedWebContents();
+            if (!focused) return;
+            focused.copy();
+            if (mainWindow && focused === mainWindow.webContents) {
+              focused.send('jojo-desktop:copy');
+            }
+          }
+        },
+        { role: 'paste' }, { role: 'selectAll' }
       ]
     },
     {
@@ -359,6 +372,13 @@ ipcMain.handle(DESKTOP_SEARCH_CHANNEL, async (event, payload) => {
     fetch: (target, init) => net.fetch(target, init),
     searchOrigin,
   });
+});
+
+ipcMain.handle('jojo-desktop:clipboard-write', (event, text) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('unauthorized');
+  if (typeof text !== 'string' || text.length === 0 || text.length > 1_000_000) return false;
+  clipboard.writeText(text);
+  return true;
 });
 
 ipcMain.handle('jojo-settings:close-behavior:get', (event) => {

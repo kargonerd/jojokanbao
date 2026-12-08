@@ -13,7 +13,12 @@ import {
   compareCarets,
   measureCollapsedCaretBand,
 } from "./selection/caretHitTest";
-import { isIgnoredTarget, isSelectableTextNode } from "./selection/domFilter";
+import {
+  extractSelectionText,
+  isEditableElement,
+  isIgnoredTarget,
+  isSelectableTextNode,
+} from "./selection/domFilter";
 import { createEdgeScroller } from "./selection/edgeScroll";
 import { measureSelectionGeometry } from "./selection/geometry";
 import { createSelectionOverlay } from "./selection/overlay";
@@ -46,6 +51,46 @@ export type {
   SelectionBand,
 };
 
+/** Copy plain text via Clipboard API, optional desktop host bridge, or execCommand fallback. */
+export async function copyPlainText(
+  doc: Document,
+  text: string,
+  desktopWrite?: (value: string) => Promise<boolean>,
+): Promise<void> {
+  const clipboard = doc.defaultView?.navigator?.clipboard;
+  if (clipboard?.writeText) {
+    try {
+      await clipboard.writeText(text);
+      return;
+    } catch {
+      // Fall through to host bridge / execCommand fallback.
+    }
+  }
+  if (desktopWrite && (await desktopWrite(text))) return;
+
+  const active = doc.activeElement;
+  const input = doc.createElement("textarea");
+  input.value = text;
+  input.setAttribute("readonly", "");
+  Object.assign(input.style, {
+    position: "fixed",
+    left: "-9999px",
+    top: "0",
+    opacity: "0",
+  } as CSSStyleDeclaration);
+  doc.body?.append(input);
+  input.select();
+  try {
+    doc.execCommand?.("copy");
+  } finally {
+    doc.defaultView?.getSelection()?.removeAllRanges();
+    input.remove();
+    if (active instanceof HTMLElement && active.isConnected) {
+      active.focus({ preventScroll: true });
+    }
+  }
+}
+
 const LONG_PRESS_MS = 400;
 const TOUCH_MOVE_SLOP_PX = 12;
 const MOUSE_MOVE_SLOP_PX = 4;
@@ -59,6 +104,7 @@ export function createSelfSelection(
 ): SelfSelectionController {
   const axis = options.axis ?? "vertical";
   const edgeScrollEnabled = options.edgeScroll !== false;
+  const mouseTarget = options.mouseSurface ?? content;
   const doc = content.ownerDocument;
   const overlay = createSelectionOverlay(doc, content);
 
@@ -86,6 +132,17 @@ export function createSelfSelection(
   let pendingMouseCaret: CaretPoint | null = null;
   let mouseDragging = false;
   let lastBoundingRect: SelectionBand | null = null;
+  let handledCopyEvent = false;
+  let copyFallbackTimer: number | undefined;
+
+  const resolveCaret = (point: Point, strict: boolean): CaretPoint | null => {
+    const bounds = typeof scroller.getBoundingClientRect === "function" ? scroller.getBoundingClientRect() : null;
+    return caretAtPoint(doc, content, point, {
+      strict,
+      bounds,
+      clampToBounds: !strict && axis === "horizontal",
+    });
+  };
 
   const setTouchActionLock = (locked: boolean): void => {
     content.style.touchAction = locked ? "none" : previousTouchAction;
@@ -104,7 +161,7 @@ export function createSelfSelection(
     if (!normalized) {
       overlay.renderBands([]);
       lastBoundingRect = null;
-      if (anchor && (state === "manipulating" || state === "selected")) {
+      if (anchor && (manipulating === "handle-start" || manipulating === "handle-end")) {
         const collapsed = measureCollapsedCaretBand(doc, anchor);
         if (collapsed) overlay.placeHandle("start", collapsed);
       }
@@ -150,7 +207,7 @@ export function createSelfSelection(
   }
 
   const edgeScroller = createEdgeScroller(scroller, axis, edgeScrollEnabled, (point) => {
-    const caret = caretAtPoint(doc, content, point, { strict: false });
+    const caret = resolveCaret(point, false);
     if (caret) applyCaretMove(caret);
     const { range, rect } = draw();
     events.onDrag?.(range, rect ?? undefined);
@@ -161,7 +218,7 @@ export function createSelfSelection(
     manipulating = kind;
     lastTouchPoint = point;
     if (kind === "gesture") {
-      const caret = caretAtPoint(doc, content, point, { strict: true });
+      const caret = resolveCaret(point, true);
       if (!caret) {
         manipulating = null;
         return;
@@ -183,7 +240,7 @@ export function createSelfSelection(
   }
 
   function updateFocus(point: Point): void {
-    const caret = caretAtPoint(doc, content, point, { strict: false });
+    const caret = resolveCaret(point, false);
     if (caret) applyCaretMove(caret);
     lastTouchPoint = point;
     const { range, rect } = draw();
@@ -335,6 +392,20 @@ export function createSelfSelection(
     if (event.button !== 0) return;
     if (Date.now() - lastTouchAt < EMULATED_MOUSE_COOLDOWN_MS) return;
 
+    if (mouseTarget === scroller) {
+      const rect = scroller.getBoundingClientRect();
+      if (
+        rect.width > 0
+        && rect.height > 0
+        && (
+          event.clientX >= rect.left + scroller.clientLeft + scroller.clientWidth
+          || event.clientY >= rect.top + scroller.clientTop + scroller.clientHeight
+        )
+      ) {
+        return;
+      }
+    }
+
     const point: Point = { x: event.clientX, y: event.clientY };
 
     if (state === "selected") {
@@ -350,13 +421,13 @@ export function createSelfSelection(
       }
     }
 
-    if (isIgnoredTarget(content, event.target)) {
+    if (isIgnoredTarget(mouseTarget, event.target)) {
       if (state === "selected") clear();
       return;
     }
 
     if (event.detail >= 2) {
-      const caret = caretAtPoint(doc, content, point, { strict: true });
+      const caret = resolveCaret(point, true);
       if (!caret) {
         if (state === "selected") clear();
         return;
@@ -377,7 +448,8 @@ export function createSelfSelection(
     mouseDragging = false;
     touchStartPoint = point;
     lastTouchPoint = point;
-    pendingMouseCaret = caretAtPoint(doc, content, point, { strict: true });
+    // Allow mouse drags to begin cleanly from indents, line gaps, or paper margins.
+    pendingMouseCaret = resolveCaret(point, false);
   }
 
   function onMouseMove(event: MouseEvent): void {
@@ -385,11 +457,13 @@ export function createSelfSelection(
     const point: Point = { x: event.clientX, y: event.clientY };
 
     if (!mouseDragging) {
-      if (!pendingMouseCaret || !exceededSlop(mouseDownPoint, point, MOUSE_MOVE_SLOP_PX)) return;
+      if (!exceededSlop(mouseDownPoint, point, MOUSE_MOVE_SLOP_PX)) return;
+      const startCaret = pendingMouseCaret ?? resolveCaret(point, false);
+      if (!startCaret) return;
       mouseDragging = true;
       window.getSelection()?.removeAllRanges();
-      anchor = pendingMouseCaret;
-      focus = pendingMouseCaret;
+      anchor = startCaret;
+      focus = startCaret;
       wordStart = null;
       wordEnd = null;
       manipulating = "gesture";
@@ -421,9 +495,59 @@ export function createSelfSelection(
   }
 
   const onContextMenu = (event: Event): void => {
-    if (event.target instanceof Node && content.contains(event.target)) {
+    if (event.target instanceof Node && mouseTarget.contains(event.target)) {
       event.preventDefault();
     }
+  };
+
+  function getSelectedText(): string {
+    if (state !== "selected") return "";
+    const normalized = currentNormalized();
+    if (!normalized) return "";
+    return extractSelectionText(doc, content, normalized.range);
+  }
+
+  function hasNativeSelection(): boolean {
+    const native = doc.defaultView?.getSelection() ?? window.getSelection();
+    return Boolean(native && !native.isCollapsed && native.toString().length > 0);
+  }
+
+  function canInterceptCopy(target: EventTarget | null): boolean {
+    if (state !== "selected") return false;
+    if (isEditableElement(target) || isEditableElement(doc.activeElement)) return false;
+    if (hasNativeSelection()) return false;
+    return getSelectedText().length > 0;
+  }
+
+  const onCopy = (event: ClipboardEvent): void => {
+    if (!canInterceptCopy(event.target)) return;
+    const text = getSelectedText();
+    if (!text) return;
+    if (event.clipboardData) {
+      event.clipboardData.setData("text/plain", text);
+      event.preventDefault();
+      handledCopyEvent = true;
+      return;
+    }
+    handledCopyEvent = true;
+    void copyPlainText(doc, text);
+  };
+
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.defaultPrevented || event.repeat) return;
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+    const isCopyKey = event.key.toLowerCase() === "c" || (event.key === "Process" && event.code === "KeyC");
+    if (!isCopyKey || !canInterceptCopy(event.target)) return;
+    const text = getSelectedText();
+    if (!text) return;
+
+    handledCopyEvent = false;
+    window.clearTimeout(copyFallbackTimer);
+    copyFallbackTimer = window.setTimeout(() => {
+      copyFallbackTimer = undefined;
+      if (handledCopyEvent) return;
+      void copyPlainText(doc, text);
+    }, 0);
   };
 
   const onViewportResize = (): void => {
@@ -469,19 +593,22 @@ export function createSelfSelection(
   window.addEventListener("blur", onWindowBlur);
   window.visualViewport?.addEventListener("resize", onViewportResize);
   scroller.addEventListener("scroll", onScrollerScroll, { passive: true });
-  content.addEventListener("mousedown", onMouseDown);
+  mouseTarget.addEventListener("mousedown", onMouseDown);
   doc.addEventListener("mousemove", onMouseMove, { passive: false });
   doc.addEventListener("mouseup", onMouseUp);
+  doc.addEventListener("copy", onCopy as EventListener);
+  doc.addEventListener("keydown", onKeyDown);
   content.addEventListener("touchstart", onTouchStart, { passive: false });
   content.addEventListener("touchmove", onTouchMove, { passive: false });
   content.addEventListener("touchend", onTouchEnd, { passive: true });
   content.addEventListener("touchcancel", onTouchCancel, { passive: true });
-  content.addEventListener("contextmenu", onContextMenu);
+  mouseTarget.addEventListener("contextmenu", onContextMenu);
 
   return {
     hasSelection: () => state === "selected",
     isActive: () => state !== "idle",
     getRange: () => (state === "selected" ? currentNormalized()?.range ?? null : null),
+    getText: getSelectedText,
     getBoundingRect: () => {
       if (state === "idle") return null;
       const normalized = currentNormalized();
@@ -506,18 +633,21 @@ export function createSelfSelection(
     cancelPending,
     clear,
     destroy(): void {
-      content.removeEventListener("mousedown", onMouseDown);
+      mouseTarget.removeEventListener("mousedown", onMouseDown);
       doc.removeEventListener("mousemove", onMouseMove);
       doc.removeEventListener("mouseup", onMouseUp);
+      doc.removeEventListener("copy", onCopy as EventListener);
+      doc.removeEventListener("keydown", onKeyDown);
       content.removeEventListener("touchstart", onTouchStart);
       content.removeEventListener("touchmove", onTouchMove);
       content.removeEventListener("touchend", onTouchEnd);
       content.removeEventListener("touchcancel", onTouchCancel);
-      content.removeEventListener("contextmenu", onContextMenu);
+      mouseTarget.removeEventListener("contextmenu", onContextMenu);
       scroller.removeEventListener("scroll", onScrollerScroll);
       contentObserver?.disconnect();
       if (resizeFrame !== undefined) window.cancelAnimationFrame(resizeFrame);
       window.clearTimeout(longPressTimer);
+      window.clearTimeout(copyFallbackTimer);
       edgeScroller.stop();
       window.removeEventListener("resize", onViewportResize);
       window.removeEventListener("blur", onWindowBlur);

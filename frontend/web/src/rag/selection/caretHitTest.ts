@@ -1,7 +1,13 @@
-import { isSelectableTextNode } from "./domFilter";
+import { isCollapsedWhitespaceSlice, isSelectableTextNode } from "./domFilter";
 import type { CaretPoint, Point, SelectionBand } from "./types";
 
-const CARET_PROBE_OFFSETS = [0, -10, 10, -18, 18];
+const CARET_PROBE_OFFSETS = [0, -10, 10, -18, 18, -28, 28];
+
+export interface CaretAtPointOptions {
+  strict?: boolean;
+  bounds?: DOMRect | null;
+  clampToBounds?: boolean;
+}
 
 type CaretPositionResult = { offsetNode: Node; offset: number };
 type DocumentWithCaretAPIs = Document & {
@@ -58,31 +64,57 @@ function isNearGlyph(doc: Document, caret: CaretPoint, point: Point): boolean {
   return !hasLayoutRect;
 }
 
+function clampPointToBounds(point: Point, bounds: DOMRect): Point {
+  const padX = Math.min(2, bounds.width / 4);
+  const padY = Math.min(2, bounds.height / 4);
+  return {
+    x: Math.max(bounds.left + padX, Math.min(bounds.right - padX, point.x)),
+    y: Math.max(bounds.top + padY, Math.min(bounds.bottom - padY, point.y)),
+  };
+}
+
+function isPointInBounds(point: Point, bounds: DOMRect): boolean {
+  return point.x >= bounds.left && point.x <= bounds.right && point.y >= bounds.top && point.y <= bounds.bottom;
+}
+
 /**
  * Resolve a viewport point to a selectable Text CaretPoint.
  * - `strict: true` (initial long-press / click / double-click): only probes exact
  *   point and rejects snaps from blank margins, indents, or paragraph gaps.
- * - `strict: false` (active drag / handle drag): uses vertical probe offsets so
- *   dragging smoothly follows finger movement across line gaps.
+ * - `strict: false` (mouse drag start / active drag / handle drag): uses vertical
+ *   probe offsets and optional visible viewport clamping so selections work cleanly
+ *   when dragging from indents, gaps, or margins.
  */
 export function caretAtPoint(
   doc: Document,
   content: HTMLElement,
   point: Point,
-  options: { strict?: boolean } = {},
+  options: CaretAtPointOptions = {},
 ): CaretPoint | null {
   const strict = options.strict ?? false;
   const offsets = strict ? [0] : CARET_PROBE_OFFSETS;
+  const bounds = options.bounds;
+  const hasBounds = Boolean(bounds && bounds.width > 4 && bounds.height > 4);
+  const probePoints: Point[] = !strict && hasBounds
+    ? options.clampToBounds
+      ? [clampPointToBounds(point, bounds!)]
+      : isPointInBounds(point, bounds!)
+        ? [point]
+        : [point, clampPointToBounds(point, bounds!)]
+    : [point];
 
-  for (const dy of offsets) {
-    const hit = rawCaretAt(doc, point.x, point.y + dy);
-    if (!hit || !isSelectableTextNode(content, hit.node)) continue;
-    const caret: CaretPoint = {
-      node: hit.node,
-      offset: Math.max(0, Math.min(hit.offset, hit.node.data.length)),
-    };
-    if (strict && !isNearGlyph(doc, caret, point)) continue;
-    return caret;
+  for (const probePoint of probePoints) {
+    for (const dy of offsets) {
+      const hit = rawCaretAt(doc, probePoint.x, probePoint.y + dy);
+      if (!hit || !isSelectableTextNode(content, hit.node)) continue;
+      if (isCollapsedWhitespaceSlice(hit.node, 0, hit.node.data.length)) continue;
+      const caret: CaretPoint = {
+        node: hit.node,
+        offset: Math.max(0, Math.min(hit.offset, hit.node.data.length)),
+      };
+      if (strict && !isNearGlyph(doc, caret, point)) continue;
+      return caret;
+    }
   }
 
   return null;

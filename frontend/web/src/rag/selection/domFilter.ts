@@ -36,11 +36,20 @@ export function isSelectableTextNode(content: HTMLElement, node: Node | null | u
   return !parent.closest(IGNORED_SELECTION_SELECTOR);
 }
 
-/** Whether a DOM element (or its ancestor inside content) is excluded from selection. */
-export function isIgnoredTarget(content: HTMLElement, target: EventTarget | null): boolean {
-  if (!(target instanceof Node) || !content.contains(target)) return false;
+/** Whether a DOM element (or its ancestor inside `root`) is excluded from selection. */
+export function isIgnoredTarget(root: HTMLElement, target: EventTarget | null): boolean {
+  if (!(target instanceof Node) || !root.contains(target)) return false;
   const element = target instanceof Element ? target : target.parentElement;
   return Boolean(element?.closest(IGNORED_SELECTION_SELECTOR));
+}
+
+/** Whether `target` is an editable control whose native copy/shortcuts must stay intact. */
+export function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  if (target instanceof HTMLElement && target.isContentEditable) return true;
+  return Boolean(
+    target.closest("input, textarea, select, [contenteditable=''], [contenteditable='true'], [contenteditable='plaintext-only']"),
+  );
 }
 
 /**
@@ -107,4 +116,23 @@ export function collectTextSlices(doc: Document, content: HTMLElement, range: Ra
   }
 
   return slices;
+}
+
+/** Extract clean plain text from a selection Range, joining distinct blocks with newlines. */
+export function extractSelectionText(doc: Document, content: HTMLElement, range: Range): string {
+  const slices = collectTextSlices(doc, content, range);
+  if (slices.length === 0) return "";
+
+  let output = "";
+  let previousBlock: Element | null = null;
+  for (const slice of slices) {
+    const chunk = slice.node.data.slice(slice.start, slice.end);
+    const block = slice.node.parentElement?.closest(BLOCK_BOUNDARY_SELECTOR) ?? null;
+    if (output && block && previousBlock && block !== previousBlock) {
+      output += "\n";
+    }
+    output += chunk;
+    if (block) previousBlock = block;
+  }
+  return output;
 }
