@@ -1,6 +1,6 @@
 {
   "name": "@jojo/desktop",
-  "version": "0.0.14",
+  "version": "0.0.15",
   "description": "JOJO看报的阅读、AI 与时事桌面客户端",
   "author": {
     "name": "JOJO Platform Contributors",
@@ -93,6 +93,9 @@
       "icon": "../web/public/brand/jojo-kanbao-mark.svg",
       "syncDesktopName": true,
       "synopsis": "JOJO看报桌面阅读客户端"
+    },
+    "deb": {
+      "packageName": "jojo-kanbao"
     },
     "nsis": {
       "oneClick": false,

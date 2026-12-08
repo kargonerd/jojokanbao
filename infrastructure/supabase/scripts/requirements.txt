@@ -1,1 +1,1 @@
-zhconv==1.4.3
+# build_profile_name_pool.py uses only the Python standard library.

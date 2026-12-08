@@ -1,5 +1,6 @@
 import { Fragment } from "react";
 import { Link } from "react-router-dom";
+import { LoadingSpinner } from "@jojo/ui";
 import { useNotificationInbox } from "./useNotificationInbox";
 import type { UserNotification } from "./types";
 import "./notifications.css";
@@ -24,7 +25,15 @@ function safeLocalPath(value: string | null): string | null {
 }
 
 export function NotificationsPage() {
-  const { userId, unreadCount, items, loading, refreshing, busy, hasMore, error, loadMore, markPageRead, markOneRead } = useNotificationInbox();
+  const { initialized, userId, unreadCount, items, loading, refreshing, busy, hasMore, error, loadMore, markPageRead, markOneRead } = useNotificationInbox();
+
+  if (!initialized) {
+    return (
+      <main className="notifications-page notifications-page--checking">
+        <LoadingSpinner text="正在恢复账号" />
+      </main>
+    );
+  }
 
   if (!userId) {
     return (

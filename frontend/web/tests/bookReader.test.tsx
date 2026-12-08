@@ -68,6 +68,8 @@ describe("BookReader", () => {
     readerDataApi.popularExplanations.mockResolvedValue([]);
     ragApi.askStream.mockClear();
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200, writable: true });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 768, writable: true });
+    Object.defineProperty(window.navigator, "maxTouchPoints", { configurable: true, value: 0 });
     vi.stubGlobal("ResizeObserver", ResizeObserverMock);
     vi.stubGlobal("PointerEvent", MouseEvent);
     Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function (this: HTMLDialogElement) { this.open = true; } });
@@ -921,6 +923,24 @@ describe("BookReader", () => {
     expect(onChapterChange).toHaveBeenCalledWith("chapter-2");
   });
 
+  it("retries a focus anchor that mounts after the chapter renders", async () => {
+    vi.useFakeTimers();
+    window.localStorage.setItem("jojo-reader-mode", "scroll");
+    renderReader(vi.fn(), vi.fn(), { anchorId: "citation-target" });
+    const late = document.getElementById("citation-target")!;
+    vi.mocked(HTMLElement.prototype.scrollIntoView).mockClear();
+    late.id = "citation-target-pending";
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(vi.mocked(HTMLElement.prototype.scrollIntoView)).not.toHaveBeenCalled();
+
+    late.id = "citation-target";
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+
+    expect(vi.mocked(HTMLElement.prototype.scrollIntoView).mock.contexts.at(-1)).toBe(late);
+    expect(late.getAttribute("data-book-jump-target")).toBe("true");
+  });
+
   it("centers the current chapter when reopening the directory instead of starting at its first entry", async () => {
     renderReader(vi.fn(), vi.fn(), undefined, false, "chapter-2");
     fireEvent.click(screen.getByRole("button", { name: "打开目录" }));
@@ -1475,5 +1495,308 @@ describe("BookReader", () => {
     expect(screen.getByTestId("reader-location").textContent).toBe("/account?returnTo=%2Fbook%2Ftest-books%2Ftest-books%3Afull-book");
     expect(screen.queryByRole("complementary", { name: "划线详情" })).toBeNull();
     expect(annotationApi.loadAnnotationThreads).not.toHaveBeenCalled();
+  });
+
+  it("keeps selection toolbar visible on scroll and unlocks paging after copying", async () => {
+    window.localStorage.setItem("jojo-reader-mode", "scroll");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      const { container } = renderReader();
+      const paragraph = screen.getByText("这是正文。");
+      const range = document.createRange();
+      range.selectNodeContents(paragraph);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+      fireEvent(document, new Event("selectionchange"));
+
+      expect(await screen.findByRole("toolbar", { name: "选中文字工具" })).toBeTruthy();
+
+      // Scrolling in scroll mode must keep the toolbar alive rather than wiping textSelection.
+      fireEvent.scroll(container.querySelector("[data-book-reading-surface]")!);
+      expect(screen.getByRole("toolbar", { name: "选中文字工具" })).toBeTruthy();
+
+      // Switch to paged mode, create a self-drawn selection via double-click, and copy:
+      // highlights/handles must clear and paging must remain unlocked.
+      fireEvent.click(screen.getByRole("button", { name: "文字设置" }));
+      fireEvent.click(screen.getByRole("button", { name: "翻页" }));
+      const target = screen.getByText("这是正文。");
+      const textNode = target.firstChild as Text;
+      const originalClientRects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects");
+      Object.defineProperty(Range.prototype, "getClientRects", {
+        configurable: true,
+        value: () => [{ left: 240, top: 220, width: 60, height: 30, right: 300, bottom: 250 }],
+      });
+      Object.defineProperty(document, "caretRangeFromPoint", {
+        value: () => {
+          const caret = document.createRange();
+          caret.setStart(textNode, 0);
+          caret.collapse(true);
+          return caret;
+        },
+        configurable: true,
+        writable: true,
+      });
+      try {
+        fireEvent.mouseDown(target, { button: 0, detail: 2, clientX: 260, clientY: 235 });
+        fireEvent.mouseUp(document, { button: 0, clientX: 260, clientY: 235 });
+        // Browser synthesizes a click event right after mouseup; it must not dismiss the selection.
+        fireEvent.click(target, { clientX: 260, clientY: 235 });
+        expect(await screen.findByRole("toolbar", { name: "选中文字工具" })).toBeTruthy();
+        expect((container.querySelector("[data-self-selection-handle='start']") as HTMLElement).style.display).toBe("block");
+
+        fireEvent.click(screen.getByRole("button", { name: "复制" }));
+        await waitFor(() => expect(writeText).toHaveBeenCalled());
+        expect(screen.queryByRole("toolbar", { name: "选中文字工具" })).toBeNull();
+        expect((container.querySelector("[data-self-selection-handle='start']") as HTMLElement).style.display).toBe("none");
+
+        // Paging button ("下一页") must still advance to the next chapter instead of locking.
+        fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+        expect(screen.getByRole("button", { name: "上一页" })).toBeTruthy();
+      } finally {
+        Reflect.deleteProperty(document, "caretRangeFromPoint");
+        if (originalClientRects) Object.defineProperty(Range.prototype, "getClientRects", originalClientRects);
+      }
+    } finally {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
+    }
+  });
+
+  it("resets touch toolbar guard after unmount and blocks image lightbox right after drag-selection", async () => {
+    window.localStorage.setItem("jojo-reader-mode", "scroll");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const originalClientRects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects");
+    Object.defineProperty(Range.prototype, "getClientRects", {
+      configurable: true,
+      value: () => [{ left: 240, top: 220, width: 80, height: 30, right: 320, bottom: 250 }],
+    });
+    try {
+      const { container } = renderReader();
+      const target = screen.getByText("这是正文。");
+      const textNode = target.firstChild as Text;
+      const img = document.createElement("img");
+      img.src = "https://example.com/diagram.png";
+      img.alt = "示意图";
+      target.appendChild(img);
+
+      Object.defineProperty(document, "caretRangeFromPoint", {
+        value: (x: number) => {
+          const caret = document.createRange();
+          caret.setStart(textNode, x > 260 ? textNode.data.length : 0);
+          caret.collapse(true);
+          return caret;
+        },
+        configurable: true,
+        writable: true,
+      });
+
+      // Drag-select onto the inline image and let the browser synthesize a click on img:
+      // it must keep the selection without opening the image preview modal.
+      fireEvent.mouseDown(target, { button: 0, detail: 1, clientX: 250, clientY: 235 });
+      fireEvent.mouseMove(document, { button: 0, clientX: 300, clientY: 235 });
+      fireEvent.mouseUp(document, { button: 0, clientX: 300, clientY: 235 });
+      fireEvent.click(img, { clientX: 300, clientY: 235 });
+      expect(await screen.findByRole("toolbar", { name: "选中文字工具" })).toBeTruthy();
+      expect(screen.queryByRole("dialog", { name: "图片预览" })).toBeNull();
+
+      // Tap Copy via touch (pointerdown clears & unmounts before click fires), then select again
+      // and click "纠错" via mouse: mouse click must open FeedbackDialog without getting swallowed.
+      const copyButton = screen.getByRole("button", { name: "复制" });
+      fireEvent.pointerDown(copyButton, { pointerType: "touch" });
+      await waitFor(() => expect(writeText).toHaveBeenCalled());
+      expect(screen.queryByRole("toolbar", { name: "选中文字工具" })).toBeNull();
+
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      fireEvent.mouseDown(target, { button: 0, detail: 2, clientX: 260, clientY: 235 });
+      fireEvent.mouseUp(document, { button: 0, clientX: 260, clientY: 235 });
+      expect(await screen.findByRole("toolbar", { name: "选中文字工具" })).toBeTruthy();
+
+      const correctionButton = screen.getByRole("button", { name: "内容纠错" });
+      fireEvent.pointerDown(correctionButton, { pointerType: "mouse" });
+      fireEvent.click(correctionButton);
+      expect(await screen.findByRole("dialog")).toBeTruthy();
+      expect(container.querySelector("[data-self-selection-v]")).toBeTruthy();
+    } finally {
+      Reflect.deleteProperty(document, "caretRangeFromPoint");
+      if (originalClientRects) Object.defineProperty(Range.prototype, "getClientRects", originalClientRects);
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
+    }
+  });
+
+  it.each([
+    { name: "iPad mini 6/7 portrait", width: 744, height: 1133, expectedColumns: "1", defaultMode: "scroll" },
+    { name: "iPad mini 5 portrait", width: 768, height: 1024, expectedColumns: "1", defaultMode: "scroll" },
+    { name: "iPad Pro 12.9 portrait", width: 1024, height: 1366, expectedColumns: "1", defaultMode: "paged" },
+    { name: "iPad mini 5 landscape", width: 1024, height: 768, expectedColumns: "2", defaultMode: "paged" },
+    { name: "iPad mini 6/7 landscape", width: 1133, height: 744, expectedColumns: "2", defaultMode: "paged" },
+  ])("uses touch reader layout with full-bleed paper on $name ($width×$height)", ({ width, height, expectedColumns, defaultMode }) => {
+    vi.stubGlobal("matchMedia", vi.fn((query: string) => ({ matches: query === "(pointer: coarse)" })));
+    window.innerWidth = width;
+    window.innerHeight = height;
+    const { container } = renderReader();
+    const root = container.querySelector<HTMLElement>(".book-reader-root")!;
+    const toolbar = screen.getByRole("navigation", { name: "阅读工具" });
+    const launcher = screen.getByRole("button", { name: "打开听本章播放器" });
+
+    expect(root.getAttribute("data-reader-touch")).toBe("true");
+    expect(toolbar.className).toContain("book-mobile-toolbar");
+    expect(toolbar.hasAttribute("data-reader-mobile-toolbar")).toBe(true);
+    expect(within(toolbar).getAllByRole("button")).toHaveLength(5);
+    expect(toolbar.contains(launcher)).toBe(false);
+    expect(launcher.closest(".speech-player")?.classList.contains("is-above-toolbar")).toBe(true);
+    expect(screen.queryByRole("button", { name: "下载整本 EPUB" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "上一页" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "下一页" })).toBeNull();
+
+    const article = container.querySelector("article")!;
+    expect(article.className).not.toContain("md:border");
+    expect(article.className).not.toContain("md:px-20");
+    expect(article.className).not.toContain("md:px-16");
+
+    if (defaultMode === "paged") {
+      const flow = container.querySelector<HTMLElement>("[data-book-page-flow]")!;
+      expect(flow.style.columnCount).toBe(expectedColumns);
+      expect(flow.style.columnGap).toBe(expectedColumns === "2" ? "64px" : "48px");
+    } else {
+      expect(container.querySelector(".book-scroll-surface")).not.toBeNull();
+    }
+
+    fireEvent.click(screen.getByRole("button", { name: "打开目录" }));
+    const sheet = screen.getByRole("complementary", { name: "目录面板" });
+    expect(sheet.className).toContain("book-navigation-sheet--mobile");
+    expect(within(sheet).getByRole("button", { name: "调整书内导航高度" })).toBeTruthy();
+  });
+
+  it("switches paged columns on iPad mini rotation while preserving touch gestures and toolbar", () => {
+    vi.stubGlobal("matchMedia", vi.fn((query: string) => ({ matches: query === "(pointer: coarse)" })));
+    window.localStorage.setItem("jojo-reader-mode", "paged");
+    window.innerWidth = 744;
+    window.innerHeight = 1133;
+    const onChapterChange = vi.fn();
+    const { container } = renderReader(onChapterChange);
+
+    expect(container.querySelector<HTMLElement>("[data-book-page-flow]")?.style.columnCount).toBe("1");
+
+    window.innerWidth = 1133;
+    window.innerHeight = 744;
+    fireEvent(window, new Event("resize"));
+
+    const flow = container.querySelector<HTMLElement>("[data-book-page-flow]")!;
+    expect(flow.style.columnCount).toBe("2");
+    expect(screen.getByRole("navigation", { name: "阅读工具" }).className).toContain("book-mobile-toolbar");
+
+    const paragraph = screen.getByText("这是正文。");
+    fireEvent.click(paragraph, { clientX: 566, detail: 1 });
+    expect(screen.queryByRole("navigation", { name: "阅读工具" })).toBeNull();
+    fireEvent.click(paragraph, { clientX: 566, detail: 1 });
+    expect(screen.getByRole("navigation", { name: "阅读工具" })).toBeTruthy();
+    fireEvent.click(paragraph, { clientX: 1050, detail: 1 });
+    expect(onChapterChange).toHaveBeenCalledWith("chapter-2");
+  });
+
+  it("recognizes iPadOS desktop-mode user agent as a touch tablet even when pointer media query does not match", () => {
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false })));
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15");
+    Object.defineProperty(window.navigator, "maxTouchPoints", { configurable: true, value: 5 });
+    window.innerWidth = 1133;
+    window.innerHeight = 744;
+
+    const { container } = renderReader();
+    expect(container.querySelector<HTMLElement>(".book-reader-root")?.getAttribute("data-reader-touch")).toBe("true");
+    expect(screen.getByRole("navigation", { name: "阅读工具" }).className).toContain("book-mobile-toolbar");
+    expect(container.querySelector<HTMLElement>("[data-book-page-flow]")?.style.columnCount).toBe("2");
+  });
+
+  it("keeps desktop layout on touchscreen laptops with a fine primary pointer", () => {
+    vi.stubGlobal("matchMedia", vi.fn((query: string) => ({ matches: query === "(pointer: fine)" })));
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    Object.defineProperty(window.navigator, "maxTouchPoints", { configurable: true, value: 10 });
+    window.innerWidth = 1440;
+    window.innerHeight = 900;
+
+    const { container } = renderReader();
+    expect(container.querySelector<HTMLElement>(".book-reader-root")?.hasAttribute("data-reader-touch")).toBe(false);
+    expect(screen.getByRole("navigation", { name: "阅读工具" }).className).toContain("book-desktop-toolbar");
+    expect(screen.getByRole("button", { name: "下一页" })).toBeTruthy();
+  });
+
+  it("reserves bottom toolbar clearance for selection actions on wide touch tablets", async () => {
+    vi.stubGlobal("matchMedia", vi.fn((query: string) => ({ matches: query === "(pointer: coarse)" })));
+    window.innerWidth = 1133;
+    window.innerHeight = 744;
+    Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({ left: 240, right: 420, top: 80, bottom: 640, width: 180, height: 560, x: 240, y: 80, toJSON: () => ({}) }),
+    });
+    const { container } = renderReader();
+    const range = document.createRange();
+    range.selectNodeContents(container.querySelector("#citation-target")!);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    fireEvent.pointerUp(container.querySelector("[data-book-page-flow]")!);
+
+    const toolbar = await screen.findByRole("toolbar", { name: "选中文字工具" });
+    const popover = toolbar.closest<HTMLElement>(".book-selection-tools")!;
+    expect(Number.parseFloat(popover.style.top) + 64).toBeLessThanOrEqual(744 - 64);
+  });
+
+  it("keeps mobile navigation wrappers un-scrolled when centering the active TOC item", async () => {
+    vi.stubGlobal("matchMedia", vi.fn((query: string) => ({ matches: query === "(pointer: coarse)" })));
+    window.innerWidth = 768;
+    window.innerHeight = 1024;
+    renderReader(vi.fn(), vi.fn(), undefined, false, "chapter-2");
+    fireEvent.click(screen.getByRole("button", { name: "打开目录" }));
+
+    const sheet = screen.getByRole("complementary", { name: "目录面板" });
+    const clip = sheet.closest<HTMLElement>(".book-navigation-sheet-clip")!;
+    const content = sheet.querySelector<HTMLElement>(".book-navigation-content")!;
+    const scrollIntoView = vi.mocked(HTMLElement.prototype.scrollIntoView);
+    scrollIntoView.mockImplementationOnce(() => {
+      clip.scrollTop = 120;
+      content.scrollTop = 40;
+    });
+
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" }));
+    expect(clip.scrollTop).toBe(0);
+    expect(content.scrollTop).toBe(0);
+  });
+
+  it("defaults iPad landscape to two-column paged mode even after a portrait visit unless scroll was chosen", () => {
+    vi.stubGlobal("matchMedia", vi.fn((query: string) => ({ matches: query === "(pointer: coarse)" })));
+    window.innerWidth = 744;
+    window.innerHeight = 1133;
+    const portrait = renderReader();
+    expect(portrait.container.querySelector(".book-scroll-surface")).toBeTruthy();
+    expect(window.localStorage.getItem("jojo-reader-mode")).toBeNull();
+
+    // Rotating to landscape without an explicit choice switches to two-column paged mode.
+    window.innerWidth = 1133;
+    window.innerHeight = 744;
+    fireEvent(window, new Event("resize"));
+    expect(portrait.container.querySelector<HTMLElement>("[data-book-page-flow]")?.style.columnCount).toBe("2");
+    portrait.unmount();
+
+    // Reopening in landscape after a portrait visit also starts in two-column paged mode.
+    const landscape = renderReader();
+    expect(landscape.container.querySelector<HTMLElement>("[data-book-page-flow]")?.style.columnCount).toBe("2");
+    expect(landscape.container.querySelector("article > [aria-hidden='true']")).toBeNull();
+
+    // Explicitly switching to scroll renders single-column scrolling and persists across rotation.
+    fireEvent.click(screen.getByRole("button", { name: "文字设置" }));
+    fireEvent.click(screen.getByRole("button", { name: "滚动" }));
+    expect(window.localStorage.getItem("jojo-reader-mode")).toBe("scroll");
+    expect(landscape.container.querySelector(".book-scroll-surface")).toBeTruthy();
+    expect(landscape.container.querySelector("[data-book-page-flow]")).toBeNull();
+  });
+
+  it("renders desktop two-column spreads without a center spine shadow", () => {
+    window.innerWidth = 1280;
+    window.innerHeight = 800;
+    const { container } = renderReader();
+    expect(container.querySelector<HTMLElement>("[data-book-page-flow]")?.style.columnCount).toBe("2");
+    expect(container.querySelector("article > [aria-hidden='true']")).toBeNull();
   });
 });

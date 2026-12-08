@@ -24,7 +24,7 @@ import {
   type LibrarySourceId,
 } from "@jojo/content";
 import { buildEpub } from "./epub";
-import { isCopyrightChapterTitle, removeCopyrightToc } from "./copyright-chapters";
+import { isCopyrightChapterTitle, isPrintedTocChapterTitle, removeFrontMatterToc } from "./copyright-chapters";
 import { decodeEbookFile, isEbookPath } from "./ebook";
 import {
   groupBookTitle,
@@ -782,16 +782,17 @@ export async function buildContentPipeline(
     importedFiles += 1;
     // Validate the complete source above before intentionally excluding front matter.
     // Keep the existing IDs/order so bookmarks and merged volumes do not shift.
-    const removedCopyrightIds = new Set(decoded.chapters
-      .filter((chapter) => isCopyrightChapterTitle(chapter.title)).map((chapter) => chapter.id));
+    const removedFrontMatterIds = new Set(decoded.chapters
+      .filter((chapter) => isCopyrightChapterTitle(chapter.title) || isPrintedTocChapterTitle(chapter.title))
+      .map((chapter) => chapter.id));
     const semantic = decoded.chapters
-      .filter((chapter) => !removedCopyrightIds.has(chapter.id))
+      .filter((chapter) => !removedFrontMatterIds.has(chapter.id))
       .map((chapter) => {
-        if (removedCopyrightIds.size && chapter.contentType === "application/xhtml+xml") {
+        if (removedFrontMatterIds.size && chapter.contentType === "application/xhtml+xml") {
           const $ = cheerio.load(chapter.content, { xmlMode: true });
           $("a[data-target-id]").each((_index, element) => {
             const current = $(element);
-            if (removedCopyrightIds.has(current.attr("data-target-id")!)) current.replaceWith(current.contents());
+            if (removedFrontMatterIds.has(current.attr("data-target-id")!)) current.replaceWith(current.contents());
           });
           chapter = { ...chapter, content: $.xml() };
         }
@@ -878,7 +879,7 @@ export async function buildContentPipeline(
     await copyFile(inspectedSource.path, rawTarget);
 
     const parts = buildParts(
-      { ...decoded, toc: removeCopyrightToc(decoded.toc, removedCopyrightIds) },
+      { ...decoded, toc: removeFrontMatterToc(decoded.toc, removedFrontMatterIds) },
       chapters,
       resolvedAssets,
       annotations,
