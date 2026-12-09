@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { loadArchivePdf, type ArchivePdfSource, type ArchivePublicationName } from "@jojo/content";
+import { loadArchivePdf, type ArchivePdfSource } from "@jojo/content";
 import { archiveClient } from "./archiveClient";
 
 interface State {
@@ -9,13 +9,23 @@ interface State {
   error: string | null;
 }
 
-export function useArchivePdf(publication: ArchivePublicationName, issueId: string) {
-  const key = `${publication}:${issueId}`;
-  const [state, setState] = useState<State>({ key, source: null, loading: Boolean(issueId), error: null });
+export function useArchivePdf(publication: string, issueId: string, enabled = true) {
+  const key = `${publication}:${issueId}:${enabled ? "1" : "0"}`;
+  const [state, setState] = useState<State>({
+    key,
+    source: null,
+    loading: Boolean(enabled && publication && issueId),
+    error: null,
+  });
   useEffect(() => {
     const controller = new AbortController();
-    setState({ key, source: null, loading: Boolean(issueId), error: null });
-    if (issueId) {
+    setState({
+      key,
+      source: null,
+      loading: Boolean(enabled && publication && issueId),
+      error: null,
+    });
+    if (enabled && publication && issueId) {
       void loadArchivePdf(archiveClient, publication, issueId, controller.signal).then(
         (source) => { if (!controller.signal.aborted) setState({ key, source, loading: false, error: null }); },
         (error: unknown) => {
@@ -24,7 +34,9 @@ export function useArchivePdf(publication: ArchivePublicationName, issueId: stri
       );
     }
     return () => controller.abort();
-  }, [key, publication, issueId]);
+  }, [key, publication, issueId, enabled]);
   // Clear the previous issue synchronously, before effects or requests can run.
-  return state.key === key ? state : { key, source: null, loading: Boolean(issueId), error: null };
+  return state.key === key
+    ? state
+    : { key, source: null, loading: Boolean(enabled && publication && issueId), error: null };
 }

@@ -351,4 +351,31 @@ describe("RAG chat scope", () => {
       ]),
     }));
   });
+
+  it("derives periodical content type dynamically for catalog-enabled magazines and newspapers", async () => {
+    notebookApi.list.mockResolvedValue([
+      { id: "rmrb", title: "人民日报", type: "newspaper" },
+      { id: "xqn", title: "新青年", type: "magazine" },
+      { id: "book-a", title: "甲书", type: "book" },
+    ]);
+
+    await useChatStore.getState().loadNotebooks();
+    expect(useChatStore.getState().selectedNotebookIds).toEqual(["rmrb", "xqn", "book-a"]);
+
+    useChatStore.getState().selectContentType("periodical");
+    useChatStore.getState().selectNotebook("xqn");
+    askStream.mockImplementationOnce((...args: unknown[]) => {
+      const [params, onChunk, onDone] = args as [
+        { contentType: string; datasetIds: string[]; scopeMode: string },
+        (chunk: string) => void,
+        (refs: unknown[], conversationId: string) => void,
+      ];
+      expect(params).toMatchObject({ contentType: "periodical", datasetIds: ["xqn"], scopeMode: "selected" });
+      onChunk("ok");
+      onDone([], "conv_xqn");
+      return vi.fn();
+    });
+    useChatStore.getState().sendMessage("新青年何时创刊？");
+    await vi.waitFor(() => expect(askStream).toHaveBeenCalledTimes(1));
+  });
 });

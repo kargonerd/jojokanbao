@@ -194,8 +194,8 @@ describe("SearchPage initial search", () => {
     expect(vi.mocked(axios.post).mock.calls[0]?.[1]).toMatchObject({
       query: "历史",
       types: ["book"],
-      sources: ["刘少奇论党的建设", "毛泽东选集"],
     });
+    expect(vi.mocked(axios.post).mock.calls[0]?.[1]).not.toHaveProperty("sources");
     expect(screen.getByTestId("location").textContent).toBe("/search?keyword=%E5%8E%86%E5%8F%B2&type=book");
   });
 
@@ -243,8 +243,8 @@ describe("SearchPage results", () => {
     expect(vi.mocked(axios.post).mock.calls[0]?.[1]).toMatchObject({
       query: "历史",
       types: ["book"],
-      sources: ["刘少奇论党的建设", "毛泽东选集"],
     });
+    expect(vi.mocked(axios.post).mock.calls[0]?.[1]).not.toHaveProperty("sources");
   });
 
   it("recovers a scoped book query after catalog failure without searching unscoped sources", async () => {
@@ -414,9 +414,9 @@ describe("SearchPage results", () => {
       query: "刘少奇",
       page: 1,
       size: 10,
-      sources: ["刘少奇论党的建设", "毛泽东选集"],
       types: ["book"],
     });
+    expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).not.toHaveProperty("sources");
     expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).not.toHaveProperty("startDate");
     expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).not.toHaveProperty("sort");
     expect(screen.queryByRole("button", { name: /日期范围/ })).toBeNull();
@@ -444,9 +444,9 @@ describe("SearchPage results", () => {
 
     await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
     expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).toMatchObject({
-      sources: ["刘少奇论党的建设", "毛泽东选集"],
       types: ["book"],
     });
+    expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).not.toHaveProperty("sources");
     const signedOutSelect = screen.getByRole("combobox", { name: "选择书籍" });
     fireEvent.click(signedOutSelect);
     expect(screen.queryByRole("option", { name: "登录后可见书籍" })).toBeNull();
@@ -459,9 +459,9 @@ describe("SearchPage results", () => {
 
     await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
     expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).toMatchObject({
-      sources: ["登录后可见书籍", "刘少奇论党的建设", "毛泽东选集"],
       types: ["book"],
     });
+    expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).not.toHaveProperty("sources");
     const signedInSelect = screen.getByRole("combobox", { name: "选择书籍" });
     fireEvent.click(signedInSelect);
     expect(await screen.findByRole("option", { name: "登录后可见书籍" })).toBeTruthy();
@@ -500,7 +500,7 @@ describe("SearchPage results", () => {
       page: 1,
       size: 10,
       types: ["book"],
-      sources: scope ? ["毛泽东选集"] : ["刘少奇论党的建设", "毛泽东选集"],
+      ...(scope ? { sources: ["毛泽东选集"] } : {}),
     });
     const resultUrl = new URL(heading.closest("a")!.getAttribute("href")!, "https://reader.test");
     expect(resultUrl.pathname).toBe("/book/mao-selected/volume-5");
@@ -825,6 +825,87 @@ describe("SearchPage filters", () => {
     }));
     expect(endInput.value).toBe("1960-05-06");
     expect(screen.getByTestId("location").textContent).toContain("startDate=19460925&endDate=19600506");
+  });
+
+  it("discovers searchable periodicals and adapts period shortcuts from catalog metadata", async () => {
+    vi.mocked(loadCatalog).mockResolvedValue({
+      formatVersion: "jojo-catalog/1",
+      revision: 2,
+      updatedAt: "2026-11-30T00:00:00Z",
+      datasets: [
+        ...searchCatalog.datasets,
+        {
+          datasetId: "rmrb",
+          type: "newspaper",
+          title: "人民日报",
+          language: "zh-CN",
+          indexObject: "newspapers/rmrb/index.jox",
+          yearRange: [1946, 2026],
+          sortWeight: 100,
+          capabilities: { pdf: true, text: true, search: true, ai: true },
+        },
+        {
+          datasetId: "xqn",
+          type: "magazine",
+          title: "新青年",
+          language: "zh-CN",
+          indexObject: "newspapers/xqn/index.jox",
+          yearRange: [1915, 1926],
+          sortWeight: 80,
+          capabilities: { pdf: true, text: true, search: true, ai: true },
+        },
+        {
+          datasetId: "ckxx",
+          type: "newspaper",
+          title: "参考消息",
+          language: "zh-CN",
+          indexObject: "newspapers/ckxx/index.jox",
+          yearRange: [1957, 2000],
+          capabilities: { pdf: true, text: false, search: false, ai: false },
+        },
+      ],
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: {
+        data: {
+          total: 1,
+          results: [{
+            type: "magazine",
+            datasetId: "xqn",
+            itemId: "xqn:191501",
+            source: "新青年",
+            title: "敬告青年",
+            content: "青年如初春",
+            date: "1915-09-15",
+            metadata: { page: 2 },
+          }],
+        },
+      },
+    });
+
+    renderSearch("/search?keyword=青年");
+
+    const heading = await screen.findByRole("heading", { name: "敬告青年" });
+    expect(vi.mocked(axios.post).mock.calls[0]?.[1]).toMatchObject({
+      datasetIds: ["rmrb", "xqn"],
+      types: ["newspaper", "magazine"],
+    });
+    expect(new URL(heading.closest("a")!.getAttribute("href")!, "https://reader.test").pathname).toBe("/archive/xqn/191501");
+    expect(screen.getByText("新青年", { selector: ".tag" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("combobox", { name: "选择报刊" }));
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["全部报刊", "人民日报", "新青年"]);
+    fireEvent.click(screen.getByRole("option", { name: "新青年" }));
+
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).toMatchObject({
+      datasetIds: ["xqn"],
+      types: ["magazine"],
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "日期范围：选择日期范围" }));
+    expect(screen.getByRole("button", { name: "建党与早期" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "改革开放新时期" })).toBeNull();
   });
 
   it("applies a common historical period with one click", async () => {

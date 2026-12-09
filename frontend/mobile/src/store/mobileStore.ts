@@ -2,7 +2,7 @@ import { DEFAULT_LIBRARY_SOURCES, normalizeLibrarySources, type LibrarySourceId 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import type { ArchivePublicationName, ReadingHistoryData } from "@jojo/content";
+import type { ReadingHistoryData } from "@jojo/content";
 import type { BookReadingMode } from "../lib/bookReaderBridge";
 import type { MobileBookAgentMessage } from "../lib/bookAgent";
 
@@ -30,7 +30,7 @@ export interface BookAnnotation {
 type BookAnnotationInput = Omit<BookAnnotation, "id" | "createdAt">;
 
 export interface RecentIssue {
-  publication: ArchivePublicationName;
+  publication: string;
   issueId: string;
   title: string;
   subtitle: string;

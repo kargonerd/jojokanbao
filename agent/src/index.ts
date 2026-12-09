@@ -5,6 +5,7 @@ export {
 export { runPlatformAgent } from "./runtime";
 export {
   createRagTools,
+  createRagToolsAsync,
   type RagFocusContext,
   type RagScope,
   type RagToolOptions,

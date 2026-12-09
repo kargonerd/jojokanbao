@@ -233,4 +233,45 @@ describe("RAG chat page", () => {
     expect(screen.getByRole("alert").textContent).toContain("Unexpected 问答服务 transport error");
     expect(screen.getByRole("alert").textContent).not.toContain("Agent");
   });
+
+  it("supports dynamic catalog periodicals and theme quick-selection presets", async () => {
+    notebookApi.list.mockResolvedValue([
+      {
+        id: "rmrb",
+        title: "人民日报",
+        type: "newspaper",
+        tags: { types: ["报纸"], themes: ["时政新闻"], periods: ["建国初期"] },
+      },
+      {
+        id: "xqn",
+        title: "新青年",
+        type: "magazine",
+        tags: { types: ["期刊"], themes: ["党史与文献"], periods: ["建党与早期"] },
+      },
+      {
+        id: "book-a",
+        title: "甲书",
+        type: "book",
+        tags: { types: ["图书文献"], themes: ["马列经典"], periods: ["建国初期"] },
+      },
+      {
+        id: "book-b",
+        title: "乙书",
+        type: "book",
+        tags: { types: ["图书文献"], themes: ["政治经济学"], periods: ["改革开放后"] },
+      },
+    ]);
+
+    render(<ChatPage />);
+    await screen.findByRole("textbox", { name: "输入问题" });
+
+    fireEvent.click(screen.getByRole("button", { name: "报刊" }));
+    expect(screen.getByRole("button", { name: "人民日报" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "新青年" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "全部" }));
+    fireEvent.click(screen.getByRole("button", { name: "马列经典" }));
+    expect(useChatStore.getState().selectedNotebookIds).toEqual(["book-a"]);
+    expect(screen.getByLabelText("选择资料，当前仅《甲书》")).toBeTruthy();
+  });
 });

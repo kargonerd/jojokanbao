@@ -1,8 +1,7 @@
-import type { LibrarySourceId } from "@jojo/content";
-import type { JojoContentAccess } from "@jojo/content";
+import type { JojoContentAccess, JojoDatasetTags, LibrarySourceId } from "@jojo/content";
 
 export interface RagReference {
-  type?: "newspaper";
+  type?: "newspaper" | "magazine";
   date?: string;
   page?: number;
   citationId?: string;
@@ -35,6 +34,8 @@ export interface RagNotebook {
   type?: string;
   indexObject?: string;
   aiEnabled?: boolean;
+  tags?: Required<JojoDatasetTags>;
+  yearsLabel?: string;
   access?: JojoContentAccess;
   librarySource?: LibrarySourceId;
 }

@@ -1,5 +1,10 @@
 import type { RagReference } from "../types";
-import { isArchiveIssueId, withSearchLocation } from "@jojo/content";
+import {
+  isArchiveIssueId,
+  isValidDatasetId,
+  isValidIssueKey,
+  withSearchLocation,
+} from "@jojo/content";
 import { withReaderReturnTo } from "../readerNavigation";
 
 export interface AnswerCitation {
@@ -11,12 +16,20 @@ export function referenceHref(reference: RagReference, returnTo?: string): strin
   if (!reference.datasetId || !reference.itemId || !reference.targetId) {
     return undefined;
   }
-  if (reference.type === "newspaper" || reference.datasetId === "rmrb") {
-    const date = reference.date || reference.itemId.slice("rmrb:".length);
-    const issueId = date.replaceAll("-", "");
-    if (reference.datasetId !== "rmrb" || !isArchiveIssueId("rmrb", issueId)) return undefined;
+  if (reference.type === "newspaper" || reference.type === "magazine" || reference.datasetId === "rmrb") {
+    if (!isValidDatasetId(reference.datasetId)) return undefined;
+    const prefix = `${reference.datasetId}:`;
+    const rawKey = reference.itemId.startsWith(prefix)
+      ? reference.itemId.slice(prefix.length)
+      : reference.itemId;
+    const dateKey = reference.date?.replaceAll("-", "") ?? "";
+    const issueId = reference.datasetId === "rmrb"
+      ? (dateKey || rawKey)
+      : (dateKey && (!rawKey || /^\d{4}-\d{2}-\d{2}$/.test(rawKey)) ? dateKey : rawKey);
+    if (reference.datasetId === "rmrb" && !isArchiveIssueId("rmrb", issueId)) return undefined;
+    if (!isValidIssueKey(issueId)) return undefined;
     const page = reference.page && Number.isSafeInteger(reference.page) && reference.page > 0 ? reference.page : undefined;
-    return withSearchLocation(`/archive/rmrb/${issueId}${page ? `#page-${page}` : ""}`, {
+    return withSearchLocation(`/archive/${encodeURIComponent(reference.datasetId)}/${encodeURIComponent(issueId)}${page ? `#page-${page}` : ""}`, {
       query: "", title: reference.title, page, returnTo,
     });
   }

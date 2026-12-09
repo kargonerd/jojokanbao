@@ -12,6 +12,7 @@ import path from "node:path";
 import * as cheerio from "cheerio";
 import { gzipSync } from "node:zlib";
 import {
+  resolveDatasetTags,
   transformJoxBytes,
   type JojoCanonicalAsset,
   type JojoCanonicalChapter,
@@ -23,6 +24,13 @@ import {
   type JojoItemManifest,
   type LibrarySourceId,
 } from "@jojo/content";
+import {
+  applyCatalogCurationToEntry,
+  applyCatalogCurationToIndex,
+  loadCatalogCuration,
+  sortCatalogEntries,
+  type CatalogCurationMap,
+} from "./catalog-curate";
 import { buildEpub } from "./epub";
 import { isCopyrightChapterTitle, removeCopyrightToc } from "./copyright-chapters";
 import { decodeEbookFile, isEbookPath } from "./ebook";
@@ -52,6 +60,8 @@ export interface BuildPipelineOptions {
   allowPartial?: boolean;
   publicationStatus?: "draft" | "published";
   access?: "public" | "authenticated";
+  curation?: CatalogCurationMap;
+  curationPath?: string;
   fetchFn?: typeof fetch;
   now?: () => Date;
   onProgress?: (event: Record<string, unknown>) => void;
@@ -78,6 +88,10 @@ interface DatasetBuildState {
   type: "book" | "book-series";
   language: string;
   description: string;
+  authors: string[];
+  publisher?: string;
+  coverObject?: string;
+  coverSha256?: string;
   items: BuiltItemSummary[];
   itemSummaries: NonNullable<JojoDatasetIndex["items"]>;
 }
@@ -422,6 +436,8 @@ async function buildItem(
 ): Promise<{
   summary: BuiltItemSummary;
   itemSummary: NonNullable<JojoDatasetIndex["items"]>[number];
+  coverObject?: string;
+  coverSha256?: string;
   search: JojoSearchDocument[];
 }> {
   const canonicalDatasetDirectory = path.join(roots.canonical, "books", part.datasetId);
@@ -602,6 +618,9 @@ async function buildItem(
     fragmentObjects,
     chapters: part.chapters,
   });
+  const coverDescriptor = assetDescriptors.find(
+    (asset) => asset.type === "image" && asset.role === "cover",
+  );
   return {
     summary: {
       datasetId: part.datasetId,
@@ -627,6 +646,10 @@ async function buildItem(
       access,
       librarySource,
     },
+    ...(coverDescriptor ? {
+      coverObject: `${deliveryItemPrefix}/${coverDescriptor.object}`,
+      coverSha256: coverDescriptor.sha256,
+    } : {}),
     search,
   };
 }
@@ -942,20 +965,35 @@ export async function buildContentPipeline(
       const result = await buildItem(part, roots, publicationStatus, access, librarySource);
       builtItems.push(result.summary);
       allSearch.push(...result.search);
+      const partAuthors = authors(part.source);
       const state = datasets.get(part.datasetId) ?? {
         datasetId: part.datasetId,
         title: part.datasetTitle,
         type: part.datasetType,
         language: part.source.language,
         description: part.source.description,
+        authors: partAuthors,
+        publisher: part.source.publisher || undefined,
+        coverObject: result.coverObject,
+        coverSha256: result.coverSha256,
         items: [],
         itemSummaries: [],
       };
+      if (!state.description && part.source.description) state.description = part.source.description;
+      if (!state.authors.length && partAuthors.length) state.authors = partAuthors;
+      if (!state.publisher && part.source.publisher) state.publisher = part.source.publisher;
+      if (!state.coverObject && result.coverObject) {
+        state.coverObject = result.coverObject;
+        state.coverSha256 = result.coverSha256;
+      }
       state.items.push(result.summary);
       state.itemSummaries.push(result.itemSummary);
       if (state.items.length > 1) state.type = "book-series";
       datasets.set(part.datasetId, state);
   }
+
+  const curations = options.curation
+    ?? (options.curationPath ? await loadCatalogCuration(options.curationPath) : undefined);
 
   const catalog: JojoCatalog = {
     formatVersion: "jojo-catalog/1",
@@ -965,7 +1003,10 @@ export async function buildContentPipeline(
   };
   for (const dataset of [...datasets.values()].sort((left, right) => left.title.localeCompare(right.title, "zh-CN"))) {
     dataset.itemSummaries.sort((left, right) => left.order - right.order || left.title.localeCompare(right.title, "zh-CN"));
-    const index: JojoDatasetIndex = {
+    const curation = curations?.[dataset.datasetId];
+    const baseTags = resolveDatasetTags({ type: dataset.type });
+    const baseCapabilities = { ebook: true, pdf: false, text: false, search: true, ai: true };
+    const index: JojoDatasetIndex = applyCatalogCurationToIndex({
       formatVersion: "jojo-delivery-index/1",
       revision: 1,
       datasetId: dataset.datasetId,
@@ -973,20 +1014,32 @@ export async function buildContentPipeline(
       title: dataset.title,
       language: dataset.language,
       description: dataset.description,
+      ...(dataset.authors.length ? { authors: dataset.authors } : {}),
+      ...(dataset.publisher ? { publisher: dataset.publisher } : {}),
+      ...(dataset.coverObject ? { coverObject: dataset.coverObject, coverSha256: dataset.coverSha256 } : {}),
+      tags: baseTags,
+      capabilities: baseCapabilities,
       aiEnabled: true,
       publicationStatus,
       access,
       librarySource,
       items: dataset.itemSummaries,
-    };
+    }, curation);
     const canonicalDataset: JojoCanonicalDataset = {
       formatVersion: "jojo-dataset/1",
       datasetId: dataset.datasetId,
-      type: dataset.type,
-      title: dataset.title,
+      type: index.type,
+      title: index.title,
       language: dataset.language,
-      description: dataset.description,
-      aiEnabled: true,
+      description: index.description,
+      ...(index.authors ? { authors: index.authors } : {}),
+      ...(index.publisher ? { publisher: index.publisher } : {}),
+      ...(index.yearsLabel ? { yearsLabel: index.yearsLabel } : {}),
+      ...(index.yearRange ? { yearRange: index.yearRange } : {}),
+      ...(index.sortWeight !== undefined ? { sortWeight: index.sortWeight } : {}),
+      ...(index.tags ? { tags: index.tags } : {}),
+      ...(index.capabilities ? { capabilities: index.capabilities } : {}),
+      aiEnabled: index.aiEnabled ?? true,
       publicationStatus,
       access,
       librarySource,
@@ -1014,19 +1067,26 @@ export async function buildContentPipeline(
     if (hasCanonicalAssets) {
       await cp(canonicalAssets, path.join(roots.huggingface, dataset.datasetId, "assets"), { recursive: true });
     }
-    catalog.datasets.push({
+    catalog.datasets.push(applyCatalogCurationToEntry({
       datasetId: dataset.datasetId,
       type: dataset.type,
       title: dataset.title,
       language: dataset.language,
+      ...(dataset.description ? { description: dataset.description } : {}),
+      ...(dataset.authors.length ? { authors: dataset.authors } : {}),
+      ...(dataset.publisher ? { publisher: dataset.publisher } : {}),
+      ...(dataset.coverObject ? { coverObject: dataset.coverObject, coverSha256: dataset.coverSha256 } : {}),
+      tags: baseTags,
+      capabilities: baseCapabilities,
       itemCount: dataset.items.length,
       indexObject: `content/books/${dataset.datasetId}/index.jox`,
       aiEnabled: true,
       publicationStatus,
       access,
       librarySource,
-    });
+    }, curation));
   }
+  catalog.datasets = sortCatalogEntries(catalog.datasets);
   await writeJoxJson(roots.delivery, "catalog.jox", catalog);
   await mkdir(roots.huggingface, { recursive: true });
   await writeFile(

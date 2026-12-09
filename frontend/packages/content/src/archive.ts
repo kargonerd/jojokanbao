@@ -1,4 +1,9 @@
-import type { JojoAdaptiveCalendar, JojoAdaptiveCalendarMembers } from "./types";
+import type {
+  JojoAdaptiveCalendar,
+  JojoAdaptiveCalendarMembers,
+  JojoDatasetItemSummary,
+  JojoDatasetType,
+} from "./types";
 
 export const ARCHIVE_WEB_ORIGIN = "https://reader.jojokanbao.cn";
 export const ARCHIVE_CDN_ORIGIN = "https://blacknews.jojokanbao.cn";
@@ -31,32 +36,58 @@ export const ARCHIVE_PUBLICATION_BY_ID = Object.fromEntries(
   ARCHIVE_PUBLICATIONS.map((publication) => [publication.id, publication]),
 ) as Record<ArchivePublicationName, ArchivePublicationSummary>;
 
+export function isValidDatasetId(value: string): boolean {
+  return /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
+}
+
+export function isValidIssueKey(value: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(value);
+}
+
 export function archiveWebIssueUrl(
-  publication: ArchivePublicationName,
+  publication: string,
   issueId: string,
   page?: number,
   origin = ARCHIVE_WEB_ORIGIN,
 ): string {
   const base = origin.replace(/\/$/, "");
   const hash = page && page > 0 ? `#page-${Math.floor(page)}` : "";
-  return `${base}/archive/${publication}/${issueId}${hash}`;
+  return `${base}/archive/${encodeURIComponent(publication)}/${encodeURIComponent(issueId)}${hash}`;
 }
 
-export function formatArchiveIssueLabel(issueId: string): string {
+export function formatArchiveIssueLabel(
+  issueId: string,
+  item?: Pick<JojoDatasetItemSummary, "groupLabel" | "issueLabel" | "title">,
+): string {
+  if (item?.issueLabel) {
+    return [item.groupLabel, item.issueLabel].filter(Boolean).join(" ");
+  }
   if (/^\d{8}$/.test(issueId)) {
     return `${issueId.slice(0, 4)} 年 ${Number(issueId.slice(4, 6))} 月 ${Number(issueId.slice(6, 8))} 日`;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(issueId)) {
+    return `${issueId.slice(0, 4)} 年 ${Number(issueId.slice(5, 7))} 月 ${Number(issueId.slice(8, 10))} 日`;
   }
   if (/^\d{6}$/.test(issueId)) {
     const sequence = Number(issueId.slice(4));
     return `${issueId.slice(0, 4)} 年${sequence > 90 ? `增刊 ${sequence % 90}` : `第 ${sequence} 期`}`;
   }
-  return issueId;
+  return item?.title || issueId;
 }
 
-export function isArchiveIssueId(publication: ArchivePublicationName, issueId: string): boolean {
-  return ARCHIVE_PUBLICATION_BY_ID[publication].type === "newspaper"
-    ? /^\d{8}$/.test(issueId)
-    : /^\d{6}$/.test(issueId);
+export function isArchiveIssueId(
+  publication: string,
+  issueId: string,
+  typeHint?: JojoDatasetType,
+): boolean {
+  if (!isValidIssueKey(issueId)) return false;
+  if (publication in ARCHIVE_PUBLICATION_BY_ID && !typeHint) {
+    return ARCHIVE_PUBLICATION_BY_ID[publication as ArchivePublicationName].type === "newspaper"
+      ? /^\d{8}$/.test(issueId)
+      : /^\d{6}$/.test(issueId);
+  }
+  if (typeHint === "newspaper") return /^\d{8}$/.test(issueId) || /^\d{4}-\d{2}-\d{2}$/.test(issueId) || isValidIssueKey(issueId);
+  return true;
 }
 
 export function dateToIssueId(date: Date): string {

@@ -11,6 +11,7 @@ import {
 } from 'react-router-dom';
 import {
   ArchiveLayout,
+  ArchivePublicationRedirect,
   AnalyticsRuntime,
   ArchiveReaderPage,
   AccountEntry,
@@ -19,8 +20,6 @@ import {
   BookReaderPage,
   LibraryPage,
   PERIODICALS,
-  PUBLICATIONS,
-  PUBLICATION_NAMES,
   HomePage,
   AppLayout,
   buildAppNavigationItems,
@@ -31,7 +30,6 @@ import {
   SupportPage,
   TimesRoutes,
   TimesSourceSettingsPage,
-  defaultArchiveIssuePath,
   startAccountSessionSync,
   useAccountSessionStore,
 } from '@jojo/web/desktop';
@@ -153,13 +151,6 @@ function AuthenticatedRoute({ children }: { children: ReactNode }) {
 }
 
 export function createDesktopRoutes(): RouteObject[] {
-  const archiveReaderRoutes: RouteObject[] = PUBLICATION_NAMES.flatMap((name) => [
-    { path: name, element: <Navigate to={defaultArchiveIssuePath(name)} replace /> },
-    {
-      path: `${name}/:id`,
-      element: <ArchiveReaderPage name={name} type={PUBLICATIONS[name].type} />,
-    },
-  ]);
   return [
     {
       path: '/',
@@ -195,7 +186,8 @@ export function createDesktopRoutes(): RouteObject[] {
           element: <DesktopArchiveLayout />,
           children: [
             { index: true, element: <Navigate to="/library?type=periodical" replace /> },
-            ...archiveReaderRoutes,
+            { path: ':publication/:id', element: <ArchiveReaderPage /> },
+            { path: ':publication', element: <ArchivePublicationRedirect /> },
           ],
         },
         { path: 'book/:notebookId/:sourceId', element: <BookReaderPage /> },

@@ -2,25 +2,23 @@ import { useLibraryVisibility } from "../lib/libraryVisibility";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import {
   ARCHIVE_PUBLICATIONS,
+  JOJO_PERIOD_DEFINITIONS,
+  JOJO_THEME_TAGS,
   getLatestRmrbAvailableDate,
-  type ArchivePublicationSummary,
+  resolveCuratedDatasetTags,
 } from "@jojo/content";
 import { useNavigation, type NavigationProp } from "@react-navigation/native";
 import { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { BookCoverCard } from "../components/BookCoverCard";
 import { BookshelfButton } from "../components/BookshelfButton";
 import { useBookshelf } from "../account/useBookshelf";
-import { PeriodicalCoverCard } from "../components/PeriodicalCoverCard";
+import { PeriodicalCoverCard, type PeriodicalCardSummary } from "../components/PeriodicalCoverCard";
 import { ScreenHeader } from "../components/ScreenHeader";
 import { IS_EINK_RELEASE } from "../config/appVariant";
-import {
-  fuzzyBookTitleScore,
-  loadMobileBooks,
-  loadMobileBookVolumes,
-  type MobileBook,
-} from "../lib/books";
+import { fuzzyBookTitleScore, loadMobileBooks, loadMobileBookVolumes, type MobileBook } from "../lib/books";
+import { loadMobilePeriodicals, type MobilePeriodical } from "../lib/periodicals";
 import { impactHaptic } from "../lib/haptics";
 import { REMOVE_CLIPPED_SUBVIEWS } from "../lib/nativePerformance";
 import { useOpenBook } from "../lib/useOpenBook";
@@ -32,7 +30,7 @@ import { mobileTheme } from "../theme/tokens";
 
 type LibraryType = "all" | "periodical" | "book";
 type LibraryItem =
-  | { kind: "periodical"; publication: ArchivePublicationSummary }
+  | { kind: "periodical"; publication: PeriodicalCardSummary }
   | { kind: "book"; book: MobileBook };
 
 const libraryTypes: Array<{ id: LibraryType; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
@@ -50,9 +48,12 @@ export function LibraryScreen() {
   const recentIssues = useMobileStore((state) => state.recentIssues);
   const theme = mobileTheme;
   const [type, setType] = useState<LibraryType>("all");
+  const [selectedTheme, setSelectedTheme] = useState("");
+  const [selectedPeriod, setSelectedPeriod] = useState("");
   const [query, setQuery] = useState("");
   const bookVisible = useLibraryVisibility();
   const [allBooks, setBooks] = useState<MobileBook[]>([]);
+  const [periodicals, setPeriodicals] = useState<Array<MobilePeriodical | PeriodicalCardSummary>>(() => [...ARCHIVE_PUBLICATIONS]);
   const books = useMemo(() => allBooks.filter(bookVisible), [allBooks, bookVisible]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -64,10 +65,12 @@ export function LibraryScreen() {
   useEffect(() => {
     let active = true;
     setLoading(true);
-    void loadMobileBooks()
-      .then((items) => {
+    const periodicalsLoader = loadMobilePeriodicals().catch(() => [...ARCHIVE_PUBLICATIONS]);
+    void Promise.all([loadMobileBooks(), periodicalsLoader])
+      .then(([items, loadedPeriodicals]) => {
         if (!active) return;
         setBooks(items);
+        setPeriodicals(loadedPeriodicals);
         setError("");
       })
       .catch(() => {
@@ -80,28 +83,50 @@ export function LibraryScreen() {
   }, [retryToken]);
 
   const items = useMemo<LibraryItem[]>(() => {
-    const matches = (title: string) => !query.trim() || Number.isFinite(fuzzyBookTitleScore(title, query));
+    const matchesQuery = (title: string, description?: string) => !query.trim()
+      || Number.isFinite(fuzzyBookTitleScore(title, query))
+      || Boolean(description && description.toLocaleLowerCase("zh-CN").includes(query.trim().toLocaleLowerCase("zh-CN")));
+    const matchesFacet = (tags?: { themes?: string[]; periods?: string[]; types?: string[] }) => {
+      if (selectedTheme && !tags?.themes?.includes(selectedTheme)) return false;
+      if (selectedPeriod && !tags?.periods?.includes(selectedPeriod)) return false;
+      return true;
+    };
     const result: LibraryItem[] = [];
-    if (type === "all" || type === "periodical") {
-      result.push(...ARCHIVE_PUBLICATIONS
-        .filter((publication) => matches(publication.title))
-        .map((publication) => ({ kind: "periodical" as const, publication })));
+    for (const publication of periodicals) {
+      const resolvedTags = publication.tags ?? resolveCuratedDatasetTags({
+        datasetId: publication.id,
+        type: publication.type,
+        yearsLabel: publication.years,
+      });
+      const matchesType = type === "all"
+        || type === "periodical"
+        || (type === "book" && Boolean(resolvedTags.types?.includes("图书文献")));
+      if (matchesType && matchesQuery(publication.title) && matchesFacet(resolvedTags)) {
+        result.push({ kind: "periodical", publication });
+      }
     }
-    if (type === "all" || type === "book") {
-      result.push(...books
-        .filter((book) => matches(book.title))
-        .map((book) => ({ kind: "book" as const, book })));
+    for (const book of books) {
+      const resolvedTags = book.tags ?? resolveCuratedDatasetTags(book);
+      const matchesType = type === "all"
+        || type === "book"
+        || (type === "periodical" && Boolean(resolvedTags.types?.some((tag) => tag === "报纸" || tag === "期刊")));
+      if (matchesType && matchesQuery(book.title, book.description) && matchesFacet(resolvedTags)) {
+        result.push({ kind: "book", book });
+      }
     }
     return result;
-  }, [books, query, type]);
+  }, [books, periodicals, query, selectedPeriod, selectedTheme, type]);
 
-  function openPeriodical(publication: ArchivePublicationSummary, issueId: string) {
+  function openPeriodical(publication: PeriodicalCardSummary, issueId: string) {
     void impactHaptic(hapticsEnabled);
     const savedPage = recentIssues.find((issue) => (
       issue.publication === publication.id && issue.issueId === issueId
     ))?.currentPage;
     navigation.navigate("Reader", {
       publication: publication.id,
+      ...(publication.id === "rmrb" || publication.id === "ckxx" || publication.id === "hq" || publication.id === "rmhb" || publication.id === "sjzs"
+        ? {}
+        : { publicationTitle: publication.title }),
       issueId,
       ...(savedPage && savedPage > 1 ? { page: savedPage } : {}),
     });
@@ -133,6 +158,44 @@ export function LibraryScreen() {
               </Pressable>
             );
           })}
+      </View>
+
+      <View style={[styles.filterBar, { borderBottomColor: theme.rule, backgroundColor: theme.paper }]}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterChips}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setSelectedTheme("")}
+              style={[styles.chip, { borderColor: !selectedTheme ? theme.red : theme.rule }, !selectedTheme && { backgroundColor: theme.red }]}
+            >
+              <Text style={[styles.chipText, { color: !selectedTheme ? theme.inverse : theme.ink, fontFamily: theme.sans }]}>全部主题</Text>
+            </Pressable>
+            {JOJO_THEME_TAGS.map((themeTag) => {
+              const active = selectedTheme === themeTag;
+              return (
+                <Pressable
+                  key={themeTag}
+                  accessibilityRole="button"
+                  onPress={() => setSelectedTheme((current) => current === themeTag ? "" : themeTag)}
+                  style={[styles.chip, { borderColor: active ? theme.red : theme.rule }, active && { backgroundColor: theme.red }]}
+                >
+                  <Text style={[styles.chipText, { color: active ? theme.inverse : theme.ink, fontFamily: theme.sans }]}>{themeTag}</Text>
+                </Pressable>
+              );
+            })}
+            {JOJO_PERIOD_DEFINITIONS.map((period) => {
+              const active = selectedPeriod === period.id;
+              return (
+                <Pressable
+                  key={period.id}
+                  accessibilityRole="button"
+                  onPress={() => setSelectedPeriod((current) => current === period.id ? "" : period.id)}
+                  style={[styles.chip, { borderColor: active ? theme.red : theme.rule }, active && { backgroundColor: theme.paperSoft }]}
+                >
+                  <Text style={[styles.chipText, { color: active ? theme.red : theme.muted, fontFamily: theme.sans }]}>{period.id}</Text>
+                </Pressable>
+              );
+            })}
+        </ScrollView>
       </View>
 
       <View style={[styles.search, { borderColor: theme.ruleDark, backgroundColor: theme.paper }]}>
@@ -220,7 +283,11 @@ const styles = StyleSheet.create({
   types: { height: 65, borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: "row" },
   typeButton: { height: 65, flex: 1, gap: 3, alignItems: "center", justifyContent: "center", borderBottomColor: "transparent" },
   typeText: { fontSize: 12, lineHeight: 16, fontWeight: "800" },
-  search: { height: 53, marginHorizontal: 20, marginTop: 28, borderWidth: 1, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", gap: 9 },
+  filterBar: { borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: 8 },
+  filterChips: { paddingHorizontal: 20, gap: 8, alignItems: "center" },
+  chip: { borderWidth: 1, paddingHorizontal: 10, paddingVertical: 5 },
+  chipText: { fontSize: 11, fontWeight: "700" },
+  search: { height: 53, marginHorizontal: 20, marginTop: 20, borderWidth: 1, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", gap: 9 },
   input: { height: 51, flex: 1, minWidth: 0, paddingVertical: 0, fontSize: 14 },
   notice: { marginHorizontal: 20, marginTop: 12, borderLeftWidth: 2, padding: 10, fontSize: 11, lineHeight: 17 },
   list: { flexGrow: 1, paddingHorizontal: 20, paddingTop: 28, paddingBottom: 40 },

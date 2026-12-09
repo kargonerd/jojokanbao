@@ -1,6 +1,9 @@
 import {
   ARCHIVE_PUBLICATION_NAMES,
   type ArchivePublicationName,
+  type JojoCatalogEntry,
+  type JojoDatasetIndex,
+  type JojoPeriodicalDisplayConfig,
 } from "@jojo/content";
 
 /**
@@ -17,8 +20,12 @@ import {
 export const PUBLICATION_NAMES = ARCHIVE_PUBLICATION_NAMES;
 export type PublicationName = ArchivePublicationName;
 
+export function isKnownPublicationName(name: string): name is PublicationName {
+  return Object.prototype.hasOwnProperty.call(PUBLICATIONS, name);
+}
+
 export interface PublicationConfig {
-  name: PublicationName;
+  name: string;
   label: string;
   type: "newspaper" | "magazine";
   defaultId: string;
@@ -26,6 +33,8 @@ export interface PublicationConfig {
   pageOutlineAvailable?: (id: string) => boolean;
   enableTextLayer?: boolean;
   resolutionControl?: boolean;
+  issueScheme?: JojoPeriodicalDisplayConfig["issueScheme"];
+  genIssueText?: (seq: number) => string;
 }
 
 function genSeqTextDefault(seq: number): string {
@@ -66,3 +75,27 @@ export const PUBLICATIONS: Record<PublicationName, PublicationConfig> = {
     enableTextLayer: true,
   },
 };
+
+export function resolvePublicationConfig(
+  name: string,
+  dataset?: Pick<JojoCatalogEntry | JojoDatasetIndex, "title" | "type" | "periodical"> | null,
+): PublicationConfig {
+  const known = isKnownPublicationName(name) ? PUBLICATIONS[name] : undefined;
+  const datasetType = dataset?.type === "newspaper" || dataset?.type === "magazine"
+    ? dataset.type
+    : known?.type ?? "magazine";
+  const periodical = dataset?.periodical;
+  const issueScheme = periodical?.issueScheme ?? known?.issueScheme;
+  return {
+    name,
+    label: dataset?.title || known?.label || name,
+    type: datasetType,
+    defaultId: periodical?.defaultItemKey || known?.defaultId || "",
+    genSeqText: known?.genSeqText ?? (datasetType === "magazine" ? genSeqTextDefault : undefined),
+    pageOutlineAvailable: known?.pageOutlineAvailable,
+    enableTextLayer: periodical?.enableTextLayer ?? known?.enableTextLayer,
+    resolutionControl: periodical?.resolutionControl ?? known?.resolutionControl,
+    issueScheme,
+    genIssueText: known?.genIssueText,
+  };
+}
