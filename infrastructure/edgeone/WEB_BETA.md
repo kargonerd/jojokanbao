@@ -14,14 +14,13 @@ Beta 与正式站使用同一套应用界面，分别跟随各自的部署版本
 
 Beta 无需通行码、登录白名单或访问 Cookie。用户打开域名即可进入站点。
 
-Web 部署包包含一个轻量 EdgeOne Middleware，只在 `beta.jojokanbao.cn` 的响应上增加：
+Beta 构建会在页面 `<head>` 注入 `<meta name="robots" content="noindex,nofollow,noarchive">`
+（`frontend/web/src/betaChannel.ts`），并在页头显示 `BETA · 提前体验` 标识。正式构建
+不会显示该标识，也不会注入防索引 meta。
 
-```text
-X-Robots-Tag: noindex, nofollow, noarchive
-```
-
-Beta 构建也会补充等价的 robots meta，并在页头显示 `BETA · 提前体验` 标识。正式构建
-不会显示该标识，也不会收到 Beta 的防索引响应头。
+> 2026-12：移除了原先在每个请求上运行的 Edge Middleware（`web-middleware.ts`）。
+> 它只为 beta 增加 `X-Robots-Tag` 响应头，但 matcher 是 `/:path*`，导致所有静态资源和
+> 生产流量都消耗 Edge Functions 额度；防收录改由构建时注入的 robots meta 承担。
 
 ## 外部配置
 
