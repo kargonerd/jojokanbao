@@ -37,8 +37,8 @@ reader.jojokanbao.cn                  agent-global.jojokanbao.cn
   Function 响应缓冲。
 - `/rag` 与 `/times` 内部仍会再次校验 Supabase Token。Middleware 是低成本的前置拒绝，Agent
   鉴权才是执行模型前的最终边界。
-- `/rag/health` 与 `/times/health` 不匹配 Middleware，可用于部署健康检查；它们只报告模型配置状态，不
-  执行模型。
+- `/rag/health` 与 `/times/health` 不经过国际项目 Middleware，只报告模型配置状态、不执行模型；但它们是
+  Makers `agents` 路由，平台仍要求带 `Makers-Conversation-Id` 头（6–36 位），否则返回 400。部署健康检查必须带上该头。
 - `/gateway/credentials` 仍是平台通用的凭据管理 Cloud Function，不返回凭据。当前只
   注册 `agent/openai-codex` 和 `agent/antigravity`。两家使用独立加密命名空间。同一代
   凭据的常规 OAuth 刷新固定覆盖该代 Store message；管理员主动换登录时才追加更高代
@@ -74,8 +74,8 @@ Reader 项目不再需要配置 Agent 地址（旧 `JOJO_AGENT_URL` / `JOJO_TIME
 VITE_SUPABASE_URL=https://PROJECT.supabase.co
 VITE_SUPABASE_PUBLISHABLE_KEY=...
 JOJO_AUTH_TIMEOUT_SECONDS=5
-JOJO_AGENT_PROVIDER=openai-codex
-JOJO_AGENT_MODEL=gpt-5.6-luna
+JOJO_AGENT_PROVIDER=antigravity
+JOJO_AGENT_MODEL=gemini-3.5-flash-lite
 
 JOJO_CREDENTIAL_ENCRYPTION_KEY=<32-byte random key encoded as base64>
 SUPABASE_SECRET_KEY=<Supabase secret key, service_role equivalent>
@@ -84,18 +84,19 @@ POSTHOG_PROJECT_TOKEN=<PostHog 公开项目 Token>
 POSTHOG_API_HOST=https://us.i.posthog.com
 ```
 
-Agent 默认使用 Luna，推理强度固定为 `low`，优先控制 MVP 阶段的订阅额度消耗。
+生产环境当前使用 `antigravity` / `gemini-3.5-flash-lite`。代码默认 provider 为 `openai-codex`
+（`gpt-5.6-luna`，推理强度 `low`），未设置环境变量时生效。
 
-切换 Antigravity 时，在国际 Agent 的 EdgeOne Makers 项目环境变量中设置：
+切换到 Codex 时，在国际 Agent 的 EdgeOne Makers 项目环境变量中设置：
 
 ```dotenv
-JOJO_AGENT_PROVIDER=antigravity
-JOJO_AGENT_MODEL=gemini-3.5-flash-lite
+JOJO_AGENT_PROVIDER=openai-codex
+JOJO_AGENT_MODEL=gpt-5.6-luna
 ```
 
-`JOJO_AGENT_MODEL` 留空也会选择该默认模型。修改后重新部署国际 Agent；
+`JOJO_AGENT_MODEL` 留空也会选择该 provider 的默认模型。修改后重新部署国际 Agent；
 Reader/Web/Mobile 不单独配置模型。本地开发则在根目录 `.env.local` 修改并重启 `pnpm dev:agent`。
-先运行 `pnpm --filter @jojo/agent auth:antigravity`，再在管理台 `/agent` 页面选择
+Antigravity 凭据先运行 `pnpm --filter @jojo/agent auth:antigravity`，再在管理台 `/agent` 页面选择
 Antigravity 并点「更新 Agent 凭据」上传；上传本身不切换运行 provider。
 部署端自动刷新过期 access token 并回写加密 Store。Google 未轮换 refresh token 时保留原值。
 Antigravity 使用固定版本 `pi-antigravity@0.7.2` 及仓库补丁；生成包携带同一补丁和可选 peer
@@ -172,8 +173,7 @@ secret）：配置后 `authorize` 本地验证 Supabase JWT（HS256，校验 iss
 2. 验证首个 `text_delta` 能在回答结束前到达。
 3. 验证 Web 刷新后可从 IndexedDB 恢复历史，并继续携带上下文提问。
 
-当前产品尚未上线，不保留旧 `/gateway/ask` Reader 中继、旧国际 `/gateway/ask` 入口或旧 Mobile
-兼容分支。`/rag` 与 `/times` 仅作为 `agents` 路由内部使用，外部客户端一律走 `/ask`。
+旧 `/gateway/ask` Reader 中继、旧国际 `/gateway/ask` 入口和旧 Mobile 兼容分支已移除，不再保留。`/rag` 与 `/times` 仅作为 `agents` 路由内部使用，外部客户端一律走 `/ask`。
 
 代码契约：`/rag`、`/times` 在平台层面无法阻断公网直连（`agents/` 目录即公网会话入口），
 安全边界来自 Supabase Bearer Token 校验（Middleware + Agent 双重校验），无 token 一律 401。
@@ -248,5 +248,5 @@ JOJO_AGENT_MAX_TOOL_CALLS=20
 JOJO_AGENT_SYSTEM_PROMPT=你是 JOJO 看报助手。
 ```
 
-Codex 订阅模式只用于 MVP 和低并发验证。DeepSeek、Gemini 等后续通过 Makers Models
-统一网关接入，不在 JOJO 中直接保存厂商 API Key。
+生产环境当前使用 Antigravity（Gemini）；Codex 订阅模式仍可用于本地或低并发验证。其他模型
+后续通过 Makers Models 统一网关接入，不在 JOJO 中直接保存厂商 API Key。
