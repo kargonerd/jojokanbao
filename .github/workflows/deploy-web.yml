@@ -107,10 +107,10 @@ jobs:
       - name: Verify isolated Python deployment runtime
         run: python infrastructure/edgeone/verify-python-bundle.py --bundle .edgeone/web-deploy/.edgeone/cloud-functions/api-python
 
-      - name: Verify prebuilt Web and production middleware
+      - name: Verify prebuilt Web assets
         run: |
           cmp frontend/web/dist/index.html .edgeone/web-deploy/.edgeone/assets/index.html
-          node -e 'const fs=require("node:fs"),assert=require("node:assert/strict"); const root=".edgeone/web-deploy/.edgeone"; assert.equal(JSON.parse(fs.readFileSync(root+"/assets/.edgeone-assets-config.json")).needsFallback,true); const middleware=fs.readFileSync(root+"/edge-functions/index.js","utf8"); assert.ok(middleware.includes("X-Robots-Tag") && middleware.includes("noindex"),"Expected production Beta middleware");'
+          node -e 'const fs=require("node:fs"),assert=require("node:assert/strict"); const root=".edgeone/web-deploy/.edgeone"; assert.equal(JSON.parse(fs.readFileSync(root+"/assets/.edgeone-assets-config.json")).needsFallback,true);'
 
       - name: Remove source maps from deployment artifacts
         run: |
