@@ -9,6 +9,7 @@ interface ImportMetaEnv {
   readonly VITE_RELEASE_CDN_BASE?: string;
   readonly VITE_AGENT_API_BASE?: string;
   readonly VITE_READER_API_BASE?: string;
+  readonly VITE_ARCHIVE_SEARCH_DATASETS?: string;
 }
 
 interface ImportMeta {

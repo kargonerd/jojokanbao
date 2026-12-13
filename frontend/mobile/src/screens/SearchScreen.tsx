@@ -1,6 +1,8 @@
 import {
   ARCHIVE_PUBLICATION_BY_ID,
   ARCHIVE_PUBLICATION_NAMES,
+  archiveMagazineIssueId,
+  formatArchiveIssueLabel,
   isLibrarySourceEnabled,
   searchResultTitle,
   toSearchApiDate,
@@ -41,7 +43,7 @@ const SEARCH_SCOPES: readonly { value: SearchScope; label: string }[] = [
 ];
 
 function isBookResult(item: SearchListItem): item is BookSearchResult {
-  return (item as BookSearchResult).itemId !== undefined;
+  return "chapterId" in item;
 }
 
 function isPeriodicalResult(item: SearchListItem): item is ArchiveSearchResult {
@@ -51,7 +53,7 @@ function isPeriodicalResult(item: SearchListItem): item is ArchiveSearchResult {
 // Load-more appends pages while the index keeps changing, so hits that shift
 // across page boundaries must not show up twice.
 function periodicalKey(item: ArchiveSearchResult) {
-  return item.documentId || `${item.datasetId}:${item.date}:${item.page}:${item.title}`;
+  return item.documentId || `${item.datasetId}:${item.itemId || item.date}:${item.page}:${item.title}`;
 }
 
 function bookKey(item: BookSearchResult) {
@@ -84,43 +86,55 @@ const SearchResultRow = memo(function SearchResultRow({
   theme,
   expanded,
   onToggleExpanded,
-  onPress,
+  onOpenIssue,
 }: {
   item: ArchiveSearchResult;
   index: number;
   theme: MobileTheme;
   expanded: boolean;
   onToggleExpanded: () => void;
-  onPress: () => void;
+  onOpenIssue: (publication: ArchivePublicationName, issueId: string) => void;
 }) {
+  const publication = publicationOf(item.datasetId);
+  const magazine = item.type === "magazine" || publication.type === "magazine";
+  const issueId = magazine
+    ? archiveMagazineIssueId(publication.id, item.itemId)
+    : item.date.replaceAll("-", "");
+  const issueLabel = magazine
+    ? item.itemTitle || (issueId ? formatArchiveIssueLabel(issueId) : "")
+    : item.date;
+  const onPress = issueId ? () => onOpenIssue(publication.id, issueId) : undefined;
+
   return (
     <View style={[styles.result, { borderBottomColor: theme.rule }]}>
       <Text style={[styles.resultIndex, { color: theme.red, borderBottomColor: theme.red, fontFamily: theme.sans }]}>
         {String(index + 1).padStart(2, "0")}
       </Text>
       <View style={styles.resultCopy}>
-        <Pressable accessibilityRole="button" accessibilityLabel={`查看原版 PDF：${item.title || "未命名文章"}`} onPress={onPress}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`查看原版 PDF：${item.title || "未命名文章"}`} disabled={!onPress} onPress={onPress}>
           <Text style={[styles.resultTitle, { color: theme.ink, fontFamily: theme.serif }]}>{item.title || "未命名文章"}</Text>
         </Pressable>
         <View style={styles.tags}>
-          <Text style={[styles.tag, { color: theme.red, borderColor: theme.rule, fontFamily: theme.sans }]}>{publicationOf(item.datasetId).title}</Text>
-          <Text style={[styles.tag, { color: theme.muted, borderColor: theme.rule, fontFamily: theme.sans }]}>{item.date}</Text>
-          {item.page > 0 ? <Text style={[styles.tag, { color: theme.muted, borderColor: theme.rule, fontFamily: theme.sans }]}>第 {item.page} 版</Text> : null}
+          <Text style={[styles.tag, { color: theme.red, borderColor: theme.rule, fontFamily: theme.sans }]}>{publication.title}</Text>
+          {issueLabel ? <Text style={[styles.tag, { color: theme.muted, borderColor: theme.rule, fontFamily: theme.sans }]}>{issueLabel}</Text> : null}
+          {item.page > 0 ? <Text style={[styles.tag, { color: theme.muted, borderColor: theme.rule, fontFamily: theme.sans }]}>{`第 ${item.page} ${magazine ? "页" : "版"}`}</Text> : null}
         </View>
         <Text
           selectable={expanded}
           style={[styles.resultText, { color: expanded ? theme.ink : theme.muted, fontFamily: theme.serif }]}
           numberOfLines={expanded ? undefined : 3}
-        >{item.content.trim() ? item.content : "暂无文字内容，可查看原版 PDF。"}</Text>
+        >{item.content.trim() ? item.content : onPress ? "暂无文字内容，可查看原版 PDF。" : "暂无文字内容。"}</Text>
         <View style={styles.resultActions}>
           {item.content.trim() ? (
             <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={onToggleExpanded} style={styles.resultAction}>
               <Text style={[styles.resultActionText, { color: theme.red, fontFamily: theme.sans }]}>{expanded ? "收起全文" : "显示全文"}</Text>
             </Pressable>
           ) : null}
-          <Pressable accessibilityRole="button" onPress={onPress} style={styles.resultAction}>
-            <Text style={[styles.resultActionText, { color: theme.red, fontFamily: theme.sans }]}>查看原版 PDF</Text>
-          </Pressable>
+          {onPress ? (
+            <Pressable accessibilityRole="button" onPress={onPress} style={styles.resultAction}>
+              <Text style={[styles.resultActionText, { color: theme.red, fontFamily: theme.sans }]}>查看原版 PDF</Text>
+            </Pressable>
+          ) : null}
         </View>
       </View>
     </View>
@@ -434,7 +448,7 @@ export function SearchScreen() {
           extraData={expandedResults}
           keyExtractor={(item, index) => isBookResult(item)
             ? `${item.datasetId}:${item.itemId}:${item.chapterId}:${index}`
-            : `${item.datasetId}:${item.date}:${item.page}:${index}`}
+            : `${item.datasetId}:${item.itemId || item.date}:${item.page}:${index}`}
           renderItem={({ item, index }) => isBookResult(item) ? (
             <BookResultRow
               item={item}
@@ -454,9 +468,9 @@ export function SearchScreen() {
                 else next.add(index);
                 return next;
               })}
-              onPress={() => navigation.navigate("Reader", {
-                publication: publicationOf(item.datasetId).id,
-                issueId: item.date.replaceAll("-", ""),
+              onOpenIssue={(publication, issueId) => navigation.navigate("Reader", {
+                publication,
+                issueId,
                 page: item.page || undefined,
                 searchQuery: submittedQuery,
                 searchTitle: searchResultTitle(item.title),

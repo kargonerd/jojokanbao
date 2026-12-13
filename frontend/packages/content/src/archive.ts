@@ -32,6 +32,21 @@ export const ARCHIVE_PUBLICATION_BY_ID = Object.fromEntries(
   ARCHIVE_PUBLICATIONS.map((publication) => [publication.id, publication]),
 ) as Record<ArchivePublicationName, ArchivePublicationSummary>;
 
+export function getArchiveSearchPublications(config?: string): ArchivePublicationSummary[] {
+  const ids = [...new Set(config?.split(",").map((id) => id.trim()))];
+  const publications = ids
+    .filter((id): id is ArchivePublicationName => Object.prototype.hasOwnProperty.call(ARCHIVE_PUBLICATION_BY_ID, id))
+    .map((id) => ARCHIVE_PUBLICATION_BY_ID[id]);
+  return publications.length ? publications : [ARCHIVE_PUBLICATION_BY_ID.rmrb];
+}
+
+export function archiveSearchScope(publications: readonly ArchivePublicationSummary[]) {
+  return {
+    datasetIds: publications.map((publication) => publication.id),
+    types: [...new Set(publications.map((publication) => publication.type))],
+  };
+}
+
 export function archiveWebIssueUrl(
   publication: ArchivePublicationName,
   issueId: string,
@@ -58,6 +73,13 @@ export function isArchiveIssueId(publication: ArchivePublicationName, issueId: s
   return ARCHIVE_PUBLICATION_BY_ID[publication].type === "newspaper"
     ? /^\d{8}$/.test(issueId)
     : /^\d{6}$/.test(issueId);
+}
+
+export function archiveMagazineIssueId(publication: ArchivePublicationName, itemId: string): string | undefined {
+  const prefix = `${publication}:`;
+  if (ARCHIVE_PUBLICATION_BY_ID[publication].type !== "magazine" || !itemId.startsWith(prefix)) return undefined;
+  const issueId = itemId.slice(prefix.length);
+  return isArchiveIssueId(publication, issueId) ? issueId : undefined;
 }
 
 export function dateToIssueId(date: Date): string {
