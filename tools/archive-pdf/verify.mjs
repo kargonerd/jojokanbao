@@ -139,7 +139,7 @@ async function readFileInput(input) {
 }
 
 async function fetchRange(url, begin, end) {
-  const response = await fetch(url, { headers: { Range: `bytes=${begin}-${end - 1}` } });
+  const response = await fetch(url, { headers: { Range: `bytes=${begin}-${end - 1}`, "User-Agent": "JOJO-Verify/1.0" } });
   const bytes = new Uint8Array(await response.arrayBuffer());
   return {
     bytes,
