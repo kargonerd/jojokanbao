@@ -71,6 +71,7 @@ describe("JOJO Web routes and Archive homepage", () => {
     const defaults: Array<[string, string]> = [
       ["/archive/rmrb", "/archive/rmrb/19760910"],
       ["/archive/ckxx", "/archive/ckxx/19760910"],
+      ["/archive/whb", "/archive/whb/19760910"],
       ["/archive/hq", "/archive/hq/196419"],
       ["/archive/rmhb", "/archive/rmhb/197292"],
       ["/archive/sjzs", "/archive/sjzs/196513"],

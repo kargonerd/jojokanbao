@@ -19,6 +19,19 @@ on:
         required: false
         default: false
         type: boolean
+      backfill_start:
+        description: "Backfill first date as YYYYMMDD (manual only, requires backfill_end)."
+        required: false
+        type: string
+      backfill_end:
+        description: "Backfill last date as YYYYMMDD (manual only, requires backfill_start)."
+        required: false
+        type: string
+      chunk_days:
+        description: "Days per backfill job."
+        required: false
+        default: "60"
+        type: string
       scheduled_at:
         description: Scheduled slot time supplied by Cloudflare
         required: false
@@ -38,7 +51,110 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  prepare-backfill:
+    if: ${{ inputs.backfill_start != '' || inputs.backfill_end != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.chunks.outputs.matrix }}
+    steps:
+      - name: Build date chunks
+        id: chunks
+        shell: bash
+        env:
+          START: ${{ inputs.backfill_start }}
+          END: ${{ inputs.backfill_end }}
+          CHUNK_DAYS: ${{ inputs.chunk_days }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          from datetime import date, timedelta
+          start_raw = os.environ["START"].strip()
+          end_raw = os.environ["END"].strip()
+          if not re.fullmatch(r"[0-9]{8}", start_raw) or not re.fullmatch(r"[0-9]{8}", end_raw):
+              raise SystemExit("backfill_start and backfill_end must be YYYYMMDD")
+          chunk_days = int(os.environ["CHUNK_DAYS"] or "60")
+          if not 1 <= chunk_days <= 180:
+              raise SystemExit("chunk_days must be between 1 and 180")
+          start = date.fromisoformat(f"{start_raw[:4]}-{start_raw[4:6]}-{start_raw[6:]}")
+          end = date.fromisoformat(f"{end_raw[:4]}-{end_raw[4:6]}-{end_raw[6:]}")
+          if start > end:
+              raise SystemExit("backfill_start must not be after backfill_end")
+          chunks = []
+          cursor = start
+          while cursor <= end:
+              chunk_end = min(cursor + timedelta(days=chunk_days - 1), end)
+              chunks.append({"start": cursor.strftime("%Y%m%d"), "end": chunk_end.strftime("%Y%m%d")})
+              cursor = chunk_end + timedelta(days=1)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write("matrix=" + json.dumps({"include": chunks}, separators=(",", ":")) + "\n")
+          print(f"{len(chunks)} backfill chunks")
+          PY
+
+  backfill-rmrb:
+    if: ${{ inputs.backfill_start != '' || inputs.backfill_end != '' }}
+    needs: prepare-backfill
+    runs-on: ubuntu-latest
+    environment: maintenance
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.prepare-backfill.outputs.matrix) }}
+    env:
+      B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+      B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
+      B2_BUCKET: ${{ secrets.B2_BUCKET || 'jojo-newspaper' }}
+      B2_REMOTE: jojo-b2
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      TENCENTCLOUD_SECRET_ID: ${{ secrets.COS_SECRET_ID }}
+      TENCENTCLOUD_SECRET_KEY: ${{ secrets.COS_SECRET_KEY }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Install system tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qpdf rclone
+
+      - name: Install Python dependencies
+        run: pip install -r tools/archive-pdf/requirements.txt
+
+      - name: Sync RMRB range
+        run: |
+          python tools/archive-pdf/sync_rmrb.py \
+            --start-date "${{ matrix.start }}" \
+            --date "${{ matrix.end }}" \
+            --force --continue-on-error
+
+      - name: Purge Delivery metadata and verify published Jox ranges
+        if: ${{ !cancelled() }}
+        run: |
+          report=".rmrb-sync-work/publication.json"
+          if [ ! -f "$report" ]; then exit 0; fi
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          import { spawnSync } from 'node:child_process';
+          const rows = JSON.parse(readFileSync('.rmrb-sync-work/publication.json', 'utf8')).filter(row => row.published);
+          const keys = [...new Set(rows.flatMap(row => [row.manifest, row.index]))];
+          if (keys.length) {
+            const result = spawnSync(process.execPath, ['tools/archive-pdf/purge-cache.mjs', ...keys.map(key => `https://blacknews.jojokanbao.cn/${key}`)], { stdio: 'inherit' });
+            if (result.status !== 0) process.exit(result.status || 1);
+          }
+          NODE
+          python tools/archive-pdf/verify_delivery.py "$report"
+
   sync-rmrb:
+    if: ${{ inputs.backfill_start == '' && inputs.backfill_end == '' }}
     runs-on: ubuntu-latest
     environment: maintenance
     timeout-minutes: 30

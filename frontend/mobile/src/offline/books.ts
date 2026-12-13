@@ -3,6 +3,7 @@ import { JoxClient, OfflineBookLibrary, offlineIdentityFromStoredSession, type O
 import { create } from "zustand";
 import { MOBILE_ACCOUNT_CONFIGURED, mobileAuthClient, useMobileAuthStore } from "../account/auth";
 import { mobileOfflineBookRepository } from "./repository";
+import { digestSha256Hex } from "./digest";
 
 const CONTENT_CDN = process.env.EXPO_PUBLIC_CONTENT_CDN_BASE?.trim() || "https://blacknews.jojokanbao.cn/";
 let persistedOwner: string | null = null;
@@ -34,10 +35,7 @@ export const mobileOfflineBooks = new OfflineBookLibrary({
   identity,
   librarySources: () => useMobileStore.getState().librarySources,
   downloadIdentity: authenticatedIdentity,
-  digest: async (bytes) => {
-    const Crypto = await import("expo-crypto");
-    return [...new Uint8Array(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, bytes.slice().buffer))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  },
+  digest: digestSha256Hex,
 });
 
 export const useMobileOfflineBooksStore = create<{ identityVersion: number; books: OfflineBookRecord[]; loading: boolean; error: string }>(() => ({ identityVersion: 0, books: [], loading: true, error: "" }));

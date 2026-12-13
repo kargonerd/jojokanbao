@@ -7,6 +7,7 @@ export interface ReadingBookshelfControls {
   busy: boolean;
   toggle: () => void;
   speechLauncherTarget?: HTMLElement | null;
+  bottomToolbar?: boolean;
   chromeHidden?: boolean;
   paperColor?: "white" | "ivory" | "dark";
   getSpeechPosition?: () => SpeechReadingPosition | null;

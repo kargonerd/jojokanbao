@@ -283,14 +283,22 @@ describe("EPUB import compatibility and integrity", () => {
     expect((await decodeEbookFile(fontOnly.file)).chapters).toHaveLength(1);
   });
 
-  it("removes printed contents links to intentionally excluded copyright chapters", async () => {
+  it("removes printed contents chapters and links to excluded copyright chapters", async () => {
     const { file, directory } = await fixture({ entries: [
       { id: "contents", file: "contents.xhtml", body: '<h1>目录</h1><p><a href="copyright.xhtml">版权信息</a></p><p><a href="chapter.xhtml">正文</a></p>' },
       { id: "copyright", file: "copyright.xhtml", body: '<h1>版权信息</h1><p>版权页内容</p>' },
-      { id: "chapter", file: "chapter.xhtml", body: '<h1>正文</h1><p>可阅读正文</p>' },
+      { id: "chapter", file: "chapter.xhtml", body: '<h1>正文</h1><p>可阅读正文<a href="copyright.xhtml">版权信息</a></p>' },
     ] });
     const output = path.join(directory, "build");
-    expect(await buildContentPipeline({ librarySource: "jojo", inputPaths: [file], outputDirectory: output })).toMatchObject({ acceptedFiles: 1, chapters: 2 });
+    const report = await buildContentPipeline({ librarySource: "jojo", inputPaths: [file], outputDirectory: output });
+    expect(report).toMatchObject({ acceptedFiles: 1, chapters: 1 });
+    const item = JSON.parse(gunzipSync(await readFile(path.join(output, report.itemsBuilt[0]!.canonicalObject))).toString("utf8")) as JojoCanonicalItem;
+    if (item.content.schema !== "jojo-content/book/1") throw new Error("expected a book content schema");
+    expect(item.content.chapters.map((chapter) => chapter.title)).toEqual(["正文"]);
+    expect(item.content.toc.map((node) => node.title)).toEqual(["正文"]);
+    const html = item.content.chapters.map((chapter) => chapter.body.value).join("\n");
+    expect(html).toContain("可阅读正文版权信息");
+    expect(html).not.toContain("<a ");
     expect((await validatePipelineOutput(output)).errors).toEqual([]);
   });
 

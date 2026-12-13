@@ -76,11 +76,15 @@ export function BookNavigationSheet({ tab, onTabChange, title, label, compact = 
     "--book-navigation-bottom": mobile ? `max(0px, calc(64px + env(safe-area-inset-bottom) - ${viewport.bottom}px))` : "0px",
   } as CSSProperties;
 
+  const resetOuterScroll = (event: { currentTarget: HTMLElement }) => {
+    if (event.currentTarget.scrollTop !== 0) event.currentTarget.scrollTop = 0;
+  };
+
   return <div className={`book-navigation-viewport ${mobile ? "book-navigation-viewport--mobile" : ""}`} style={viewportStyle}>
     <button type="button" aria-hidden="true" tabIndex={-1} onClick={onClose} className="book-navigation-backdrop" />
-    <div className={mobile ? "book-navigation-sheet-clip" : undefined} style={mobile ? undefined : { display: "contents" }}>
+    <div className={mobile ? "book-navigation-sheet-clip" : undefined} style={mobile ? undefined : { display: "contents" }} onScroll={mobile ? resetOuterScroll : undefined}>
     <aside ref={sheet} aria-label={label ?? (tab === "toc" ? "目录面板" : "全书搜索")} className={`book-navigation-sheet ${mobile ? "book-navigation-sheet--mobile" : "book-navigation-sheet--desktop"} ${compact ? "book-navigation-sheet--compact" : ""} ${panelClass}`} style={mobile ? { height: expanded ? "calc(100% - 48px)" : compact ? "auto" : "66%" } : undefined}>
-      <div className="book-navigation-content">
+      <div className="book-navigation-content" onScroll={mobile ? resetOuterScroll : undefined}>
       {mobile && <button type="button" aria-label="调整书内导航高度" aria-expanded={expanded} className="book-navigation-handle"
         onPointerDown={(event) => {
           if (event.button !== 0 || event.isPrimary === false) return;

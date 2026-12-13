@@ -5,6 +5,7 @@ declare global {
 
   interface DesktopUpdateState {
     supported: boolean;
+    kind?: 'native' | 'renderer';
     phase: DesktopUpdatePhase;
     currentVersion: string;
     availableVersion?: string;
@@ -23,9 +24,11 @@ declare global {
   interface JojoDesktopBridge {
     appName: string;
     platform?: NodeJS.Platform;
-    getAppInfo?: () => Promise<{ version: string; platform: string; arch: string }>;
+    getAppInfo?: () => Promise<{ version: string; rendererVersion?: string; platform: string; arch: string }>;
     setFeatureAvailability?: (features: { rag: boolean; times: boolean }) => void;
     onNavigate?: (callback: (path: string) => void) => () => void;
+    onCopyRequested?: (callback: () => void) => () => void;
+    writeClipboardText?: (text: string) => Promise<boolean>;
     onCloseChoiceRequested?: (callback: () => void) => () => void;
     respondToCloseChoice?: (choice: 'tray' | 'quit' | 'cancel') => void;
     search?: (payload: Record<string, unknown>) => Promise<DesktopSearchResponse>;
@@ -39,6 +42,7 @@ declare global {
       getState: () => Promise<DesktopUpdateState>;
       check: () => Promise<DesktopUpdateState>;
       install: () => Promise<void>;
+      markRendererHealthy?: () => Promise<unknown>;
       onState: (callback: (state: DesktopUpdateState) => void) => () => void;
     };
   }

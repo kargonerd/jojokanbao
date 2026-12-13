@@ -26,7 +26,7 @@ function olderThan(item: UserNotification, boundary: UserNotification): boolean 
 }
 
 export function useNotificationInbox() {
-  const { userId, unreadCount } = useUnreadNotifications();
+  const { initialized, userId, unreadCount } = useUnreadNotifications();
   const [items, setItems] = useState<UserNotification[]>([]);
   const [loading, setLoading] = useState(Boolean(userId));
   const [refreshing, setRefreshing] = useState(false);
@@ -209,5 +209,5 @@ export function useNotificationInbox() {
     });
   }
 
-  return { userId, unreadCount, items, loading, refreshing, busy, hasMore, error, loadMore, markPageRead, markOneRead };
+  return { initialized, userId, unreadCount, items, loading, refreshing, busy, hasMore, error, loadMore, markPageRead, markOneRead };
 }

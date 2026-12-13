@@ -308,8 +308,22 @@ function calendarFromIndex(
   return calendar && calendar.format === "adaptive-calendar/1" ? calendar : null;
 }
 
+function isNewspaperDataset(
+  publication: string,
+  entry: Pick<JojoCatalogEntry, "type">,
+  index: Pick<JojoDatasetIndex, "type">,
+): boolean {
+  if (entry.type === "newspaper" || index.type === "newspaper") return true;
+  if (entry.type !== undefined || index.type !== undefined) return false;
+  return publication in ARCHIVE_PUBLICATION_BY_ID
+    && ARCHIVE_PUBLICATION_BY_ID[publication as ArchivePublicationName].type === "newspaper";
+}
+
 /**
- * The PDF availability calendar of a date-driven Dataset (e.g. "rmrb"/"ckxx").
+ * The PDF availability calendar of a newspaper Dataset ("rmrb"/"ckxx"/"whb").
+ * Newspapers derive their items from itemPath instead of enumerating dates, so
+ * the dataset index publishes a jojo-periodical-availability adaptive calendar
+ * describing exactly which days have PDFs; date pickers should gate on it.
  */
 export async function loadArchivePdfCalendar(
   client: JoxClient,
@@ -317,7 +331,7 @@ export async function loadArchivePdfCalendar(
   signal?: AbortSignal,
 ): Promise<JojoAdaptiveCalendar | null> {
   const { entry, index } = await fetchArchiveDatasetIndex(client, publication, signal);
-  if (entry.type !== "newspaper" && index.type !== "newspaper") {
+  if (!isNewspaperDataset(publication, entry, index)) {
     throw new Error("该报刊不提供日期日历");
   }
   return calendarFromIndex(index, "pdf");
@@ -332,7 +346,7 @@ export async function loadArchiveTextCalendar(
   signal?: AbortSignal,
 ): Promise<JojoAdaptiveCalendar | null> {
   const { entry, index } = await fetchArchiveDatasetIndex(client, publication, signal);
-  if (entry.type !== "newspaper" && index.type !== "newspaper") {
+  if (!isNewspaperDataset(publication, entry, index)) {
     throw new Error("该报刊不提供日期日历");
   }
   return calendarFromIndex(index, "text");

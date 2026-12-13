@@ -74,6 +74,14 @@ export const STARTER_DATASET_CURATION: Readonly<Record<string, StarterDatasetCur
     tags: { types: ["报纸"], themes: ["国际外事"] },
     capabilities: { pdf: true, text: false, search: false, ai: false },
   },
+  whb: {
+    description: "创刊于1938年的综合性大型日报，历经抗战、解放战争与新中国成立后文化知识界与社会变迁，兼具历史厚度与报业文献价值。",
+    yearsLabel: "1938–1999",
+    yearRange: [1938, 1999],
+    sortWeight: 92,
+    tags: { types: ["报纸"], themes: ["时政新闻"] },
+    capabilities: { pdf: true, text: false, search: false, ai: false },
+  },
   hq: {
     description: "中国共产党中央委员会主办的政治理论半月刊与月刊（1958–1988），集中刊载重大理论文章、社论、经济建设政策研究与历史文献。",
     yearsLabel: "1958–1988",
@@ -238,14 +246,20 @@ export function applyStarterDatasetCuration<
 >(entry: T): T & StarterDatasetCuration {
   const starter = getStarterDatasetCuration(entry.datasetId);
   if (!starter) return entry;
+  const tags = mergeDatasetTags(entry.tags, starter.tags);
+  const yearsLabel = entry.yearsLabel ?? starter.yearsLabel;
+  const yearRange = entry.yearRange ?? starter.yearRange;
+  const description = entry.description ?? starter.description;
+  const sortWeight = entry.sortWeight ?? starter.sortWeight;
+  const capabilities = entry.capabilities ?? starter.capabilities;
   return {
     ...entry,
-    tags: mergeDatasetTags(entry.tags, starter.tags),
-    yearsLabel: entry.yearsLabel ?? starter.yearsLabel,
-    yearRange: entry.yearRange ?? starter.yearRange,
-    description: entry.description ?? starter.description,
-    sortWeight: entry.sortWeight ?? starter.sortWeight,
-    capabilities: entry.capabilities ?? starter.capabilities,
+    ...(tags ? { tags } : {}),
+    ...(yearsLabel !== undefined ? { yearsLabel } : {}),
+    ...(yearRange !== undefined ? { yearRange } : {}),
+    ...(description !== undefined ? { description } : {}),
+    ...(sortWeight !== undefined ? { sortWeight } : {}),
+    ...(capabilities !== undefined ? { capabilities } : {}),
   };
 }
 

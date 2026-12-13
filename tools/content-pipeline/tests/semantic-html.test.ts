@@ -3,6 +3,22 @@ import * as cheerio from "cheerio";
 import { convertWereadChapter } from "../src";
 
 describe("WeRead semantic HTML", () => {
+  it("strips printed paper page numbers from headings but keeps years and body text", () => {
+    const result = convertWereadChapter({
+      id: "chapter:page-numbers", sourceCid: "page-numbers", sourceFiles: [],
+      title: "关于读书的建议", order: 1, level: 1, contentType: "application/xhtml+xml",
+      content: `<html><body>
+        <h2>三 关于社会主义制度下的价值法则问题 (16)</h2>
+        <h2>实践论（1937）</h2>
+        <p>正文里的（16）不是标题，应保留。</p>
+      </body></html>`,
+    }, []);
+    const $ = cheerio.load(result.chapter.body.value);
+    expect($("h2").first().text()).toBe("三 关于社会主义制度下的价值法则问题");
+    expect($("h2").eq(1).text()).toBe("实践论（1937）");
+    expect($("p").first().text()).toBe("正文里的（16）不是标题，应保留。");
+  });
+
   it("keeps editorial stars on prose containing references instead of moving the prose into a note", () => {
     const result = convertWereadChapter({
       id: "chapter:star-prose", sourceCid: "star-prose", sourceFiles: [], title: "国内危机", order: 1, level: 1,

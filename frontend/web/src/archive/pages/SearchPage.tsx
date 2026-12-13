@@ -3,8 +3,10 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 import axios from "axios";
 import { analytics } from "@jojo/analytics";
 import {
+  ARCHIVE_EARLIEST_ISSUE_ID,
   ARCHIVE_PUBLICATION_BY_ID,
   CONTENT_SEARCH_API,
+  SEARCH_PERIOD_PRESETS,
   parseYearRangeLabel,
   searchResultQuote,
   searchResultTitle,
@@ -12,6 +14,7 @@ import {
   withSearchLocation,
   type ArchivePublicationName,
   type JojoDatasetType,
+  type SearchPeriodPreset,
 } from "@jojo/content";
 import { Button, Tag, Pagination, DateRangePicker, Select, type DateRangeValue } from "@jojo/ui";
 import { getDesktopSearchTransport } from "../../hostBridge";
@@ -87,17 +90,10 @@ const SORT_OPTIONS = [
   { value: "timeDesc", label: "时间降序" },
 ] as const;
 
-const DEFAULT_EARLIEST_DATE = "19460515";
-const SEARCH_PERIODS = [
+const PRE_ARCHIVE_PERIOD_PRESETS: readonly SearchPeriodPreset[] = [
   { value: "party-founding", label: "建党与早期", startDate: "19150101", endDate: "19270731" },
   { value: "agrarian-anti-japanese", label: "土地革命与抗战", startDate: "19270801", endDate: "19450902" },
-  { value: "new-democratic", label: "新民主主义革命", startDate: "19450903", endDate: "19490930" },
-  { value: "socialist-construction", label: "社会主义革命和建设", startDate: "19491001", endDate: "19781217" },
-  { value: "great-leap-forward", label: "大跃进", startDate: "19580101", endDate: "19601231" },
-  { value: "cultural-revolution", label: "“文革”十年", startDate: "19660516", endDate: "19761006" },
-  { value: "reform-opening", label: "改革开放新时期", startDate: "19781218", endDate: "20121107" },
-  { value: "new-era", label: "新时代", startDate: "20121108", endDate: "" },
-] as const;
+];
 
 const SEARCH_CONTENT_TYPES: readonly SearchContentTypeOption[] = [
   {
@@ -136,8 +132,8 @@ const FALLBACK_PERIODICAL_DATASETS: readonly SearchPeriodicalOption[] = [
 ];
 
 function periodicalStartDate(yearRange?: readonly [number, number | null], id?: string): string {
-  if (!yearRange || !Number.isFinite(yearRange[0])) return DEFAULT_EARLIEST_DATE;
-  if (id === "rmrb" && yearRange[0] === 1946) return DEFAULT_EARLIEST_DATE;
+  if (!yearRange || !Number.isFinite(yearRange[0])) return ARCHIVE_EARLIEST_ISSUE_ID;
+  if (id === "rmrb" && yearRange[0] === 1946) return ARCHIVE_EARLIEST_ISSUE_ID;
   return `${String(yearRange[0]).padStart(4, "0")}0101`;
 }
 
@@ -151,7 +147,7 @@ function resolveDateBounds(
     .map((entry) => periodicalStartDate(entry.yearRange, entry.id))
     .filter(Boolean)
     .sort();
-  const startDate = starts[0] ?? DEFAULT_EARLIEST_DATE;
+  const startDate = starts[0] ?? ARCHIVE_EARLIEST_ISSUE_ID;
   if (selectedPeriodical?.yearRange?.[1]) {
     const bound = `${String(selectedPeriodical.yearRange[1]).padStart(4, "0")}1231`;
     return { startDate, endDate: bound < latestGlobalDate ? bound : latestGlobalDate };
@@ -368,11 +364,14 @@ export function SearchPage({
     globalLatestDate,
   );
   const disableUnavailableDate = (date: string) => date < scopeEarliestDate || date > scopeLatestDate;
-  const scopedPeriodShortcuts = SEARCH_PERIODS
+  const scopedPeriodShortcuts = [...PRE_ARCHIVE_PERIOD_PRESETS, ...SEARCH_PERIOD_PRESETS]
     .map((period) => {
+      const effectiveStart = period.value === "new-democratic" && scopeEarliestDate < ARCHIVE_EARLIEST_ISSUE_ID
+        ? "19450903"
+        : period.startDate;
       const effectiveEnd = period.endDate || scopeLatestDate;
-      if (effectiveEnd < scopeEarliestDate || period.startDate > scopeLatestDate) return null;
-      const clampedStart = period.startDate < scopeEarliestDate ? scopeEarliestDate : period.startDate;
+      if (effectiveEnd < scopeEarliestDate || effectiveStart > scopeLatestDate) return null;
+      const clampedStart = effectiveStart < scopeEarliestDate ? scopeEarliestDate : effectiveStart;
       const clampedEnd = effectiveEnd > scopeLatestDate ? scopeLatestDate : effectiveEnd;
       if (clampedEnd < clampedStart) return null;
       return {

@@ -10,6 +10,12 @@ contextBridge.exposeInMainWorld('jojoDesktop', {
     ipcRenderer.on('jojo-desktop:navigate', listener);
     return () => ipcRenderer.removeListener('jojo-desktop:navigate', listener);
   },
+  onCopyRequested: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('jojo-desktop:copy', listener);
+    return () => ipcRenderer.removeListener('jojo-desktop:copy', listener);
+  },
+  writeClipboardText: (text) => ipcRenderer.invoke('jojo-desktop:clipboard-write', text),
   onCloseChoiceRequested: (callback) => {
     const listener = () => callback();
     ipcRenderer.on('jojo-desktop:request-close-choice', listener);
@@ -30,6 +36,7 @@ contextBridge.exposeInMainWorld('jojoDesktop', {
     getState: () => ipcRenderer.invoke('jojo-updater:state:get'),
     check: () => ipcRenderer.invoke('jojo-updater:check'),
     install: () => ipcRenderer.invoke('jojo-updater:install'),
+    markRendererHealthy: () => ipcRenderer.invoke('jojo-updater:renderer-healthy'),
     onState: (callback) => {
       const listener = (_event, state) => callback(state);
       ipcRenderer.on('jojo-updater:state', listener);

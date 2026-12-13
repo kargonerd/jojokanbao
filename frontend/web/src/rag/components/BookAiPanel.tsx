@@ -48,7 +48,18 @@ export function BookAiPanel({ bookTitle, datasetId, itemId, manifestObject, init
     cancelRef.current?.();
     if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
   }, []);
-  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [messages, streamContent, streamStatus]);
+  useEffect(() => {
+    const end = endRef.current;
+    if (!end) return;
+    end.scrollIntoView({ block: "end" });
+    let ancestor = end.parentElement;
+    while (ancestor && !ancestor.classList.contains("book-navigation-viewport")) {
+      if (ancestor.matches(".book-navigation-sheet, .book-navigation-content, .book-navigation-sheet-clip") && ancestor.scrollTop !== 0) {
+        ancestor.scrollTop = 0;
+      }
+      ancestor = ancestor.parentElement;
+    }
+  }, [messages, streamContent, streamStatus]);
 
   function runAsk(question: string, history: RagMessage[], nextMessages: RagMessage[]): void {
     setMessages(nextMessages);

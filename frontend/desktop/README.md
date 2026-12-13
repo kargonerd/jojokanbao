@@ -47,6 +47,11 @@ Window Controls Overlay 把最小化、最大化和关闭按钮融入同一栏�
 Web 与桌面端通过 `@jojo/pdf-viewer/vite` 共用 PDF.js 字体、CMap 与 WASM 打包清单。
 单击托盘图标可恢复窗口。
 
+桌面端支持双通道更新：
+
+- **原生底座更新**：Windows NSIS 与 Linux AppImage 通过 `electron/updater.js` 走 `electron-updater`；修改主进程、preload 或原生能力时发布 `desktop-v*` 新版安装包。
+- **前端 JS OTA 更新**：全平台通过 `electron/renderer-ota.js` 从 CDN 检查 Ed25519 签名的 `latest.json`（公钥固定为 `electron/ota-public-key.pem`），校验 `minShellVersion`、SHA-256 与路径安全后解压至 `userData/renderer-ota/bundles/`；若激活后的前端包连续两次未能通过 `jojo-updater:renderer-healthy` 健康回报或发生主框架加载/渲染进程崩溃，自动回滚到上一稳定包或内置 `dist/`；当原生客户端升级到更高版本时，会自动忽略并清理旧壳遗留的 OTA 缓存。
+
 打包版从 `file://` 运行，不能使用 Web 的同源 `/api/*`。桌面构建把馆藏 AI、时事随文解释交给
 `jojo-agent://reader`（转发到国际 Agent 统一入口 `/ask`、`/ask/times`），把语音与注册授权
 指向同协议下的 `/api/v1/*`（仍转发到 Reader）。主进程只允许 `/ask`、`/ask/times`、

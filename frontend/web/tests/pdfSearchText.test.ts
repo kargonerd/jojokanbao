@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { findPdfSearchRanges, paintPdfSearchRanges, selectPdfOutlineTitleRanges } from "../../packages/pdf-viewer/src/searchText";
+import { findPdfSearchRanges, paintPdfSearchRanges, pdfOutlineTitleCandidates, selectPdfOutlineTitleRanges } from "../../packages/pdf-viewer/src/searchText";
 
 function layer(...parts: string[]): HTMLElement {
   const root = document.createElement("div");
@@ -14,6 +14,12 @@ function layer(...parts: string[]): HTMLElement {
 afterEach(() => vi.restoreAllMocks());
 
 describe("PDF text location", () => {
+  it("strips a trailing column label before matching the printed headline", () => {
+    expect(pdfOutlineTitleCandidates("北京永定河故道沉船发掘始末（考古中国）"))
+      .toEqual(["北京永定河故道沉船发掘始末（考古中国）", "北京永定河故道沉船发掘始末"]);
+    expect(pdfOutlineTitleCandidates("标题（下）")).toEqual(["标题（下）", "标题"]);
+    expect(pdfOutlineTitleCandidates("普通标题")).toEqual(["普通标题"]);
+  });
   it("matches Chinese phrases across spans and whitespace with original offsets", () => {
     const root = layer("修建铁", "\n路通", "车。铁路运输。");
     const found = findPdfSearchRanges(root, "铁路");

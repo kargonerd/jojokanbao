@@ -1,6 +1,6 @@
 import { useLibraryVisibility } from "../lib/libraryVisibility";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { dailyQuote, getLatestRmrbAvailableDate, type ArchivePublicationName } from "@jojo/content";
+import { ARCHIVE_PUBLICATION_BY_ID, dailyQuote, getLatestRmrbAvailableDate, type ArchivePublicationName } from "@jojo/content";
 import { useNavigation, type NavigationProp } from "@react-navigation/native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
@@ -234,7 +234,7 @@ export function HomeScreen() {
                         void impactHaptic(hapticsEnabled);
                         navigation.navigate("Reader", {
                           publication: match.periodical.datasetId,
-                          ...(match.periodical.id === "rmrb" || match.periodical.id === "ckxx" || match.periodical.id === "hq" || match.periodical.id === "rmhb" || match.periodical.id === "sjzs"
+                          ...(match.periodical.id in ARCHIVE_PUBLICATION_BY_ID
                             ? {}
                             : { publicationTitle: match.periodical.title }),
                           issueId: match.periodical.datasetId === "rmrb"

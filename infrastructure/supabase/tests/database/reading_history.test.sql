@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select extensions.plan(13);
+select extensions.plan(15);
 set local session_replication_role = replica;
 insert into auth.users(id, email) values
  ('00000000-0000-4000-9000-000000008001', 'history-a@example.invalid'),
@@ -19,6 +19,11 @@ select extensions.is(public.sync_reading_history('00000000-0000-4000-9000-000000
  '[{"kind":"book","datasetId":"d","itemKey":"i","title":"书","subtitle":"章","progress":10,"updatedAt":30}]') #>> '{records,0,progress}', '10', 'a later intentional rewind is synced');
 select extensions.is(jsonb_array_length(public.sync_reading_history('00000000-0000-4000-9000-000000008001',
  '[{"kind":"periodical","publication":"rmrb","issueId":"19761009","title":"人民日报","subtitle":"","currentPage":4,"totalPages":6,"progress":0,"updatedAt":35}]')->'records'), 2, 'another device adds an issue without deleting books');
+select extensions.is(jsonb_array_length(public.sync_reading_history('00000000-0000-4000-9000-000000008001',
+ '[{"kind":"periodical","publication":"whb","issueId":"19760910","title":"文汇报","subtitle":"","currentPage":1,"totalPages":4,"progress":0,"updatedAt":36}]')->'records'), 3, 'newly added periodical dataset ids sync without a new allowlist migration');
+select extensions.throws_ok($$select public.sync_reading_history('00000000-0000-4000-9000-000000008001',
+ '[{"kind":"periodical","publication":"INVALID_PUB","issueId":"19760910","title":"非法","subtitle":"","currentPage":1,"totalPages":4,"progress":0,"updatedAt":37}]')$$,
+ '22023', 'Invalid reading record', 'malformed periodical dataset ids are rejected');
 select extensions.is(jsonb_array_length(public.sync_reading_history('00000000-0000-4000-9000-000000008001', '[]', 40)->'records'), 0, 'clear removes the account history');
 select extensions.is(jsonb_array_length(public.sync_reading_history('00000000-0000-4000-9000-000000008001',
  '[{"kind":"book","datasetId":"d","itemKey":"i","title":"书","subtitle":"章","progress":10,"updatedAt":30}]')->'records'), 0, 'clear tombstone prevents stale device resurrection');

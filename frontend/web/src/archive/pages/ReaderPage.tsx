@@ -1,7 +1,7 @@
 import { useParams, useNavigate, useSearchParams, useLocation } from "react-router-dom";
 import { type CSSProperties, useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useReadingAnalytics } from "../../analytics/useReadingAnalytics";
-import { fetchPdfDownloadBytes, findPdfOutlineLocation, resolvePdfOutlineDestination, PdfViewer, usePdfDocument, type PdfOutlineItem, type PdfOutlineLocation, type PdfSearchResult } from "@jojo/pdf-viewer";
+import { fetchPdfDownloadBytes, findPdfOutlineLocation, resolvePdfOutlineDestination, PdfViewer, usePdfDocument, type PdfOutlineHighlightTarget, type PdfOutlineItem, type PdfOutlineLocation, type PdfSearchResult } from "@jojo/pdf-viewer";
 import { formatArchiveIssueLabel, isAdaptiveCalendarDateAvailable, isValidIssueKey, type ArchiveIssueEntry } from "@jojo/content";
 import { EmptyState, DatePicker, Toolbar, YearPicker } from "@jojo/ui";
 import { isKnownPublicationName, resolvePublicationConfig } from "../publications";
@@ -317,6 +317,8 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [outlineState, setOutlineState] = useState<{ document: object; items: PdfOutlineItem[] } | null>(null);
   const [searchOutline, setSearchOutline] = useState<{ document: object; key: string; location: PdfOutlineLocation | null } | null>(null);
+  const [outlineJump, setOutlineJump] = useState<{ page: number | null } | null>(null);
+  const [outlineHighlight, setOutlineHighlight] = useState<PdfOutlineHighlightTarget | null>(null);
   const [renderedInitialPageKey, setRenderedInitialPageKey] = useState("");
   const [seqDropdownOpen, setSeqDropdownOpen] = useState(false);
   const [pickerGroup, setPickerGroup] = useState("");
@@ -336,6 +338,8 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
   const seqListboxRef = useRef<HTMLDivElement>(null);
   const shareResetTimer = useRef<number | null>(null);
   const alignedInitialPageRef = useRef<string | null>(null);
+  const renderedPagesRef = useRef(new Set<number>());
+  const outlineHighlightTokenRef = useRef(0);
 
   const calPdfAvailable = pickerKind === "date" && issueOptions.pdfCalendar && routeId
     ? isAdaptiveCalendarDateAvailable(issueOptions.pdfCalendar, routeId)
@@ -547,7 +551,15 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
     return () => window.cancelAnimationFrame(frame);
   }, [goToPage, initialPage, pdfDoc]);
 
+  useEffect(() => {
+    renderedPagesRef.current = new Set();
+    setOutlineJump(null);
+    setOutlineHighlight(null);
+  }, [pdfDoc]);
+
   const handleInitialPageRendered = useCallback((pageNumber: number) => {
+    renderedPagesRef.current.add(pageNumber);
+    setOutlineJump((current) => (current?.page === pageNumber ? null : current));
     const alignmentKey = `${pdfUrl}#${initialPage}`;
     if (pageNumber !== initialPage) return;
 
@@ -560,9 +572,22 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
   }, [goToPage, initialPage, pdfUrl, outlinePosition]);
 
   const handleInitialPageError = useCallback((pageNumber: number) => {
+    setOutlineJump((current) => (current?.page === pageNumber ? null : current));
     if (pageNumber === initialPage) setRenderedInitialPageKey(`${pdfUrl}#${initialPage}`);
     if (searchActive && pageNumber === searchPage) setSearchResult({ status: "unavailable", matches: 0 });
   }, [initialPage, pdfUrl, searchActive, searchPage]);
+
+  useEffect(() => {
+    if (!outlineJump) return;
+    const timer = window.setTimeout(() => setOutlineJump(null), 15_000);
+    return () => window.clearTimeout(timer);
+  }, [outlineJump]);
+
+  useEffect(() => {
+    if (!outlineHighlight) return;
+    const timer = window.setTimeout(() => setOutlineHighlight(null), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [outlineHighlight]);
 
   // ─── Navigation handlers ───
   const handleSeqChange = (newSeq: number) => {
@@ -581,9 +606,28 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
 
   const handleOutlineSelect = async (item: PdfOutlineItem) => {
     if (!pdfDoc || item.dest === null) return;
-    const location = await resolvePdfOutlineDestination(pdfDoc, item.dest);
-    if (!location) return;
     setOutlineOpen(false);
+    setOutlineJump({ page: null });
+    const location = await resolvePdfOutlineDestination(pdfDoc, item.dest);
+    if (!location) {
+      setOutlineJump(null);
+      return;
+    }
+    const pageState = document.querySelector<HTMLElement>(`#page-${location.page}`)?.getAttribute("data-page-state");
+    if (pageState === "loaded" && renderedPagesRef.current.has(location.page)) {
+      setOutlineJump(null);
+    } else {
+      setOutlineJump({ page: location.page });
+    }
+    if (location.position) {
+      outlineHighlightTokenRef.current += 1;
+      setOutlineHighlight({
+        page: location.page, title: item.title,
+        outline: location.position, token: outlineHighlightTokenRef.current,
+      });
+    } else {
+      setOutlineHighlight(null);
+    }
     setCurrentPage(location.page);
     setJumpToPageNum(location.page);
     goToPage(location.page, location.position?.top ?? 0);
@@ -1191,6 +1235,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
             enableTextLayer={config.enableTextLayer ?? true}
             suppressPageLoading={showInitialLoading}
             searchTarget={searchActive && outlineSearchReady ? { page: searchPage, query: "", quote: searchText, ...(outlinePosition ? { outline: outlinePosition } : {}) } : undefined}
+            highlightTarget={!searchActive ? outlineHighlight ?? undefined : undefined}
             onSearchResult={setSearchResult}
           />
         )}
@@ -1209,6 +1254,20 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
           />
         )}
       </div>
+
+      {outlineJump ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-paper/80 px-6"
+          role="status"
+          aria-live="polite"
+          data-outline-jump-loading
+        >
+          <div className="flex items-center gap-2.5 border border-rule bg-paper px-4 py-3">
+            <span className="h-4 w-4 animate-spin rounded-full border-2 border-red border-t-transparent motion-reduce:animate-none" aria-hidden="true" />
+            <span className="text-sm text-ink">{outlineJump.page === null ? "正在定位…" : `正在加载第 ${outlineJump.page} 页`}</span>
+          </div>
+        </div>
+      ) : null}
 
       {/* Back to top */}
       {showBackTop && (

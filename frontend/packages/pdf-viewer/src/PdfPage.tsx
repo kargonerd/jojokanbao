@@ -2,7 +2,7 @@ import { useRef, useEffect, useState } from "react";
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import { TextLayer } from "pdfjs-dist/legacy/build/pdf.mjs";
 import "./textLayer.css";
-import { findPdfSearchRanges, paintPdfSearchRanges, selectPdfOutlineTitleRanges, type PdfSearchTarget, type PdfSearchResult } from "./searchText";
+import { findPdfSearchRanges, paintPdfSearchRanges, pdfOutlineTitleCandidates, selectPdfOutlineTitleRanges, type PdfOutlineHighlightTarget, type PdfSearchTarget, type PdfSearchResult } from "./searchText";
 import { bindPdfTextLayerSelection } from "./textLayerSelection";
 import { bindPageImageContextMenu } from "./pageImageContextMenu";
 
@@ -37,6 +37,7 @@ interface PdfPageProps {
   enableTextLayer?: boolean;
   showLoading?: boolean;
   searchTarget?: PdfSearchTarget;
+  highlightTarget?: PdfOutlineHighlightTarget;
   onSearchResult?: (result: PdfSearchResult, active: HTMLElement | null) => void;
   className?: string;
   onRendered?: (pageNumber: number) => void;
@@ -200,6 +201,7 @@ export function PdfPage({
   enableTextLayer = true,
   showLoading = true,
   searchTarget,
+  highlightTarget,
   onSearchResult,
   className = "",
   onRendered,
@@ -408,7 +410,8 @@ export function PdfPage({
       textLayerTask.current = null;
       textLayerSelectionCleanup.current?.();
       textLayerSelectionCleanup.current = null;
-      textLayerContainer?.replaceChildren();
+      // replaceChildren 需要 Chrome 86；用 textContent 清空以兼容更旧的 Android WebView。
+      if (textLayerContainer) textLayerContainer.textContent = "";
       return;
     }
 
@@ -426,7 +429,7 @@ export function PdfPage({
         textLayerTask.current?.cancel();
         textLayerSelectionCleanup.current?.();
         textLayerSelectionCleanup.current = null;
-        textLayerContainer.replaceChildren();
+        textLayerContainer.textContent = "";
         // PDF.js positions spans as percentages but sizes their fonts and layer
         // dimensions through these page-level variables. Without the viewport
         // scale, selectable text collapses into the wrong columns even though
@@ -453,7 +456,7 @@ export function PdfPage({
         setTextLayerVersion((version) => version + 1);
       } catch (error) {
         if (disposed || (error as { name?: string })?.name === "AbortException") return;
-        textLayerContainer.replaceChildren();
+        textLayerContainer.textContent = "";
         if (searchTarget) callbacksRef.current.onSearchResult?.({ status: "unavailable", matches: 0 }, null);
       }
     };
@@ -465,7 +468,7 @@ export function PdfPage({
       textLayerTask.current = null;
       textLayerSelectionCleanup.current?.();
       textLayerSelectionCleanup.current = null;
-      textLayerContainer.replaceChildren();
+      textLayerContainer.textContent = "";
       textLayerContainer.style.removeProperty("--total-scale-factor");
       textLayerContainer.style.removeProperty("--scale-round-x");
       textLayerContainer.style.removeProperty("--scale-round-y");
@@ -485,6 +488,24 @@ export function PdfPage({
     if (!searchTarget.outline) callbacksRef.current.onSearchResult?.(found.result, active);
     return cleanup;
   }, [textLayerVersion, enableTextLayer, layoutZoom, searchTarget?.query, searchTarget?.quote, searchTarget?.activeIndex, searchTarget?.focusToken, searchTarget?.outline?.top, searchTarget?.outline?.left, searchTarget?.outline?.right, searchTarget?.outline?.bottom]);
+
+  useEffect(() => {
+    const layer = textLayerRef.current;
+    const container = containerRef.current;
+    if (!highlightTarget || !layer || !container || !textLayerVersion || !enableTextLayer) return;
+    let found = { ranges: [] as Range[] };
+    for (const candidate of pdfOutlineTitleCandidates(highlightTarget.title)) {
+      found = findPdfSearchRanges(layer, "", candidate);
+      if (found.ranges.length) break;
+    }
+    const precise = selectPdfOutlineTitleRanges(container, found.ranges, highlightTarget.outline, layer);
+    // Image-map bookmark boxes frame the article body, so a vertical headline can
+    // sit outside the box. Fall back only when the title occurs exactly once.
+    const ranges = precise.length ? precise : found.ranges.length === 1 ? found.ranges : [];
+    if (!ranges.length) return;
+    const { cleanup } = paintPdfSearchRanges(container, ranges, 0);
+    return cleanup;
+  }, [textLayerVersion, enableTextLayer, layoutZoom, highlightTarget?.title, highlightTarget?.token, highlightTarget?.outline?.top, highlightTarget?.outline?.left, highlightTarget?.outline?.right, highlightTarget?.outline?.bottom]);
 
   return (
     <div ref={containerRef} id={id} data-pdf-page-content className={`relative h-full overflow-hidden ${className}`}>

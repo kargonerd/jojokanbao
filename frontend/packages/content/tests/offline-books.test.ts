@@ -90,6 +90,22 @@ describe("managed offline books", () => {
     expect(offlineIdentityFromStoredSession(current, "invalid", true)).toEqual(current);
   });
 
+  it("never moves the reported progress backwards while reserved assets are resolved", async () => {
+    const setup = fixture();
+    const unused = { ...setup.json("books/one/unused.jox", { unused: true }), id: "unused", role: "figure", type: "image", mediaType: "image/png" };
+    setup.json("books/one/manifest.jox", { ...setup.manifest, assets: [...setup.manifest.assets, unused] });
+    const ratios: number[] = [];
+    const repository: OfflineBookRepository = {
+      ...setup.options.repository,
+      put: async (book) => { if (book.status === "downloading") ratios.push(book.completed / book.total); await setup.options.repository.put(book); },
+    };
+    const library = new OfflineBookLibrary({ ...setup.options, repository });
+    await library.download(request);
+    expect(ratios.length).toBeGreaterThan(3);
+    expect(ratios.every((ratio, index) => index === 0 || ratio >= (ratios[index - 1] ?? 0))).toBe(true);
+    expect(await library.find("books", "one")).toMatchObject({ status: "ready", completed: 8, total: 8 });
+  });
+
   it("persists the complete book and opens after a fresh offline restart, including omitted assetRefs and search", async () => {
     const setup = fixture();
     await setup.library.download(request);

@@ -1,6 +1,7 @@
 import { useLibraryVisibility } from "../lib/libraryVisibility";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import {
+  ARCHIVE_PUBLICATION_BY_ID,
   ARCHIVE_PUBLICATIONS,
   JOJO_PERIOD_DEFINITIONS,
   JOJO_THEME_TAGS,
@@ -124,7 +125,7 @@ export function LibraryScreen() {
     ))?.currentPage;
     navigation.navigate("Reader", {
       publication: publication.id,
-      ...(publication.id === "rmrb" || publication.id === "ckxx" || publication.id === "hq" || publication.id === "rmhb" || publication.id === "sjzs"
+      ...(publication.id in ARCHIVE_PUBLICATION_BY_ID
         ? {}
         : { publicationTitle: publication.title }),
       issueId,

@@ -204,4 +204,34 @@ describe('preload bridge', () => {
     expect(mainSource).toContain("ipcMain.handle('jojo-settings:launch-at-login:save'");
     expect(mainSource).toContain('app.setLoginItemSettings({ openAtLogin: value })');
   });
+
+  it('forwards copy menu actions and clipboard writes for custom reader selections', () => {
+    const preloadSource = readFileSync(new URL('../../electron/preload.cjs', import.meta.url), 'utf8');
+    const mainSource = readFileSync(new URL('../../electron/main.js', import.meta.url), 'utf8');
+    const localRequire = () => ({
+      contextBridge: { exposeInMainWorld },
+      ipcRenderer: { invoke, on, removeListener, send },
+    });
+    const module = { exports: {} };
+    new Function('require', 'module', 'exports', preloadSource)(localRequire, module, module.exports);
+    const bridge = exposeInMainWorld.mock.calls[0]?.[1] as {
+      onCopyRequested: (callback: () => void) => () => void;
+      writeClipboardText: (text: string) => Promise<boolean>;
+    };
+
+    const callback = vi.fn();
+    const unsubscribe = bridge.onCopyRequested(callback);
+    const listener = on.mock.calls.find(([channel]) => channel === 'jojo-desktop:copy')?.[1];
+    listener?.({});
+    expect(callback).toHaveBeenCalledOnce();
+    unsubscribe();
+    expect(removeListener).toHaveBeenCalledWith('jojo-desktop:copy', listener);
+
+    bridge.writeClipboardText('复制选区');
+    expect(invoke).toHaveBeenCalledWith('jojo-desktop:clipboard-write', '复制选区');
+
+    expect(mainSource).toContain("focused.send('jojo-desktop:copy')");
+    expect(mainSource).toContain("ipcMain.handle('jojo-desktop:clipboard-write'");
+    expect(mainSource).toContain('clipboard.writeText(text)');
+  });
 });

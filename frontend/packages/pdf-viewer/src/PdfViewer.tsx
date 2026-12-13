@@ -10,7 +10,7 @@ import {
 } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { PdfPage } from "./PdfPage";
-import type { PdfSearchTarget, PdfSearchResult } from "./searchText";
+import type { PdfOutlineHighlightTarget, PdfSearchTarget, PdfSearchResult } from "./searchText";
 
 interface PdfViewerProps {
   document: PDFDocumentProxy;
@@ -29,6 +29,7 @@ interface PdfViewerProps {
   enableTextLayer?: boolean;
   suppressPageLoading?: boolean;
   searchTarget?: PdfSearchTarget;
+  highlightTarget?: PdfOutlineHighlightTarget;
   onSearchResult?: (result: PdfSearchResult) => void;
 }
 
@@ -133,6 +134,7 @@ export function PdfViewer({
   enableTextLayer = true,
   suppressPageLoading = false,
   searchTarget,
+  highlightTarget,
   onSearchResult,
 }: PdfViewerProps) {
   const normalizedInitialPage = clampPage(initialPage, document.numPages);
@@ -695,10 +697,11 @@ export function PdfViewer({
                 quality={quality}
                 renderZoom={pageNumber === currentPageRef.current ? renderZoom : 1}
                 layoutZoom={effectiveZoom}
-                enableTextLayer={pageNumber === searchTarget?.page || (textLayerEnabled && (
+                enableTextLayer={pageNumber === searchTarget?.page || pageNumber === highlightTarget?.page || (textLayerEnabled && (
                   !constrainedResidency || pageNumber === activeTextLayerPage
                 ))}
                 searchTarget={pageNumber === searchTarget?.page ? searchTarget : undefined}
+                highlightTarget={pageNumber === highlightTarget?.page ? highlightTarget : undefined}
                 onSearchResult={handleSearchResult}
                 showLoading={!suppressPageLoading}
                 onPageMetrics={handlePageMetrics}

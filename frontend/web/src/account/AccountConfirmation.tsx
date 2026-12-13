@@ -103,7 +103,7 @@ export default function AccountConfirmation() {
           </strong>
           <p className="mb-0 mt-3 text-xs font-bold leading-6 text-muted">
             {hasDisplayName
-              ? "代号取自全球动植物名称，登录后可在个人账号中再次查看。"
+              ? "代号取自自然风物与文化意象，登录后可在个人账号中再次查看。"
               : readerCodeError
                 ? "暂时无法读取代号，请检查网络后重试。"
                 : "邮箱已经验证，但代号尚未完成分配，请稍后重新读取。"}

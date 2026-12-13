@@ -51,6 +51,30 @@
         "defaultItemKey": "19760910"
       }
     },
+    "whb": {
+      "type": "newspaper",
+      "title": "文汇报",
+      "publisher": "文汇报社",
+      "yearsLabel": "1938 — 1999",
+      "yearRange": [1938, 1999],
+      "sortWeight": 92,
+      "description": "创刊于 1938 年的综合性大型日报，涵盖抗战、解放战争与新中国时期文化知识界及社会报道。",
+      "tags": {
+        "types": ["报纸"],
+        "themes": ["时政新闻"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": false,
+        "ebook": false,
+        "search": false,
+        "ai": false
+      },
+      "periodical": {
+        "issueScheme": "calendar-date",
+        "defaultItemKey": "19760910"
+      }
+    },
     "hq": {
       "type": "magazine",
       "title": "红旗",

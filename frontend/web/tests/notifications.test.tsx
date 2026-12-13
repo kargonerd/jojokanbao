@@ -81,6 +81,21 @@ describe("generic notifications", () => {
     expect(useNotificationStore.getState().unreadCount).toBe(0);
   });
 
+  it("waits for session initialization before showing the signed-out prompt", async () => {
+    useAccountSessionStore.setState({ initialized: false, userId: null, displayName: null });
+    const view = render(<MemoryRouter><NotificationsPage /></MemoryRouter>);
+
+    expect(screen.getByText("正在恢复账号")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "登录后查看通知" })).toBeNull();
+    expect(api.loadNotifications).not.toHaveBeenCalled();
+
+    useAccountSessionStore.setState({ initialized: true, userId: "reader-1", displayName: "收件人" });
+    view.rerender(<MemoryRouter><NotificationsPage /></MemoryRouter>);
+
+    expect(await screen.findByRole("heading", { name: "信箱" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "登录后查看通知" })).toBeNull();
+  });
+
   it("does not load a signed-out inbox", () => {
     useAccountSessionStore.setState({ initialized: true, userId: null, displayName: null });
     render(<MemoryRouter><NotificationsPage /></MemoryRouter>);

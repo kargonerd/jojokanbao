@@ -18,6 +18,10 @@ interface SearchArchiveOptions {
   keyword: string;
   page?: number;
   size?: number;
+  // Inclusive bounds as `YYYY-MM-DD`, the format the unified endpoint expects.
+  // Both must be present or both omitted.
+  startDate?: string;
+  endDate?: string;
   signal?: AbortSignal;
 }
 
@@ -32,6 +36,8 @@ export async function searchArchive({
   keyword,
   page = 1,
   size = 10,
+  startDate,
+  endDate,
   signal,
 }: SearchArchiveOptions): Promise<ArchiveSearchResponse> {
   const response = await fetch(CONTENT_SEARCH_API, {
@@ -42,6 +48,7 @@ export async function searchArchive({
       page,
       size,
       types: ["newspaper", "magazine"],
+      ...(startDate && endDate ? { startDate, endDate } : {}),
     }),
     signal,
   });

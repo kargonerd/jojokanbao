@@ -599,4 +599,30 @@ describe("reader speech", () => {
     expect(document.querySelector(".speech-mini__ambience")).toBeNull();
     expect(screen.getByRole("button", { name: "取消加载" })).toBeTruthy();
   });
+
+  it("marks launcher, mini player, and body when reader uses a bottom touch toolbar", async () => {
+    const controls = { available: false, added: false, busy: false, toggle: () => undefined, bottomToolbar: true };
+    const { unmount } = render(
+      <ReadingBookshelfContext.Provider value={controls}>
+        <SpeechPlayer contentId="tablet-speech" segments={["测试正文"]} label="听本章" />
+      </ReadingBookshelfContext.Provider>,
+    );
+
+    const launcher = screen.getByRole("button", { name: "打开听本章播放器" });
+    expect(launcher.closest(".speech-player")?.classList.contains("is-above-toolbar")).toBe(true);
+
+    fireEvent.click(launcher);
+    await waitFor(() => expect(AudioMock.instances[0]?.play).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "收起听读播放器" }));
+
+    const mini = screen.getByRole("region", { name: "迷你听读播放器" });
+    expect(mini.classList.contains("is-reader")).toBe(true);
+    expect(mini.classList.contains("is-above-toolbar")).toBe(true);
+    expect(document.body.dataset.speechMini).toBe("reader");
+    expect(document.body.dataset.speechReaderTouch).toBe("true");
+
+    unmount();
+    expect(document.body.dataset.speechMini).toBeUndefined();
+    expect(document.body.dataset.speechReaderTouch).toBeUndefined();
+  });
 });

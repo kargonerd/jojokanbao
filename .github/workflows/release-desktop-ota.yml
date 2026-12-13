@@ -1,0 +1,189 @@
+name: Release · Desktop JS OTA
+
+on:
+  workflow_dispatch:
+    inputs:
+      message:
+        description: Release notes for this renderer OTA update
+        required: true
+        type: string
+      min_shell_version:
+        description: Minimum compatible desktop shell SemVer (defaults to frontend/desktop/package.json version)
+        required: false
+        type: string
+      rollout_percentage:
+        description: Rollout percentage for eligible desktop installs
+        required: true
+        default: "100"
+        type: choice
+        options:
+          - "10"
+          - "25"
+          - "50"
+          - "100"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-renderer-ota
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish renderer OTA
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
+      B2_BUCKET: ${{ secrets.B2_BUCKET }}
+      B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+      DESKTOP_OTA_SIGNING_KEY: ${{ secrets.DESKTOP_OTA_SIGNING_KEY }}
+      JOJO_RELEASE_CDN_BASE: ${{ vars.DOWNLOAD_CDN_BASE || 'https://blacknews.jojokanbao.cn' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22.19.0
+          cache: pnpm
+
+      - name: Validate configuration and signing key
+        id: meta
+        env:
+          INPUT_MIN_SHELL: ${{ inputs.min_shell_version }}
+          INPUT_MESSAGE: ${{ inputs.message }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$VITE_SUPABASE_URL"
+          test -n "$VITE_SUPABASE_PUBLISHABLE_KEY"
+          test -n "$B2_KEY_ID"
+          test -n "$B2_APPLICATION_KEY"
+          test -n "$B2_BUCKET"
+          test -n "$DESKTOP_OTA_SIGNING_KEY"
+          test -n "$INPUT_MESSAGE"
+          test -s frontend/desktop/electron/ota-public-key.pem
+
+          version="$(node -p "require('./frontend/desktop/package.json').version")"
+          if [[ "$version" == *-* ]]; then
+            echo "Prerelease versions are not supported for desktop OTA." >&2
+            exit 1
+          fi
+          min_shell="${INPUT_MIN_SHELL:-$version}"
+          revision="${{ github.run_number }}"
+          bundle_name="jojo-desktop-renderer-${version}-r${revision}.tar.gz"
+          base_url="${JOJO_RELEASE_CDN_BASE%/}"
+          bundle_url="${base_url}/releases/desktop/stable/renderer-ota/bundles/${bundle_name}"
+          if [[ "$bundle_url" != https://* ]]; then
+            echo "OTA bundle URL must use HTTPS: $bundle_url" >&2
+            exit 1
+          fi
+
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'min_shell=%s\n' "$min_shell" >> "$GITHUB_OUTPUT"
+          printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
+          printf 'bundle_name=%s\n' "$bundle_name" >> "$GITHUB_OUTPUT"
+          printf 'bundle_url=%s\n' "$bundle_url" >> "$GITHUB_OUTPUT"
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Verify desktop renderer and release tooling
+        run: |
+          pnpm --filter @jojo/release-tools test
+          pnpm turbo run typecheck test --filter=@jojo/desktop
+
+      - name: Build desktop renderer
+        env:
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_POSTHOG_TOKEN: ${{ vars.POSTHOG_PROJECT_TOKEN }}
+          VITE_POSTHOG_HOST: ${{ vars.POSTHOG_API_HOST }}
+        run: pnpm --filter @jojo/desktop build
+
+      - name: Pack and sign renderer OTA bundle
+        env:
+          OTA_NOTES: ${{ inputs.message }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/desktop-ota"
+          node tools/release/desktop-ota.mjs pack \
+            --input frontend/desktop/dist \
+            --output "$RUNNER_TEMP/desktop-ota/${{ steps.meta.outputs.bundle_name }}" \
+            --manifest "$RUNNER_TEMP/desktop-ota/latest.json" \
+            --version "${{ steps.meta.outputs.version }}" \
+            --revision "${{ steps.meta.outputs.revision }}" \
+            --min-shell-version "${{ steps.meta.outputs.min_shell }}" \
+            --bundle-url "${{ steps.meta.outputs.bundle_url }}" \
+            --rollout "${{ inputs.rollout_percentage }}" \
+            --notes "$OTA_NOTES" \
+            --public-key frontend/desktop/electron/ota-public-key.pem
+
+          node tools/release/desktop-ota.mjs verify \
+            --manifest "$RUNNER_TEMP/desktop-ota/latest.json" \
+            --public-key frontend/desktop/electron/ota-public-key.pem \
+            --bundle "$RUNNER_TEMP/desktop-ota/${{ steps.meta.outputs.bundle_name }}"
+
+      - name: Publish immutable OTA bundle to B2 and verify CDN
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rclone
+          rclone config create jojo-b2 b2 account "$B2_KEY_ID" key "$B2_APPLICATION_KEY" --non-interactive
+
+          local_bundle="$RUNNER_TEMP/desktop-ota/${{ steps.meta.outputs.bundle_name }}"
+          remote_bundle="jojo-b2:$B2_BUCKET/releases/desktop/stable/renderer-ota/bundles/${{ steps.meta.outputs.bundle_name }}"
+          rclone copyto "$local_bundle" "$remote_bundle" --immutable --checksum \
+            --header-upload "Cache-Control: public, max-age=31536000, immutable"
+
+          downloaded="$RUNNER_TEMP/desktop-ota/downloaded.tar.gz"
+          curl --http1.1 --fail --location --retry 5 --retry-all-errors --connect-timeout 30 --max-time 300 \
+            --output "$downloaded" "${{ steps.meta.outputs.bundle_url }}?release=$GITHUB_SHA"
+          node tools/release/desktop-ota.mjs verify \
+            --manifest "$RUNNER_TEMP/desktop-ota/latest.json" \
+            --public-key frontend/desktop/electron/ota-public-key.pem \
+            --bundle "$downloaded"
+
+      - name: Publish signed OTA manifest pointer and verify CDN
+        env:
+          TENCENTCLOUD_SECRET_ID: ${{ secrets.COS_SECRET_ID }}
+          TENCENTCLOUD_SECRET_KEY: ${{ secrets.COS_SECRET_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rclone copyto "$RUNNER_TEMP/desktop-ota/latest.json" \
+            "jojo-b2:$B2_BUCKET/releases/desktop/stable/renderer-ota/latest.json" \
+            --header-upload "Cache-Control: no-cache, max-age=60"
+
+          manifest_url="${JOJO_RELEASE_CDN_BASE%/}/releases/desktop/stable/renderer-ota/latest.json"
+          if [[ -n "$TENCENTCLOUD_SECRET_ID" && -n "$TENCENTCLOUD_SECRET_KEY" ]]; then
+            node tools/archive-pdf/purge-cache.mjs "$manifest_url"
+          fi
+
+          for attempt in $(seq 1 12); do
+            if curl --fail --silent --show-error -H "Cache-Control: no-cache" "${manifest_url}?release=${GITHUB_SHA}_${attempt}" -o "$RUNNER_TEMP/desktop-ota/cdn-latest.json"; then
+              if node tools/release/desktop-ota.mjs verify \
+                --manifest "$RUNNER_TEMP/desktop-ota/cdn-latest.json" \
+                --public-key frontend/desktop/electron/ota-public-key.pem \
+                --expected-version "${{ steps.meta.outputs.version }}" \
+                --expected-revision "${{ steps.meta.outputs.revision }}"; then
+                break
+              fi
+            fi
+            test "$attempt" -lt 12
+            sleep 10
+          done
+
+          {
+            echo "### Desktop JS OTA published"
+            echo "- Bundle: \`${{ steps.meta.outputs.version }}+${{ steps.meta.outputs.revision }}\`"
+            echo "- Min shell version: \`${{ steps.meta.outputs.min_shell }}\`"
+            echo "- Rollout: \`${{ inputs.rollout_percentage }}%\`"
+            echo "- Manifest: $manifest_url"
+          } >> "$GITHUB_STEP_SUMMARY"

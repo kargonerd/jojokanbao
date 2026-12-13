@@ -223,7 +223,9 @@ export class OfflineBookLibrary {
       record = {
         ...snapshot, id, scope, baseUrl: this.client.baseUrl.href,
         generation: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        status: "downloading", completed: 0, total: 3 + manifest.content.chapters.length + (manifest.search ? 1 : 0), bytes: 0, updatedAt: Date.now(),
+        // Referenced assets are only known after the chapters are read, so reserve the whole asset
+        // list up front: the total must never grow or the reported progress would move backwards.
+        status: "downloading", completed: 0, total: 3 + manifest.content.chapters.length + (manifest.search ? 1 : 0) + manifest.assets.length, bytes: 0, updatedAt: Date.now(),
       };
       // A retry replaces partial files, while a completed package is left intact.
       const previous = await this.find(entry.datasetId, item.itemKey);
@@ -257,7 +259,6 @@ export class OfflineBookLibrary {
         if (!asset) throw new Error(`书籍资源缺失：${id}`);
         if (asset.posterAssetId) assetIds.add(asset.posterAssetId);
       }
-      record.total += assetIds.size;
       await saveProgress();
       for (const id of assetIds) {
         const asset = assets.get(id)!;
@@ -274,7 +275,10 @@ export class OfflineBookLibrary {
         if (search.itemId !== manifest.itemId) throw new Error("书内搜索文件与书籍不匹配");
       }
       assertActive();
-      if (record.completed !== record.total) throw new Error("离线文件未全部保存，请重试");
+      const expected = 3 + manifest.content.chapters.length + (manifest.search ? 1 : 0) + assetIds.size;
+      if (record.completed !== expected) throw new Error("离线文件未全部保存，请重试");
+      // Unreferenced manifest assets are never downloaded, so settle the total before completing.
+      record.total = record.completed;
       record.status = "ready";
       await saveProgress();
     } catch (reason) {

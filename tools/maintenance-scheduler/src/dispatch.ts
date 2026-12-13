@@ -52,6 +52,20 @@ interface WorkflowRun {
   display_title?: string;
 }
 
+// A GitHub Actions incident can leave workflow_dispatch runs queued without ever
+// creating a job. Such orphaned records cannot start or be cancelled, so treating
+// them as active would suppress every later slot indefinitely. Queued runs older
+// than this window are ignored; workflows keep their concurrency group, so even a
+// wrongly ignored backlog run can never execute concurrently with a new one.
+const STALE_QUEUED_RUN_MS = 2 * 60 * 60_000;
+
+function isActiveRun(run: WorkflowRun, observedAtMs: number): boolean {
+  if (run.status === "completed") return false;
+  if (run.status !== "queued") return true;
+  const createdAtMs = run.created_at ? Date.parse(run.created_at) : NaN;
+  return !Number.isFinite(createdAtMs) || observedAtMs - createdAtMs < STALE_QUEUED_RUN_MS;
+}
+
 interface WorkflowRunsResponse {
   workflow_runs?: WorkflowRun[];
 }
@@ -164,7 +178,7 @@ export async function dispatchScheduledTask(
   const base = baseResult(task, options.slot, owner, repo, ref);
   const runs = await getWorkflowRuns(endpoint, task.workflow, headers, fetcher);
 
-  if (task.skipWhileWorkflowActive && runs.some((run) => run.status !== "completed")) {
+  if (task.skipWhileWorkflowActive && runs.some((run) => isActiveRun(run, options.observedAtMs))) {
     return {
       ...base,
       outcome: "skipped",
