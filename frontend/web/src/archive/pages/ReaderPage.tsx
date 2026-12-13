@@ -11,6 +11,7 @@ import { ReadingLoadingState } from "../../reading/ReadingLoadingState";
 import { useArchivePdf } from "../useArchivePdf";
 import { useArchiveIssueOptions } from "../useArchiveIssueOptions";
 import { isNativeReader, postPdfDownloadToNative } from "../pdfDownloadBridge";
+import { ACCESS_RESTRICTED_COPY, isAccessRestrictedError } from "../readerErrors";
 
 const PAGE_SCROLL_GAP = 16;
 const READER_TOOLBAR_MAX_HEIGHT = 61;
@@ -984,7 +985,9 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
         {routeError && <EmptyState title="阅读链接无效" description={routeError} />}
         {showInitialLoading && <ReadingLoadingState kind="periodical" status={initialLoadingText} fullscreen />}
         {error && (
-          <EmptyState title="没有当天文档或数据缺失" description={error} />
+          isAccessRestrictedError(error)
+            ? <EmptyState title={ACCESS_RESTRICTED_COPY.title} description={ACCESS_RESTRICTED_COPY.description} />
+            : <EmptyState title="没有当天文档或数据缺失" description={error} />
         )}
         {pdfDoc && (
           <PdfViewer

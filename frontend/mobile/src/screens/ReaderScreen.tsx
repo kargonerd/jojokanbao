@@ -198,7 +198,8 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
           renderError={() => (
             <View style={[styles.error, { backgroundColor: theme.paper }]}>
               <Ionicons name="cloud-offline-outline" size={34} color={theme.red} />
-              <Text style={[styles.errorTitle, { color: theme.ink, fontFamily: theme.serif }]}>没有当天文档或数据缺失</Text>
+              <Text style={[styles.errorTitle, { color: theme.ink, fontFamily: theme.serif }]}>访问已被限制</Text>
+              <Text style={[styles.errorBody, { color: theme.muted, fontFamily: theme.sans }]}>检测到当前网络存在异常访问行为，已限制访问</Text>
               <Pressable onPress={() => webViewRef.current?.reload()} style={[styles.retry, { borderColor: theme.red }]}>
                 <Text style={[styles.retryText, { color: theme.red, fontFamily: theme.sans }]}>重新加载</Text>
               </Pressable>
@@ -229,6 +230,7 @@ const styles = StyleSheet.create({
   loadingText: { fontSize: 11, fontWeight: "700" },
   error: { flex: 1, alignItems: "center", justifyContent: "center", padding: 32 },
   errorTitle: { marginTop: 15, fontSize: 20, fontWeight: "900" },
+  errorBody: { marginTop: 8, textAlign: "center", fontSize: 13, lineHeight: 20 },
   retry: { marginTop: 20, borderWidth: 1, paddingHorizontal: 22, paddingVertical: 11 },
   retryText: { fontSize: 12, fontWeight: "900" },
 });
