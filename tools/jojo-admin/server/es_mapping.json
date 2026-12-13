@@ -26,6 +26,9 @@
       "type": "date",
       "ignore_malformed": true
     },
+    "issueYear": {
+      "type": "integer"
+    },
     "source": {
       "type": "keyword"
     },

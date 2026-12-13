@@ -1,13 +1,15 @@
 import json
 import sys
 import unittest
+from unittest.mock import patch
 from tempfile import TemporaryDirectory
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from es_repair import active_query, clean_repair_document, revision_id
+from es_repair import KibanaConsoleClient, active_query, clean_repair_document, revision_id
 from es_migrations import (
+    GENERATED_AT_PREVIEW,
     active_revision_heads,
     apply_migration,
     create_migration,
@@ -143,6 +145,38 @@ class RepairLogicTest(unittest.TestCase):
         )
         self.assertNotIn("replacedDocumentId", preview["esPayload"])
         self.assertNotIn("repairReason", preview["esPayload"])
+
+    def test_magazine_repair_preserves_year_and_navigation_through_write(self):
+        document = {
+            "type": "magazine", "datasetId": "hq", "itemId": "hq:1968-special-1",
+            "title": "修订标题", "content": "修订正文", "source": "红旗",
+            "metadata": {"articleId": "article:one", "itemTitle": "红旗 1968年增刊",
+                         "page": 3, "printedPage": 1},
+        }
+        client = KibanaConsoleClient({
+            "kibana_url": "https://example.test", "username": "user", "password": "password",
+            "index": "test-index", "space_id": "space-test", "verify_tls": True,
+        })
+        for year in (1968, None):
+            with self.subTest(year=year), TemporaryDirectory() as temp:
+                edited = {**document, "issueYear": year, "documentId": "old-id"}
+                expected = {**document, "issueYear": year} if year else document
+                directory = Path(temp)
+                preview = preview_migration(
+                    "old-id", edited, deleted=False, reason="正文修订", index="test-index",
+                )
+                self.assertEqual(preview["esPayload"], {**expected, "@timestamp": GENERATED_AT_PREVIEW})
+                migration = create_migration(
+                    "old-id", edited, deleted=False, reason="正文修订", index="test-index",
+                    directory=directory,
+                )
+                with patch.object(client, "request", return_value=(201, {})) as request:
+                    applied = apply_migration(migration["id"], client=client, directory=directory)
+                method, path, payload = request.call_args.args
+                self.assertEqual(method, "POST")
+                self.assertEqual(path, f"test-index/_create/{applied['result']['documentId']}")
+                self.assertTrue(payload.get("@timestamp"))
+                self.assertEqual({k: v for k, v in payload.items() if k != "@timestamp"}, expected)
 
     def test_book_repair_drops_legacy_policy_without_mutating_the_original(self):
         document = {"type": "book", "datasetId": "book-a", "itemId": "book-a:full",
