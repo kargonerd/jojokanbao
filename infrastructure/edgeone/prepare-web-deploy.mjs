@@ -8,7 +8,6 @@ const webDist = path.join(repositoryRoot, "frontend", "web", "dist");
 const apiRoot = path.join(repositoryRoot, "backend");
 const functionSource = path.join(apiRoot, "src", "app");
 const functionEntry = path.join(repositoryRoot, "infrastructure", "edgeone", "functions", "api");
-const middlewareEntry = path.join(repositoryRoot, "infrastructure", "edgeone", "web-middleware.ts");
 const outputDirectory = path.join(repositoryRoot, ".edgeone", "web-deploy");
 
 async function requireFile(filePath) {
@@ -34,7 +33,6 @@ function includeFunctionFile(source) {
 
 await requireFile(path.join(webDist, "index.html"));
 await requireFile(path.join(functionEntry, "index.py"));
-await requireFile(middlewareEntry);
 await requireFile(path.join(apiRoot, "requirements.txt"));
 
 await rm(outputDirectory, { recursive: true, force: true });
@@ -47,7 +45,6 @@ await cp(functionEntry, path.join(functionsOutput, "api"), { recursive: true });
 // entry point on the international Agent project directly
 // (see infrastructure/edgeone/functions/ask). Only the Python business API
 // stays in the Shanghai cloud-function region.
-await cp(middlewareEntry, path.join(outputDirectory, "middleware.ts"));
 await cp(functionSource, path.join(functionsOutput, "app"), {
   recursive: true,
   filter: includeFunctionFile,

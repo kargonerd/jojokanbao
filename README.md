@@ -12,12 +12,12 @@ frontend/
   mobile/              移动端
   packages/            前端共享 ui、auth、pdf-viewer
 backend/
-  src/app/             统一 FastAPI 与未上线业务模块
+  src/app/             统一 FastAPI 与业务模块
   tests/               Python 后端测试
   docs/                后端模块说明
 agent/
-  runtime/             通用 Pi Agent、Codex OAuth 与凭证
-  edgeone/             Makers Agent 的认证、SSE 和持久化适配
+  src/                 通用 Pi Agent、模型适配与凭证（Codex / Antigravity OAuth）
+  src/edgeone/         Makers Agent 的认证、SSE 和持久化适配
 tools/                 Times、历史新闻归档、Archive PDF、管理台和管理员命令
 infrastructure/        EdgeOne、Cloudflare、Supabase 与线上腾讯 SCF Search
 content/blog/          博客内容

@@ -34,7 +34,7 @@ pnpm test:backend
 
 - 主 API 位于 `backend/src/app`，使用 FastAPI。
 - 公共能力位于 `app/core`；业务按 `app/account`、`times` 分模块。
-- JOJO Times（时事）尚未上线，默认不得加入公开路由或 EdgeOne 部署产物。
+- JOJO Times（时事）已上线（Beta），保持低风险演进。
 - RAG 由 `agent/` 承载，不在 Python 后端维护重复实现。
 - Reader Search 位于 `infrastructure/tencent-scf/search`，保持现有 Flask/SCF 行为。
 - EdgeOne 入口仅放在 `infrastructure/edgeone/functions`，不得包含业务逻辑。

@@ -48,11 +48,11 @@ EdgeOne 专有入口位于 `infrastructure/edgeone/functions`，只导入
 
 ## Agent
 
-- `agent`：单一 `@jojo/agent` 包，包含 Pi Agent 运行层、Codex 模型与凭证配置。
+- `agent`：单一 `@jojo/agent` 包，包含 Pi Agent 运行层、模型适配与凭证配置（Codex / Antigravity OAuth）。
 - `agent/src/edgeone`：同一包内的 EdgeOne 登录、SSE 和加密 Store
   适配。
-- `agent/src/applications.ts`：RAG、JOJO Times 的最小业务占位函数；功能增长后再拆分。
-- Codex Agent 使用不含中国大陆的独立 Makers 项目和域名；其他模型后续通过
+- `agent/src/applications.ts`：RAG 与 JOJO Times 的 Agent 定义和系统提示词。
+- Agent 使用不含中国大陆的独立 Makers 项目和域名；生产当前使用 Antigravity，其他模型后续通过
   Makers Models 接入。
 - 三端统一请求国际 Agent 的 `/ask`（Times 随文解释为 `/ask/times`）。这两个路径由普通
   Edge Function 提供，自行应答浏览器 `OPTIONS` 预检后转发到内部的 `/rag`、`/times`。
