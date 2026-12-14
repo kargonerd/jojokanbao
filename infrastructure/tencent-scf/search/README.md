@@ -26,9 +26,24 @@ The legacy `GET /search` route and its `jojo-67f10bu8` index have been retired:
 every client (Web, desktop, mobile) now calls `/content/search`.
 
 `datasetId` and `itemId` are top-level keyword fields used for exact scope
-filtering. The unified endpoint reads only the nine fields in the strict JOJO
-Search mapping; it does not query the old chunk, repair, vector, or release
-fields.
+filtering. The unified endpoint returns the business fields from the strict
+JOJO Search mapping, including the optional integer `issueYear` for documents
+with `type: "magazine"`. Add `issueYear` as an `integer` to an existing
+index mapping before syncing magazines. Existing documents can omit it.
+
+When both `startDate` and `endDate` are supplied, documents with a `date`
+are filtered by the inclusive date range. Magazines without a `date` match
+when `issueYear` falls between the two endpoint years, inclusive.
+`timeAsc` and `timeDesc` sort by `issueYear` then `date` for requests with
+`types: ["magazine"]`. Other requests sort by `date` then `issueYear`.
+Both then sort by `itemId`. All three fields use the requested direction,
+with missing dates and years last. Descending relevance is the final tie-breaker.
+
+Set the optional `CONTENT_SEARCH_EXPLICIT_DATASETS` to a comma-separated
+list of dataset IDs (for example, `hq`) to keep those datasets out of searches
+from older clients that do not scope requests. The setting defaults to empty.
+Requests with a non-empty `datasetIds` filter can search any dataset they
+name, including those listed in this setting.
 
 ### Search revision state
 

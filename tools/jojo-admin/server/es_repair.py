@@ -65,11 +65,11 @@ def revision_id(replaced_document_id: str, document: dict[str, Any], deleted: bo
 
 def clean_repair_document(document: dict[str, Any]) -> dict[str, Any]:
     """Keep a repair in the same schema as the document it replaces."""
-    if document.get("type") in {"book", "newspaper", "news"}:
+    if document.get("type") in {"book", "newspaper", "news", "magazine"}:
         clean = {
             key: document.get(key)
             for key in (
-                "type", "datasetId", "itemId", "title", "content", "date", "source", "metadata",
+                "type", "datasetId", "itemId", "title", "content", "date", "issueYear", "source", "metadata",
             )
             if document.get(key) not in (None, "")
         }
