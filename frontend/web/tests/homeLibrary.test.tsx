@@ -760,6 +760,18 @@ describe("app library", () => {
     expect(window.location.pathname).toBe("/library/mao");
   });
 
+  it("shows bundled periodicals immediately even while the remote catalog is pending or offline", async () => {
+    let rejectCatalog!: (reason: Error) => void;
+    catalogMocks.loadCatalog.mockImplementationOnce(() => new Promise((_, reject) => { rejectCatalog = reject; }));
+
+    renderAt("/library");
+    expect(screen.getByRole("link", { name: /人民日报/ })).toBeTruthy();
+
+    rejectCatalog(new Error("offline"));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /人民日报/ })).toBeTruthy();
+  });
+
   it("retries a failed library catalog without misreporting an empty collection", async () => {
     catalogMocks.loadCatalog.mockRejectedValueOnce(new Error("offline"));
     renderAt("/library?type=book");

@@ -16,6 +16,7 @@ import { fuzzyBookTitleScore } from "./bookSearch";
 import type { PeriodicalEntry } from "./catalog";
 import { DatasetDetailView } from "./DatasetDetailView";
 import {
+  buildLibraryCatalog,
   formatCardSecondaryTag,
   loadLibraryCatalog,
   loadLibraryDatasetDetail,
@@ -67,7 +68,9 @@ export function LibraryPage({ periodicals = [] }: { periodicals?: readonly Perio
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [catalogItems, setCatalogItems] = useState<LibraryCatalogItem[]>([]);
+  const [catalogItems, setCatalogItems] = useState<LibraryCatalogItem[]>(() => (
+    periodicals.length > 0 ? buildLibraryCatalog([], periodicals) : []
+  ));
   const [libraryQuery, setLibraryQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [shelfItems, setShelfItems] = useState<BookshelfEntry[]>([]);
@@ -93,12 +96,18 @@ export function LibraryPage({ periodicals = [] }: { periodicals?: readonly Perio
     let active = true;
     setLoading(true);
     setCatalogError("");
+    if (includePeriodicals) {
+      setCatalogItems((current) => (current.length > 0 ? current : buildLibraryCatalog([], periodicals)));
+    }
     void loadLibraryCatalog(periodicals)
       .then((items) => {
         if (active) setCatalogItems(items);
       })
       .catch(() => {
         if (active) {
+          if (includePeriodicals) {
+            setCatalogItems((current) => (current.length > 0 ? current : buildLibraryCatalog([], periodicals)));
+          }
           setCatalogError(includePeriodicals
             ? "馆藏目录暂时无法载入，请检查网络后重试。"
             : "书籍目录暂时无法载入，请稍后重试。");
@@ -409,7 +418,7 @@ export function LibraryPage({ periodicals = [] }: { periodicals?: readonly Perio
               </div>
             )}
 
-            {!loading && (
+            {(!loading || visibleEntries.length > 0) && (
               <div className="cover-grid">
                 {visibleEntries.map((item) => {
                   const isPeriodical = item.type === "newspaper" || item.type === "magazine";
