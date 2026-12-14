@@ -55,6 +55,7 @@ function hasRmrbPageOutline(id: string): boolean {
 export const PUBLICATIONS: Record<PublicationName, PublicationConfig> = {
   rmrb: {
     name: "rmrb", label: "人民日报", type: "newspaper", defaultId: "19760910",
+    issueScheme: "calendar-date",
     resolutionControl: true,
     // Audited against representative local issues for every year. Some 2011
     // and 2012 issues still contain only production codes; the reader applies
@@ -63,9 +64,11 @@ export const PUBLICATIONS: Record<PublicationName, PublicationConfig> = {
   },
   ckxx: {
     name: "ckxx", label: "参考消息", type: "newspaper", defaultId: "19760910",
+    issueScheme: "calendar-date",
   },
   whb: {
     name: "whb", label: "文汇报", type: "newspaper", defaultId: "19760910",
+    issueScheme: "calendar-date",
   },
   hq: {
     name: "hq", label: "红旗", type: "magazine", defaultId: "196419",

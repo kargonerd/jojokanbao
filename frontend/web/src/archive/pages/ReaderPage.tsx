@@ -253,12 +253,19 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
     () => issueGroups.every((group) => group.items.every((item) => /^\d{6}$/.test(item.itemKey))),
     [issueGroups],
   );
+  const isCalendarPathNewspaper =
+    type === "newspaper"
+    && Boolean(issueOptions.datasetIndex?.itemPath?.includes("{YYYY-MM-DD}"))
+    && config.issueScheme !== "group-issue";
   const useSemanticGroupPicker = Boolean(
-    hasGroupEntries && (
-      type !== "magazine"
-      || !allLegacySixDigit
-      || config.issueScheme === "group-issue"
-    ),
+    hasGroupEntries
+      && config.issueScheme !== "calendar-date"
+      && !isCalendarPathNewspaper
+      && (
+        type !== "magazine"
+        || !allLegacySixDigit
+        || config.issueScheme === "group-issue"
+      ),
   );
   const hasCalendarPicker = Boolean(issueOptions.pdfCalendar || issueOptions.textCalendar);
   const pickerKind: "date" | "year-seq" | "group-issue" =

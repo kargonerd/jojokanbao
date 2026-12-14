@@ -80,11 +80,37 @@ const TEST_CATALOG: JojoCatalog = {
       publicationStatus: "published",
       access: "public",
     },
+    {
+      datasetId: "rmrb",
+      title: "人民日报",
+      language: "zh-CN",
+      indexObject: "content/newspapers/rmrb/index.jox",
+      publicationStatus: "published",
+      access: "public",
+    } as JojoCatalog["datasets"][number],
   ],
 };
 
 const TEST_OBJECTS: Record<string, unknown> = {
   "catalog.jox": TEST_CATALOG,
+
+  "content/newspapers/rmrb/index.jox": {
+    formatVersion: "jojo-delivery-index/1",
+    datasetId: "rmrb",
+    itemPath: "items/{YYYY}/{MM}/{YYYY-MM-DD}/manifest.jox",
+    items: [
+      { itemKey: "196419", manifestObject: "items/1964/196419/manifest.jox" },
+    ],
+  },
+
+  "content/newspapers/rmrb/items/1976/10/1976-10-09/manifest.jox": {
+    formatVersion: "jojo-item-manifest/1",
+    datasetId: "rmrb",
+    itemId: "rmrb:1976-10-09",
+    assets: [
+      { id: "rmrb-pdf", type: "pdf", role: "issue-pdf", mediaType: "application/pdf", object: "assets/issue.pdf.jox", sha256: "fixture" },
+    ],
+  },
 
   "content/newspapers/jczbrb/index.jox": {
     formatVersion: "jojo-delivery-index/1",
@@ -366,7 +392,11 @@ const TEST_OBJECTS: Record<string, unknown> = {
   } satisfies JojoItemManifest,
 };
 
-const readyPdfDoc = { numPages: 6, destroy: vi.fn(async () => undefined) };
+const readyPdfDoc = {
+  numPages: 6,
+  getOutline: vi.fn(async () => []),
+  destroy: vi.fn(async () => undefined),
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -490,5 +520,22 @@ describe("decoupled three-mode readers and dynamic periodical routing", () => {
     );
 
     expect(await screen.findByText("一九四八年元旦社论正文。")).toBeTruthy();
+  });
+
+  it("keeps calendar-date newspapers in date picker mode even on minimal index fixtures", async () => {
+    render(
+      <MemoryRouter initialEntries={["/rmrb/19761009"]}>
+        <Routes>
+          <Route path="/:publication/:id" element={<PeriodicalReaderPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByTestId("mock-pdf-viewer")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "1976年10月09日" })).toBeTruthy();
+    expect(screen.queryByText("该报刊没有对应的期次。")).toBeNull();
+    expect(pdfMocks.usePdfDocument).toHaveBeenCalledWith(expect.objectContaining({
+      joxObjectKey: "content/newspapers/rmrb/items/1976/10/1976-10-09/assets/issue.pdf.jox",
+    }));
   });
 });
