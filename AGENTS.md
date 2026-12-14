@@ -54,7 +54,7 @@ pnpm test:backend
 
 ## 本地密钥与破坏性命令
 
-- 真实密钥只放在仓库外，默认 `~/.config/jojokanbao/env`；仓库内 `.env` 是指向它的软链。误删后用 `~/.config/jojokanbao/link-env.sh` 重建，不要用 `.env.example` 覆盖。
+- 真实密钥只放在仓库外，默认 `~/.config/jojokanbao/env`；仓库内 `.env` 是指向它的软链。误删或新建 worktree 后运行 `~/.config/jojokanbao/link-env.sh --all` 重建链接，不要用 `.env.example` 覆盖。
 - 不删除、不移动、不整体重写 `.env` / `.env.local`；需要新增配置时只追加缺失的键，并说明原因。
 - 不执行 `git clean -fdx`、`git reset --hard`、`git checkout -- .` 或删除未跟踪文件；清理构建产物使用 `git clean -fd`（不带 `-x`）。
 - 发现 `.env` 缺失时停止操作并报告。
