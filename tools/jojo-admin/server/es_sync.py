@@ -1,9 +1,9 @@
 """Synchronize JOJO Canonical content from Hugging Face into Elasticsearch.
 
 The indexed business document is intentionally small and shared by books,
-newspapers, and current news::
+newspapers, magazines, and current news::
 
-    type, datasetId, itemId, title, content, date, source, metadata
+    type, datasetId, itemId, title, content, date, issueYear, source, metadata
 
 ``@timestamp`` is added only because Tencent ES Serverless stores the target as
 a data stream.  ``metadata`` is stored but disabled in the mapping, so
@@ -18,7 +18,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date as calendar_date, datetime, timezone
 import gzip
 import hashlib
 from html.parser import HTMLParser
@@ -32,9 +32,10 @@ from es_repair import BOOK_POLICY_METADATA_FIELDS, KibanaConsoleClient, _load_ro
 
 
 DEFAULT_HF_REPO = "luoxiaozhuang/jojokanbao-dataset"
-DOCUMENT_TYPES = ("book", "newspaper", "news")
+DEFAULT_DOCUMENT_TYPES = ("book", "newspaper", "news")
+DOCUMENT_TYPES = (*DEFAULT_DOCUMENT_TYPES, "magazine")
 BUSINESS_FIELDS = (
-    "type", "datasetId", "itemId", "title", "content", "date", "source", "metadata",
+    "type", "datasetId", "itemId", "title", "content", "date", "issueYear", "source", "metadata",
 )
 MAPPING_PATH = Path(__file__).with_name("es_mapping.json")
 UNIFIED_MAPPING: dict[str, Any] = json.loads(MAPPING_PATH.read_text(encoding="utf-8"))
@@ -116,6 +117,7 @@ def unified_document(
     source: Any,
     metadata: dict[str, Any],
     date: Any = None,
+    issue_year: int | None = None,
     timestamp: str | None = None,
 ) -> dict[str, Any]:
     if document_type not in DOCUMENT_TYPES:
@@ -133,6 +135,8 @@ def unified_document(
     }
     if clean_date:
         result["date"] = clean_date
+    if issue_year is not None:
+        result["issueYear"] = issue_year
     return result
 
 
@@ -194,6 +198,167 @@ def book_documents(
                 content=content,
                 date=published_date,
                 source=collection_title,
+                metadata=metadata,
+            ),
+        )
+
+
+def _magazine_content(item: dict[str, Any]) -> dict[str, Any] | None:
+    content = item.get("content")
+    if (
+        item.get("formatVersion") == "jojo-item/1"
+        and item.get("type") == "magazine"
+        and isinstance(content, dict)
+        and content.get("schema") == "jojo-content/magazine/1"
+    ):
+        return content
+    return None
+
+
+def _magazine_date(value: Any) -> str | None:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        return None
+    try:
+        return calendar_date.fromisoformat(value).isoformat()
+    except ValueError:
+        return None
+
+
+def _magazine_article_pages(content: dict[str, Any]) -> dict[str, tuple[int, dict[str, Any]]]:
+    pages = {
+        page["id"]: page for page in content.get("pages") or []
+        if isinstance(page, dict) and isinstance(page.get("id"), str)
+        and type(page.get("order")) is int and page["order"] > 0
+    }
+    starts: dict[str, tuple[int, dict[str, Any]]] = {}
+    for placement in content.get("placements") or []:
+        if not isinstance(placement, dict):
+            continue
+        article_id = placement.get("articleId")
+        page_id = placement.get("pageId")
+        role = placement.get("role")
+        if not isinstance(article_id, str) or not isinstance(page_id, str):
+            continue
+        page = pages.get(page_id)
+        if page is None or role not in ("complete", "start", "continue"):
+            continue
+        priority = int(role == "continue")
+        previous = starts.get(article_id)
+        if previous is None or (priority, page["order"]) < (previous[0], previous[1]["order"]):
+            starts[article_id] = priority, page
+    return starts
+
+
+def _hongqi_archive(record: dict[str, Any]) -> dict[str, Any]:
+    extensions = record.get("extensions")
+    archive = extensions.get("hongqiArchive") if isinstance(extensions, dict) else None
+    return archive if isinstance(archive, dict) else {}
+
+
+def _printed_page(value: Any) -> int | None:
+    return value if type(value) is int and value > 0 else None
+
+
+def _magazine_page_sources(item: dict[str, Any]) -> tuple[dict[str, int], set[str]]:
+    archive = _hongqi_archive(item)
+    sources = archive.get("articles")
+    if not isinstance(sources, dict):
+        sources = {}
+    printed_pages = {}
+    for article_id, source in sources.items():
+        if isinstance(source, dict) and (page := _printed_page(source.get("printedPage"))) is not None:
+            printed_pages[article_id] = page
+    return printed_pages, set(archive.get("generatedPageIds") or [])
+
+
+def magazine_documents(
+    dataset: dict[str, Any],
+    item: dict[str, Any],
+    *,
+    canonical_object: str,
+) -> Iterator[IndexedDocument]:
+    issue_content = _magazine_content(item)
+    if issue_content is None or not issue_content.get("articles"):
+        return
+    dataset_id = _required(item.get("datasetId") or dataset.get("datasetId"), "datasetId")
+    item_id = _required(item.get("itemId"), "itemId")
+    item_title = str(item.get("title") or "").strip()
+    publication_title = str(dataset.get("title") or "").strip()
+    source = publication_title or item_title or dataset_id
+    item_metadata = item.get("metadata") or {}
+    issue_label = str(item_metadata.get("issueLabel") or "").strip()
+    if issue_label and issue_label not in item_title:
+        if publication_title and not issue_label.startswith(publication_title):
+            issue_label = f"{publication_title} {issue_label}"
+        item_title = issue_label
+    published_date = _magazine_date(item_metadata.get("publishedDate"))
+    year = item_metadata.get("year")
+    issue_year = year if type(year) is int and 1 <= year <= 9999 else None
+    article_pages = _magazine_article_pages(issue_content)
+    imported_pages, generated_page_ids = _magazine_page_sources(item)
+    articles = [
+        article for article in issue_content["articles"]
+        if isinstance(article, dict) and article.get("contentState") == "available"
+    ]
+    printed_pages = {}
+    printed_starts: dict[str, set[int]] = {}
+    for article in articles:
+        article_id = article.get("id")
+        if not isinstance(article_id, str):
+            continue
+        number = (
+            _printed_page(article.get("printedPage"))
+            or _printed_page(_hongqi_archive(article).get("printedPage"))
+            or imported_pages.get(article_id)
+        )
+        if number is not None:
+            printed_pages[article_id] = number
+            placement = article_pages.get(article_id)
+            if placement is not None:
+                priority, page = placement
+                if priority == 0:
+                    printed_starts.setdefault(page["id"], set()).add(number)
+
+    for article in articles:
+        body = article.get("body") if isinstance(article.get("body"), dict) else {}
+        content = plain_text(body.get("value"), str(body.get("format") or "text"))
+        if not content:
+            continue
+        article_id = _required(article.get("id"), "articleId")
+        metadata = {
+            "articleId": article_id,
+            "itemTitle": item_title or item_id,
+            "canonicalObject": canonical_object,
+        }
+        if article.get("authors"):
+            metadata["authors"] = article["authors"]
+        printed_page = printed_pages.get(article_id)
+        if article_id in article_pages:
+            _, page = article_pages[article_id]
+            metadata["page"] = page["order"]
+            if printed_page is None:
+                number = _printed_page(page.get("number"))
+                # Older generated pages copied their physical order into number.
+                # An equal printed number needs corroboration from an article start.
+                if (
+                    page["id"] not in generated_page_ids
+                    or number != page["order"]
+                    or printed_starts.get(page["id"]) == {number}
+                ):
+                    printed_page = number
+        if printed_page is not None:
+            metadata["printedPage"] = printed_page
+        yield IndexedDocument(
+            stable_document_id("magazine", dataset_id, item_id, article_id),
+            unified_document(
+                document_type="magazine",
+                dataset_id=dataset_id,
+                item_id=item_id,
+                title=article.get("title"),
+                content=content,
+                date=published_date,
+                issue_year=issue_year,
+                source=source,
                 metadata=metadata,
             ),
         )
@@ -400,6 +565,8 @@ class HuggingFaceCanonical:
             if publications and publication_id not in publications:
                 continue
             dataset = self.json(dataset_path)
+            if dataset.get("type") == "magazine":
+                continue
             title = str(dataset.get("title") or publication_id)
             article_root = f"newspapers/{publication_id}/data/articles"
             for object_path in (
@@ -414,6 +581,54 @@ class HuggingFaceCanonical:
                     )
                     if result:
                         yield result
+
+    def iter_magazines(self, publications: set[str] | None = None) -> Iterator[IndexedDocument]:
+        seen: dict[tuple[str, str], tuple[str, bytes]] = {}
+        # Prefer the canonical location when both roots carry the same issue.
+        for root in ("magazines", "newspapers"):
+            for dataset_root in self.directories(root):
+                if publications and Path(dataset_root).name not in publications:
+                    continue
+                dataset = self.json(f"{dataset_root}/dataset.json")
+                if dataset.get("type") != "magazine":
+                    continue
+                if "items" in dataset:
+                    paths = {
+                        f"{dataset_root}/{reference['path']}"
+                        for reference in dataset["items"]
+                    }
+                else:
+                    # The v1 dataset contract also supports an itemPath template.
+                    paths = {
+                        path for path in self.files(f"{dataset_root}/items")
+                        if path.endswith(".json.gz")
+                    }
+                for object_path in sorted(paths):
+                    item = self.json_gz(object_path)
+                    content = _magazine_content(item)
+                    if content is None:
+                        continue
+                    identity = (
+                        _required(item.get("datasetId") or dataset.get("datasetId"), "datasetId"),
+                        _required(item.get("itemId"), "itemId"),
+                    )
+                    metadata = item.get("metadata") or {}
+                    printed_pages, generated_page_ids = _magazine_page_sources(item)
+                    fingerprint = hashlib.sha256(json.dumps(
+                        [
+                            item.get("title"), metadata.get("issueLabel"), metadata.get("publishedDate"),
+                            metadata.get("year"), content, printed_pages, sorted(generated_page_ids),
+                        ],
+                        ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+                    ).encode("utf-8")).digest()
+                    previous = seen.get(identity)
+                    if previous is not None:
+                        previous_path, previous_fingerprint = previous
+                        if fingerprint != previous_fingerprint:
+                            raise ValueError(f"杂志期内容冲突：{identity[1]}（{previous_path} 与 {object_path}）")
+                        continue
+                    seen[identity] = object_path, fingerprint
+                    yield from magazine_documents(dataset, item, canonical_object=object_path)
 
     def iter_news(
         self,
@@ -471,7 +686,7 @@ def _mapping_definition(payload: Any) -> dict[str, Any]:
     return mappings if isinstance(mappings, dict) else {}
 
 
-def _mapping_errors(mapping: dict[str, Any]) -> list[str]:
+def _mapping_errors(mapping: dict[str, Any], *, require_issue_year: bool) -> list[str]:
     errors: list[str] = []
     schema = (mapping.get("_meta") or {}).get("jojoSchema")
     expected_schema = UNIFIED_MAPPING["_meta"]["jojoSchema"]
@@ -481,10 +696,12 @@ def _mapping_errors(mapping: dict[str, Any]) -> list[str]:
         errors.append(f"dynamic 必须是 strict，当前为 {mapping.get('dynamic', '未设置')}")
     expected = UNIFIED_MAPPING["properties"]
     existing = mapping.get("properties") if isinstance(mapping.get("properties"), dict) else {}
-    missing = sorted(set(expected) - set(existing))
+    missing = set(expected) - set(existing)
+    if not require_issue_year:
+        missing.discard("issueYear")
     extra = sorted(set(existing) - set(expected))
     if missing:
-        errors.append("缺少字段：" + ", ".join(missing))
+        errors.append("缺少字段：" + ", ".join(sorted(missing)))
     if extra:
         errors.append("存在旧格式字段：" + ", ".join(extra))
     for name, definition in expected.items():
@@ -500,14 +717,16 @@ def _mapping_errors(mapping: dict[str, Any]) -> list[str]:
     return errors
 
 
-def ensure_unified_mapping(client: KibanaConsoleClient, index: str) -> dict[str, Any]:
+def ensure_unified_mapping(
+    client: KibanaConsoleClient, index: str, *, require_issue_year: bool = False,
+) -> dict[str, Any]:
     status, payload = client.request("GET", f"{index}/_mapping")
     if status >= 400:
         raise RuntimeError(
             f"读取 ES mapping 失败：{payload}。请先按 {MAPPING_PATH.name} 创建空索引"
         )
     mapping = _mapping_definition(payload)
-    errors = _mapping_errors(mapping)
+    errors = _mapping_errors(mapping, require_issue_year=require_issue_year)
     if errors:
         raise ValueError(
             f"索引 {index} 不是干净的 JOJO Search 索引，已拒绝写入：" + "；".join(errors)
@@ -515,7 +734,7 @@ def ensure_unified_mapping(client: KibanaConsoleClient, index: str) -> dict[str,
     return {
         "valid": True,
         "schema": UNIFIED_MAPPING["_meta"]["jojoSchema"],
-        "fields": sorted(UNIFIED_MAPPING["properties"]),
+        "fields": sorted(mapping["properties"]),
     }
 
 
@@ -729,7 +948,7 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--repo", default=os.getenv("ES_SYNC_HF_REPO", DEFAULT_HF_REPO))
     result.add_argument("--revision", default="main")
     result.add_argument("--index", default=os.getenv("ES_SYNC_INDEX", "").strip())
-    result.add_argument("--types", nargs="+", choices=DOCUMENT_TYPES, default=list(DOCUMENT_TYPES))
+    result.add_argument("--types", nargs="+", choices=DOCUMENT_TYPES, default=list(DEFAULT_DOCUMENT_TYPES))
     result.add_argument("--publication", action="append", dest="publications")
     result.add_argument("--news-source", action="append", dest="news_sources")
     result.add_argument("--since")
@@ -767,6 +986,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         iterators.append(("newspaper", source.iter_newspapers(
             set(args.publications) if args.publications else None,
         )))
+    if "magazine" in selected:
+        iterators.append(("magazine", source.iter_magazines(
+            set(args.publications) if args.publications else None,
+        )))
     if "news" in selected:
         iterators.append(("news", source.iter_news(
             set(args.news_sources) if args.news_sources else None,
@@ -796,7 +1019,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     config = repair_config()
     config["index"] = args.index
     client = KibanaConsoleClient(config)
-    mapping = ensure_unified_mapping(client, args.index)
+    mapping = ensure_unified_mapping(client, args.index, require_issue_year="magazine" in selected)
     print(json.dumps({"mapping": mapping}, ensure_ascii=False))
     combined = (
         row

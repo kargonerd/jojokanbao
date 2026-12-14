@@ -82,6 +82,33 @@ def _identity_filter(field, values):
   return {'terms': {field: values}}
 
 
+def _publication_date_filter(start_date, end_date, document_types):
+  date_filter = {'range': {'date': {'gte': start_date, 'lte': end_date}}}
+  if document_types and 'magazine' not in document_types:
+    return date_filter
+  return {'bool': {
+    'should': [
+      date_filter,
+      {'bool': {
+        'filter': [
+          {'term': {'type': 'magazine'}},
+          {'range': {'issueYear': {'gte': int(start_date[:4]), 'lte': int(end_date[:4])}}},
+        ],
+        'must_not': [{'exists': {'field': 'date'}}],
+      }},
+    ],
+    'minimum_should_match': 1,
+  }}
+
+
+def _explicit_datasets():
+  return sorted({
+    value.strip()
+    for value in os.environ.get('CONTENT_SEARCH_EXPLICIT_DATASETS', '').split(',')
+    if value.strip()
+  })
+
+
 def _valid_date_range(start_date, end_date):
   if bool(start_date) != bool(end_date):
     return False
@@ -224,7 +251,7 @@ def content_search():
   if sources:
     filters.append({'terms': {'source': sources}})
   if start_date and end_date:
-    filters.append({'range': {'date': {'gte': start_date, 'lte': end_date}}})
+    filters.append(_publication_date_filter(start_date, end_date, document_types))
   groups = _parse_query_clauses(query_text)
   if len(groups) == 1:
     structure = _group_query(groups[0])
@@ -249,6 +276,9 @@ def content_search():
       'filter': filters,
     }
   }
+  explicit_datasets = _explicit_datasets() if not dataset_ids else []
+  if explicit_datasets:
+    query['bool']['must_not'] = [_identity_filter('datasetId', explicit_datasets)]
   try:
     excluded = search_state.excluded_ids(content_index_name)
   except SearchStateUnavailable as exc:
@@ -262,7 +292,7 @@ def content_search():
     # The endpoint deliberately caps deep pagination at 10,000 results, so an
     # exact count beyond that window only adds cluster work without helping UI.
     'track_total_hits': 10000,
-    '_source': ['type', 'datasetId', 'itemId', 'title', 'content', 'date', 'source', 'metadata'],
+    '_source': ['type', 'datasetId', 'itemId', 'title', 'content', 'date', 'issueYear', 'source', 'metadata'],
     'query': query,
     'highlight': {
       'fields': {
@@ -274,8 +304,13 @@ def content_search():
     },
   }
   if sort_order in ('timeAsc', 'timeDesc'):
+    direction = 'asc' if sort_order == 'timeAsc' else 'desc'
+    date_sort = {'date': {'order': direction, 'missing': '_last'}}
+    year_sort = {'issueYear': {'order': direction, 'missing': '_last', 'unmapped_type': 'integer'}}
+    time_fields = [year_sort, date_sort] if document_types == ['magazine'] else [date_sort, year_sort]
     body['sort'] = [
-      {'date': {'order': 'asc' if sort_order == 'timeAsc' else 'desc', 'missing': '_last'}},
+      *time_fields,
+      {'itemId': {'order': direction}},
       {'_score': {'order': 'desc'}},
     ]
   try:
