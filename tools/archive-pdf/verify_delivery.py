@@ -47,6 +47,7 @@ def main():
     if not rows:
         return
     with requests.Session() as session:
+        session.headers.update({"User-Agent": "JOJO-Verify/1.0"})
         for attempt in range(args.attempts):
             try:
                 verify_report(rows, args.origin.rstrip("/") + "/", session)

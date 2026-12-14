@@ -13,6 +13,7 @@ import { useArchiveIssueOptions, type ArchiveIssueGroup } from "../useArchiveIss
 import { useArchiveTextIssue } from "../useArchiveTextIssue";
 import { PeriodicalTextReader } from "../components/PeriodicalTextReader";
 import { isNativeReader, postPdfDownloadToNative } from "../pdfDownloadBridge";
+import { ACCESS_RESTRICTED_COPY, isAccessRestrictedError } from "../readerErrors";
 
 const PAGE_SCROLL_GAP = 16;
 const READER_TOOLBAR_MAX_HEIGHT = 61;
@@ -1224,7 +1225,9 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
         {routeError && <EmptyState title="阅读链接无效" description={routeError} />}
         {!routeError && activeMode === "pdf" && showInitialLoading && <ReadingLoadingState kind="periodical" status={initialLoadingText} fullscreen />}
         {!routeError && activeMode === "pdf" && error && (
-          <EmptyState title="没有当天文档或数据缺失" description={error} />
+          isAccessRestrictedError(error)
+            ? <EmptyState title={ACCESS_RESTRICTED_COPY.title} description={ACCESS_RESTRICTED_COPY.description} />
+            : <EmptyState title="没有当天文档或数据缺失" description={error} />
         )}
         {!routeError && activeMode === "pdf" && pdfDoc && (
           <PdfViewer

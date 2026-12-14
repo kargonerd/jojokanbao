@@ -280,7 +280,7 @@ async function fetchJox(key, revision) {
   const url = `${argValue("--cdn", CDN)}/${key}${revision ? `?v=${revision}` : ""}`;
   let lastError = null;
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const response = await fetch(url);
+    const response = await fetch(url, { headers: { "User-Agent": "JOJO-Verify/1.0" } });
     if (!response.ok) throw new Error(`HTTP ${response.status} for ${key}`);
     const bytes = new Uint8Array(await response.arrayBuffer());
     try {
@@ -311,7 +311,7 @@ async function verify() {
     if (!asset) throw new Error(`no issue-pdf asset in ${manifestKey}`);
     // PDF assets are mask-transformed raw bytes, not gzipped JSON.
     const assetKey = `${pub.dataset}/items/${year}/${issue}/assets/issue.pdf.jox`;
-    const response = await fetch(`${argValue("--cdn", CDN)}/${assetKey}?v=${asset.sha256}`);
+    const response = await fetch(`${argValue("--cdn", CDN)}/${assetKey}?v=${asset.sha256}`, { headers: { "User-Agent": "JOJO-Verify/1.0" } });
     if (!response.ok) throw new Error(`HTTP ${response.status} for ${assetKey}`);
     const protectedBytes = new Uint8Array(await response.arrayBuffer());
     const pdf = protect(protectedBytes, assetKey);

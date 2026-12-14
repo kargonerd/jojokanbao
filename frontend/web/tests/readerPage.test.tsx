@@ -311,6 +311,15 @@ describe("ReaderPage document states", () => {
     expect(screen.getByText("Range response has an invalid Content-Range header")).toBeTruthy();
   });
 
+  it("shows the access-restricted copy for a blocked response", () => {
+    setPdfState({ document: null, numPages: 0, error: "Jox object returned HTTP 567: catalog.jox" });
+    renderReader("/rmrb/19761009");
+
+    expect(screen.getByText("访问已被限制")).toBeTruthy();
+    expect(screen.getByText("检测到当前网络存在异常访问行为，已限制访问")).toBeTruthy();
+    expect(screen.queryByText(/Jox object returned/)).toBeNull();
+  });
+
   it("uses a valid hash as the initial page and ignores an out-of-range hash", () => {
     const first = renderReader("/rmrb/19761009#page-4");
     expect(latestViewerProps().initialPage).toBe(4);
