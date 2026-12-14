@@ -45,5 +45,13 @@ JOJO、JOJO 看报的名称和品牌素材不因源代码许可证而授予商�
 用户通过本项目访问、导入或生成的报刊、书籍和其他内容也不因使用本软件而改变其
 原有权利归属。
 
+### 《红旗》档案
+
+《红旗》规范导入工具和数据整理参考 [Oranger579/hongqi-archive](https://github.com/Oranger579/hongqi-archive)，
+其代码采用 MIT 许可证。历史报刊文本及原刊扫描来源包括
+[banned-historical-archives2](https://github.com/banned-historical-archives/banned-historical-archives2)。
+OCR 整理文本可能存在误差，正式引用请核对原刊扫描件。历史史料保留各自适用的权利声明，
+本项目不以 AGPL 或 MIT 重新许可这些史料。
+
 如果新增需要随源码或构建产物分发的第三方代码、字体、图像或数据，请在合并前
 确认再分发权限，并同步更新本文件。
