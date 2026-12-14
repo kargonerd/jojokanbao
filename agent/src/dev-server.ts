@@ -9,7 +9,7 @@ import { JsonCredentialStore } from "./credentials";
 import { createEdgeOneAgentHandler } from "./edgeone/handler";
 import { createPlatformModelRuntime, resolvePlatformModelConfig, type AgentEnvironment } from "./models";
 import { resolveLocalAgentAuthPath } from "./local-codex-credential";
-import { createRagTools } from "./rag-tools";
+import { createRagToolsAsync } from "./rag-tools";
 
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -139,7 +139,7 @@ const handleRagAgent = createEdgeOneAgentHandler({
   systemPrompt: ragDefinition.systemPrompt,
   createModelRuntime,
   tools(_context, _user, body) {
-    return createRagTools({
+    return createRagToolsAsync({
       contentCdnBase: environment.JOJO_CONTENT_CDN_BASE!,
       scope: body.scope,
       focus: body.focus,

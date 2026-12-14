@@ -5,10 +5,12 @@ import { useAccountSessionStore } from "../src/account/session";
 import { useRecentReadingStore } from "../src/library/recentReadingStore";
 
 const catalogMocks = vi.hoisted(() => ({
-  list: vi.fn(),
-  getSources: vi.fn(),
   loadBookCoverUrl: vi.fn(),
   loadCatalog: vi.fn(),
+  loadItem: vi.fn(),
+  downloadExport: vi.fn(),
+  fetchJson: vi.fn(),
+  fetchDecodedBytes: vi.fn(),
 }));
 
 const shelfMocks = vi.hoisted(() => ({
@@ -16,13 +18,18 @@ const shelfMocks = vi.hoisted(() => ({
   setBookshelf: vi.fn(),
 }));
 
-vi.mock("../src/rag/api", () => ({
-  notebookApi: catalogMocks,
-}));
-
 vi.mock("../src/rag/content", () => ({
   loadBookCoverUrl: catalogMocks.loadBookCoverUrl,
   loadCatalog: catalogMocks.loadCatalog,
+  loadItem: catalogMocks.loadItem,
+  downloadExport: catalogMocks.downloadExport,
+}));
+
+vi.mock("../src/archive/archiveClient", () => ({
+  archiveClient: {
+    fetchJson: catalogMocks.fetchJson,
+    fetchDecodedBytes: catalogMocks.fetchDecodedBytes,
+  },
 }));
 
 vi.mock("../src/rag/pages/ReaderPage", () => ({
@@ -40,33 +47,149 @@ function renderAt(path: string) {
   return render(<App />);
 }
 
+const DEFAULT_CATALOG = {
+  formatVersion: "jojo-catalog/1",
+  revision: 1,
+  updatedAt: "2026-11-30T00:00:00Z",
+  datasets: [
+    {
+      datasetId: "mao",
+      type: "book-series",
+      title: "毛泽东文集",
+      language: "zh-CN",
+      itemCount: 2,
+      indexObject: "content/books/mao/index.jox",
+      yearRange: [1993, 1999],
+      yearsLabel: "1993–1999",
+      sortWeight: 70,
+      tags: { types: ["图书文献"], themes: ["马列经典"], periods: ["改革开放后"] },
+      capabilities: { ebook: true, pdf: false, text: false, search: true, ai: true },
+      aiEnabled: true,
+    },
+    {
+      datasetId: "solo",
+      type: "book",
+      title: "青年政治经济学读本",
+      language: "zh-CN",
+      description: "通俗介绍政治经济学基本概念。",
+      itemCount: 1,
+      indexObject: "content/books/solo/index.jox",
+      yearRange: [1956, 1956],
+      yearsLabel: "1956",
+      sortWeight: 60,
+      tags: { types: ["图书文献"], themes: ["政治经济学"], periods: ["建国初期"] },
+      capabilities: { ebook: true, pdf: false, text: false, search: false, ai: false },
+      aiEnabled: false,
+    },
+    {
+      datasetId: "restricted",
+      type: "book",
+      title: "登录后可见书籍",
+      language: "zh-CN",
+      itemCount: 1,
+      indexObject: "content/books/restricted/index.jox",
+      access: "authenticated",
+      tags: { types: ["图书文献"], themes: ["党史与文献"], periods: ["建国初期"] },
+      aiEnabled: true,
+    },
+  ],
+};
+
+function defaultIndexFor(indexObject: string) {
+  if (indexObject === "content/books/solo/index.jox") {
+    return {
+      formatVersion: "jojo-delivery-index/1",
+      revision: 1,
+      datasetId: "solo",
+      type: "book",
+      title: "青年政治经济学读本",
+      language: "zh-CN",
+      items: [
+        {
+          itemKey: "full-book",
+          itemId: "solo-full",
+          order: 1,
+          title: "青年政治经济学读本",
+          manifestObject: "content/books/solo/full-book/manifest.jox",
+          publicationStatus: "published",
+        },
+      ],
+    };
+  }
+  if (indexObject === "content/newspapers/rmrb/index.jox") {
+    return {
+      formatVersion: "jojo-delivery-index/1",
+      revision: 1,
+      datasetId: "rmrb",
+      type: "newspaper",
+      title: "人民日报",
+      language: "zh-CN",
+      items: [],
+    };
+  }
+  return {
+    formatVersion: "jojo-delivery-index/1",
+    revision: 1,
+    datasetId: "mao",
+    type: "book-series",
+    title: "毛泽东文集",
+    language: "zh-CN",
+    items: [
+      {
+        itemKey: "volume-1",
+        itemId: "mao-1",
+        order: 1,
+        title: "毛泽东文集 第一卷",
+        manifestObject: "content/books/mao/volume-1/manifest.jox",
+        publicationStatus: "published",
+      },
+      {
+        itemKey: "volume-2",
+        itemId: "mao-2",
+        order: 2,
+        title: "毛泽东文集 第二卷",
+        manifestObject: "content/books/mao/volume-2/manifest.jox",
+        publicationStatus: "published",
+      },
+    ],
+  };
+}
+
 beforeEach(() => {
   window.localStorage.clear();
   useAccountSessionStore.setState({ initialized: true, userId: null, displayName: null });
 
   useRecentReadingStore.setState({ items: [] });
-  catalogMocks.list.mockReset();
-  catalogMocks.getSources.mockReset();
   catalogMocks.loadBookCoverUrl.mockReset();
   catalogMocks.loadCatalog.mockReset();
+  catalogMocks.loadItem.mockReset();
+  catalogMocks.downloadExport.mockReset();
+  catalogMocks.fetchJson.mockReset();
+  catalogMocks.fetchDecodedBytes.mockReset();
   shelfMocks.loadBookshelf.mockReset();
   shelfMocks.setBookshelf.mockReset();
   catalogMocks.loadBookCoverUrl.mockResolvedValue(undefined);
-  catalogMocks.loadCatalog.mockResolvedValue({ datasets: [{ datasetId: "mao", type: "book-series" }, { datasetId: "solo", type: "book" }] });
+  catalogMocks.loadCatalog.mockResolvedValue(DEFAULT_CATALOG);
+  catalogMocks.loadItem.mockResolvedValue({
+    dataset: { datasetId: "solo", title: "青年政治经济学读本", type: "book", indexObject: "content/books/solo/index.jox" },
+    item: { itemKey: "full-book", itemId: "solo-full", order: 1, title: "青年政治经济学读本", manifestObject: "content/books/solo/full-book/manifest.jox" },
+    manifest: {
+      formatVersion: "jojo-item-manifest/1",
+      revision: 1,
+      itemId: "solo-full",
+      datasetId: "solo",
+      itemKey: "full-book",
+      title: "青年政治经济学读本",
+      language: "zh-CN",
+      assets: [],
+      exports: [{ id: "export:epub", role: "export", kind: "epub", objectKey: "content/books/solo/book.epub" }],
+      content: { chapters: [{ id: "ch-1", title: "第一章 劳动与价值", blocks: [] }] },
+    },
+  });
+  catalogMocks.downloadExport.mockResolvedValue(undefined);
+  catalogMocks.fetchJson.mockImplementation(async (objectKey: string) => defaultIndexFor(objectKey));
   shelfMocks.loadBookshelf.mockResolvedValue([]);
   shelfMocks.setBookshelf.mockResolvedValue(undefined);
-  catalogMocks.list.mockResolvedValue([
-    { id: "mao", title: "毛泽东文集", type: "book-series", sources_count: 2 },
-    { id: "solo", title: "青年政治经济学读本", type: "book", sources_count: 1 },
-    { id: "restricted", title: "登录后可见书籍", type: "book", sources_count: 1, access: "authenticated" },
-    { id: "paper-data", title: "报刊测试集", type: "newspaper", sources_count: 1 },
-  ]);
-  catalogMocks.getSources.mockImplementation(async (datasetId: string) => datasetId === "solo"
-    ? [{ id: "solo-full", itemKey: "full-book", title: "青年政治经济学读本", published: true }]
-    : [
-        { id: "mao-1", itemKey: "volume-1", title: "毛泽东文集 第一卷", published: true },
-        { id: "mao-2", itemKey: "volume-2", title: "毛泽东文集 第二卷", published: true },
-      ]);
 });
 
 afterEach(() => {
@@ -116,7 +239,6 @@ describe("app homepage", () => {
 
   it("shows a truthful empty state until something has been opened", async () => {
     renderAt("/");
-    // Settle the real lazy route import before checking its rendered state.
     await act(async () => { await vi.dynamicImportSettled(); });
 
     expect(await screen.findByText("还没有阅读记录")).toBeTruthy();
@@ -125,86 +247,99 @@ describe("app homepage", () => {
     expect(screen.getByRole("link", { name: /^去资料库\s*→$/ }).getAttribute("href")).toBe("/library");
   });
 
-  it("lets readers choose a title instead of opening the first match on submit", async () => {
+  it("lets readers choose a periodical or book title and offers a fulltext search shortcut", async () => {
     renderAt("/");
-    const input = await screen.findByRole("searchbox", { name: "搜索书名" });
-    await waitFor(() => expect(catalogMocks.list).toHaveBeenCalled());
+    const input = await screen.findByRole("searchbox", { name: "搜索资料" });
+    await waitFor(() => expect(catalogMocks.loadCatalog).toHaveBeenCalled());
     fireEvent.change(input, { target: { value: "毛文集" } });
-    const book = await screen.findByRole("link", { name: "毛泽东文集" });
-    expect(screen.queryByRole("button", { name: "找书" })).toBeNull();
+    const book = await screen.findByRole("link", { name: /毛泽东文集/ });
+    expect(within(book).getByText("图书")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /在全文检索中搜“毛文集”/ }).getAttribute("href")).toBe("/search?keyword=%E6%AF%9B%E6%96%87%E9%9B%86");
     fireEvent.submit(screen.getByRole("search"));
     expect(window.location.pathname).toBe("/");
-    expect(screen.getByRole("region", { name: "书名匹配结果" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "馆藏匹配结果" })).toBeTruthy();
     expect(document.activeElement).not.toBe(input);
     fireEvent.click(book);
     await waitFor(() => expect(window.location.pathname).toBe("/library/mao"));
   });
 
-  it.each(["mao", "mzd"])("matches pinyin query %s while preserving book visibility", async (query) => {
-    catalogMocks.list.mockResolvedValue([
-      { id: "mao", title: "毛泽东文集", type: "book-series", sources_count: 2 },
-      { id: "solo", title: "青年政治经济学读本", type: "book", sources_count: 1 },
-      { id: "restricted-mao", title: "毛泽东研究资料", type: "book", sources_count: 1, access: "authenticated" },
-    ]);
+  it("matches periodicals in the unified homepage search dropdown", async () => {
     renderAt("/");
-    fireEvent.change(await screen.findByRole("searchbox", { name: "搜索书名" }), { target: { value: query } });
+    const input = await screen.findByRole("searchbox", { name: "搜索资料" });
+    fireEvent.change(input, { target: { value: "人民日报" } });
+    const paper = await screen.findByRole("link", { name: /^报纸\s*人民日报/ });
+    expect(within(paper).getByText("报纸")).toBeTruthy();
+    expect(paper.getAttribute("href")).toBe("/library/rmrb?returnTo=%2F");
+  });
 
-    const book = await screen.findByRole("link", { name: "毛泽东文集" });
+  it.each(["mao", "mzd"])("matches pinyin query %s while preserving book visibility", async (query) => {
+    catalogMocks.loadCatalog.mockResolvedValue({
+      formatVersion: 1,
+      datasets: [
+        { datasetId: "mao", title: "毛泽东文集", type: "book-series", language: "zh-CN", itemCount: 2, indexObject: "content/books/mao/index.jox" },
+        { datasetId: "solo", title: "青年政治经济学读本", type: "book", language: "zh-CN", itemCount: 1, indexObject: "content/books/solo/index.jox" },
+        { datasetId: "restricted-mao", title: "毛泽东研究资料", type: "book", language: "zh-CN", itemCount: 1, indexObject: "content/books/restricted-mao/index.jox", access: "authenticated" },
+      ],
+    });
+    renderAt("/");
+    fireEvent.change(await screen.findByRole("searchbox", { name: "搜索资料" }), { target: { value: query } });
+
+    const book = await screen.findByRole("link", { name: /毛泽东文集/ });
     expect(book.getAttribute("href")).toBe("/library/mao?returnTo=%2F");
-    expect(screen.queryByRole("link", { name: "青年政治经济学读本" })).toBeNull();
-    expect(screen.queryByRole("link", { name: "毛泽东研究资料" })).toBeNull();
-    expect(screen.queryByText(/没有找到相近书名/)).toBeNull();
+    expect(screen.queryByRole("link", { name: /青年政治经济学读本/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /毛泽东研究资料/ })).toBeNull();
+    expect(screen.queryByText(/没有找到相近资料/)).toBeNull();
 
     act(() => useAccountSessionStore.setState({ initialized: true, userId: "reader-1", displayName: "测试读者" }));
-    expect(await screen.findByRole("link", { name: "毛泽东研究资料" })).toBeTruthy();
-    expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "搜索书名" }).value).toBe(query);
+    expect(await screen.findByRole("link", { name: /毛泽东研究资料/ })).toBeTruthy();
+    expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "搜索资料" }).value).toBe(query);
   });
 
   it("dismisses title suggestions outside the search area and reopens them on focus", async () => {
     renderAt("/");
-    const input = await screen.findByRole("searchbox", { name: "搜索书名" });
+    const input = await screen.findByRole("searchbox", { name: "搜索资料" });
     fireEvent.change(input, { target: { value: "毛文集" } });
-    const book = await screen.findByRole("link", { name: "毛泽东文集" });
+    const book = await screen.findByRole("link", { name: /毛泽东文集/ });
     fireEvent.pointerDown(book);
-    expect(screen.getByRole("region", { name: "书名匹配结果" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "馆藏匹配结果" })).toBeTruthy();
     fireEvent.pointerDown(screen.getByRole("heading", { name: "继续阅读" }));
-    expect(screen.queryByRole("region", { name: "书名匹配结果" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "馆藏匹配结果" })).toBeNull();
     expect((input as HTMLInputElement).value).toBe("毛文集");
     fireEvent.focus(input);
-    expect(screen.getByRole("link", { name: "毛泽东文集" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /毛泽东文集/ })).toBeTruthy();
     fireEvent.keyDown(input, { key: "Escape" });
-    expect(screen.queryByRole("region", { name: "书名匹配结果" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "馆藏匹配结果" })).toBeNull();
   });
 
   it("distinguishes a loading or failed catalog from no matches and retries the current query", async () => {
     let rejectCatalog!: (reason: Error) => void;
-    catalogMocks.list.mockImplementationOnce(() => new Promise((_, reject) => { rejectCatalog = reject; }));
+    catalogMocks.loadCatalog.mockImplementationOnce(() => new Promise((_, reject) => { rejectCatalog = reject; }));
     renderAt("/");
-    fireEvent.change(await screen.findByRole("searchbox", { name: "搜索书名" }), { target: { value: "毛文集" } });
-    expect(screen.getByRole("status").textContent).toContain("正在载入书籍目录");
-    expect(screen.queryByText(/没有找到相近书名/)).toBeNull();
+    fireEvent.change(await screen.findByRole("searchbox", { name: "搜索资料" }), { target: { value: "毛文集" } });
+    expect(screen.getByRole("status").textContent).toContain("正在载入馆藏目录");
+    expect(screen.queryByText(/没有找到相近资料/)).toBeNull();
 
     await act(async () => rejectCatalog(new Error("offline")));
-    expect(screen.getByRole("alert").textContent).toContain("书籍目录暂时无法载入");
-    expect(screen.queryByText(/没有找到相近书名/)).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("馆藏目录暂时无法载入");
+    expect(screen.queryByText(/没有找到相近资料/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "重新载入" }));
 
-    expect(await screen.findByRole("link", { name: "毛泽东文集" })).toBeTruthy();
-    expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "搜索书名" }).value).toBe("毛文集");
+    expect(await screen.findByRole("link", { name: /毛泽东文集/ })).toBeTruthy();
+    expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "搜索资料" }).value).toBe("毛文集");
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(catalogMocks.list).toHaveBeenCalledTimes(2);
+    expect(catalogMocks.loadCatalog).toHaveBeenCalledTimes(2);
   });
 
-  it("only shows no matches after the book catalog has loaded successfully", async () => {
-    catalogMocks.list.mockResolvedValue([]);
+  it("only shows no matches after the catalog has loaded successfully", async () => {
+    catalogMocks.loadCatalog.mockResolvedValue({ formatVersion: 1, datasets: [] });
     renderAt("/");
-    fireEvent.change(await screen.findByRole("searchbox", { name: "搜索书名" }), { target: { value: "不存在的书名" } });
-    expect(await screen.findByText("没有找到相近书名，请换个书名关键词。")).toBeTruthy();
+    fireEvent.change(await screen.findByRole("searchbox", { name: "搜索资料" }), { target: { value: "不存在的书名" } });
+    expect(await screen.findByText("没有找到相近资料，请换个关键词或尝试全文检索。")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("keeps existing reading records recoverable when the visibility catalog fails", async () => {
-    catalogMocks.list.mockRejectedValueOnce(new Error("offline"));
+    catalogMocks.loadCatalog.mockRejectedValueOnce(new Error("offline"));
     useRecentReadingStore.setState({ items: [{
       id: "book:solo:full-book", kind: "book", datasetId: "solo", itemKey: "full-book",
       title: "青年政治经济学读本", subtitle: "第一章", href: "/book/solo/full-book",
@@ -328,7 +463,10 @@ describe("app homepage", () => {
   });
 
   it("shows the last book chapter once and keeps progress exclusive to books", async () => {
-    catalogMocks.list.mockResolvedValue([{ id: "philosophy-new", title: "大众哲学", type: "book" }]);
+    catalogMocks.loadCatalog.mockResolvedValue({
+      formatVersion: 1,
+      datasets: [{ datasetId: "philosophy-new", title: "大众哲学", type: "book", language: "zh-CN", indexObject: "content/books/philosophy-new/index.jox" }],
+    });
     useRecentReadingStore.setState({
       items: [
         {
@@ -394,7 +532,7 @@ describe("app homepage", () => {
     });
 
     renderAt("/");
-    await waitFor(() => expect(catalogMocks.list).toHaveBeenCalled());
+    await waitFor(() => expect(catalogMocks.loadCatalog).toHaveBeenCalled());
     expect(screen.queryByRole("link", { name: /登录后可见书籍/ })).toBeNull();
 
     act(() => useAccountSessionStore.setState({ initialized: true, userId: "reader-1", displayName: "测试读者" }));
@@ -403,10 +541,11 @@ describe("app homepage", () => {
 });
 
 describe("app library", () => {
-  it("keeps authenticated books out of the signed-out catalog", async () => {
+  it("keeps authenticated books out of the signed-out catalog while showing non-AI books", async () => {
     renderAt("/library?type=book");
 
     await screen.findByRole("link", { name: /毛泽东文集/ });
+    expect(screen.getByRole("link", { name: /青年政治经济学读本/ })).toBeTruthy();
     expect(screen.queryByText("登录后可见书籍")).toBeNull();
 
     act(() => useAccountSessionStore.setState({ initialized: true, userId: "reader-1", displayName: "测试读者" }));
@@ -418,10 +557,67 @@ describe("app library", () => {
 
     await waitFor(() => expect(window.location.pathname).toBe("/account"));
     expect(window.location.search).toBe("?returnTo=%2Flibrary%2Frestricted");
-    expect(catalogMocks.getSources).not.toHaveBeenCalledWith("restricted");
+    expect(catalogMocks.fetchJson).not.toHaveBeenCalledWith("content/books/restricted/index.jox");
   });
 
-  it("filters to books and opens a collection without exposing an Agent tab", async () => {
+  it("filters by theme, multi-label content types, period, and sort order", async () => {
+    catalogMocks.loadCatalog.mockResolvedValue({
+      formatVersion: 1,
+      datasets: [
+        ...DEFAULT_CATALOG.datasets,
+        {
+          datasetId: "xqn",
+          type: "magazine",
+          title: "新青年",
+          language: "zh-CN",
+          description: "中国近现代史上最具影响力的革命期刊，后经整理合编为影印与图书合集。",
+          itemCount: 12,
+          indexObject: "content/newspapers/xqn/index.jox",
+          yearRange: [1915, 1926],
+          yearsLabel: "1915–1926",
+          sortWeight: 88,
+          tags: { types: ["期刊", "图书文献"], themes: ["党史与文献"], periods: ["建党与早期"] },
+          capabilities: { pdf: true, text: false, search: false, ai: false, ebook: true },
+        },
+      ],
+    });
+
+    renderAt("/library");
+    await screen.findByRole("link", { name: /新青年/ });
+    expect(document.querySelector(".library-card-desc")).toBeNull();
+    expect(document.querySelector(".library-badge.is-tone-umber")).toBeTruthy();
+
+    // Multi-label cross-listed dataset appears in both 期刊 and 图书文献.
+    fireEvent.click(screen.getByRole("button", { name: "期刊" }));
+    expect(screen.getByRole("link", { name: /新青年/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /毛泽东文集/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "图书文献" }));
+    expect(screen.getByRole("link", { name: /新青年/ })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /毛泽东文集/ })).toBeTruthy();
+
+    // Filter by theme + period via custom Select comboboxes.
+    fireEvent.click(screen.getByRole("button", { name: "全部类型" }));
+    fireEvent.click(screen.getByRole("button", { name: "党史与文献" }));
+    expect(screen.getByRole("link", { name: /新青年/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /毛泽东文集/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "全部馆藏" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "历史时期" }));
+    fireEvent.click(screen.getByRole("option", { name: "建党与早期" }));
+    expect(screen.getByRole("link", { name: /新青年/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /青年政治经济学读本/ })).toBeNull();
+
+    // Clear period filter and sort by yearDesc.
+    fireEvent.click(screen.getByRole("combobox", { name: "历史时期" }));
+    fireEvent.click(screen.getByRole("option", { name: "全部时期" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "排序" }));
+    fireEvent.click(screen.getByRole("option", { name: "年代降序" }));
+    const titles = Array.from(document.querySelectorAll(".library-main .cover-card strong")).map((node) => node.textContent);
+    expect(titles.indexOf("毛泽东文集")).toBeLessThan(titles.indexOf("新青年"));
+  });
+
+  it("opens a multi-volume collection detail view and toggles volumes without exposing Agent tabs", async () => {
     renderAt("/library?type=book");
 
     const collection = await screen.findByRole("link", { name: /毛泽东文集/ });
@@ -433,29 +629,23 @@ describe("app library", () => {
     fireEvent.click(collection);
     await waitFor(() => expect(window.location.pathname).toBe("/library/mao"));
     expect((await screen.findAllByText("毛泽东文集 第一卷")).length).toBeGreaterThan(0);
-    expect(catalogMocks.getSources).toHaveBeenCalledWith("mao");
+    expect(catalogMocks.fetchJson).toHaveBeenCalledWith("content/books/mao/index.jox");
+    expect(screen.getByRole("link", { name: "开始阅读（第一册）" }).getAttribute("href")).toBe("/book/mao/volume-1");
+    expect(screen.getByRole("link", { name: "在本资料中全文检索 →" }).getAttribute("href")).toBe("/search?type=book&dataset=mao");
   });
 
-  it("distinguishes single books from collections and opens a single book in one click", async () => {
+  it("opens any single book in the unified detail view without auto-redirecting", async () => {
     renderAt("/library?type=book");
 
     const single = await screen.findByRole("link", { name: /青年政治经济学读本/ });
-    const collection = screen.getByRole("link", { name: /毛泽东文集/ });
-    expect(within(single).getByText("单册 · 直接阅读")).toBeTruthy();
-    expect(within(collection).getByText("2 册 · 选择分册")).toBeTruthy();
-
     fireEvent.click(single);
-    await waitFor(() => expect(window.location.pathname).toBe("/book/solo/full-book"));
-    expect(window.location.search).toBe("?returnTo=%2Flibrary%3Ftype%3Dbook");
-    expect(await screen.findByRole("heading", { name: "书籍阅读器" })).toBeTruthy();
-  });
 
-  it("never leaves a single book on the collection page", async () => {
-    renderAt("/library/solo");
-
-    await waitFor(() => expect(window.location.pathname).toBe("/book/solo/full-book"));
-    expect(window.location.search).toBe("?returnTo=%2Flibrary%3Ftype%3Dbook");
-    await waitFor(() => expect(screen.queryByRole("heading", { name: "青年政治经济学读本" })).toBeNull());
+    await waitFor(() => expect(window.location.pathname).toBe("/library/solo"));
+    expect(await screen.findByRole("heading", { name: "青年政治经济学读本" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "开始阅读" }).getAttribute("href")).toBe("/book/solo/full-book");
+    expect(await screen.findByRole("link", { name: /第一章 劳动与价值/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "下载 EPUB" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "在本资料中全文检索 →" })).toBeNull();
   });
 
   it("sends signed-out readers to login before changing the bookshelf", async () => {
@@ -469,7 +659,7 @@ describe("app library", () => {
     expect(shelfMocks.setBookshelf).not.toHaveBeenCalled();
   });
 
-  it("uses the signed-in reader's server bookshelf", async () => {
+  it("uses the signed-in reader's server bookshelf from single book cards", async () => {
     renderAt("/library?type=book");
     act(() => useAccountSessionStore.setState({ initialized: true, userId: "reader-1", displayName: "测试读者" }));
 
@@ -506,13 +696,14 @@ describe("app library", () => {
     expect(await screen.findByRole("button", { name: "移出书架：毛泽东文集 第二卷" })).toBeTruthy();
   });
 
-  it("removes the redundant library heading, date and search controls", async () => {
+  it("presents clean theme sidebar and concise toolbar controls", async () => {
     renderAt("/library");
     await screen.findByRole("link", { name: /人民日报/ });
 
-    expect(screen.queryByText("全部馆藏")).toBeNull();
+    expect(screen.getByRole("button", { name: "全部馆藏" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "时政新闻" })).toBeTruthy();
     expect(screen.queryByText("打开日期")).toBeNull();
-    expect(screen.queryByPlaceholderText("搜索资料库")).toBeNull();
+    expect(screen.queryByText("目录模式")).toBeNull();
     expect(screen.getByRole("searchbox", { name: "搜索馆藏" })).toBeTruthy();
   });
 
@@ -526,11 +717,14 @@ describe("app library", () => {
   });
 
   it.each(["mao", "maozedong", "mzd"])("filters library titles by %s without exposing restricted books", async (query) => {
-    catalogMocks.list.mockResolvedValue([
-      { id: "mao", title: "毛泽东文集", type: "book-series", sources_count: 2 },
-      { id: "solo", title: "青年政治经济学读本", type: "book", sources_count: 1 },
-      { id: "restricted-mao", title: "毛泽东研究资料", type: "book", sources_count: 1, access: "authenticated" },
-    ]);
+    catalogMocks.loadCatalog.mockResolvedValue({
+      formatVersion: 1,
+      datasets: [
+        { datasetId: "mao", title: "毛泽东文集", type: "book-series", language: "zh-CN", itemCount: 2, indexObject: "content/books/mao/index.jox" },
+        { datasetId: "solo", title: "青年政治经济学读本", type: "book", language: "zh-CN", itemCount: 1, indexObject: "content/books/solo/index.jox" },
+        { datasetId: "restricted-mao", title: "毛泽东研究资料", type: "book", language: "zh-CN", itemCount: 1, indexObject: "content/books/restricted-mao/index.jox", access: "authenticated" },
+      ],
+    });
     renderAt("/library");
     await screen.findByRole("link", { name: /毛泽东文集/ });
     fireEvent.change(screen.getByRole("searchbox", { name: "搜索馆藏" }), { target: { value: query } });
@@ -543,42 +737,62 @@ describe("app library", () => {
   });
 
   it.each(["mao", "maozedong", "mzd"])("filters collection volumes by %s while keeping draft and restricted items hidden", async (query) => {
-    catalogMocks.getSources.mockResolvedValue([
-      { id: "mao-1", itemKey: "volume-1", title: "毛泽东文集 第一卷", published: true },
-      { id: "restricted", itemKey: "private", title: "毛泽东研究资料", access: "authenticated", published: true },
-      { id: "draft", itemKey: "draft", title: "毛泽东资料草稿", published: false },
-      { id: "other", itemKey: "other", title: "青年政治经济学读本", published: true },
-    ]);
+    catalogMocks.fetchJson.mockResolvedValue({
+      formatVersion: "jojo-delivery-index/1",
+      revision: 1,
+      datasetId: "mao",
+      type: "book-series",
+      title: "毛泽东文集",
+      language: "zh-CN",
+      items: [
+        { itemKey: "volume-1", itemId: "mao-1", order: 1, title: "毛泽东文集 第一卷", manifestObject: "m1", publicationStatus: "published" },
+        { itemKey: "private", itemId: "restricted", order: 2, title: "毛泽东研究资料", manifestObject: "m2", access: "authenticated", publicationStatus: "published" },
+        { itemKey: "draft", itemId: "draft", order: 3, title: "毛泽东资料草稿", manifestObject: "m3", publicationStatus: "draft" },
+        { itemKey: "other", itemId: "other", order: 4, title: "青年政治经济学读本", manifestObject: "m4", publicationStatus: "published" },
+      ],
+    });
     renderAt("/library/mao");
     await screen.findByRole("link", { name: /毛泽东文集 第一卷/ });
     fireEvent.change(screen.getByRole("searchbox", { name: "搜索本书分卷" }), { target: { value: query } });
     expect(screen.getByRole("link", { name: /毛泽东文集 第一卷/ })).toBeTruthy();
     expect(screen.queryByRole("link", { name: /毛泽东研究资料|毛泽东资料草稿|青年政治经济学读本/ })).toBeNull();
-    expect(screen.queryByText("没有找到匹配的资料。")).toBeNull();
+    expect(screen.queryByText("没有找到匹配的分卷。")).toBeNull();
     expect(window.location.pathname).toBe("/library/mao");
   });
 
+  it("shows bundled periodicals immediately even while the remote catalog is pending or offline", async () => {
+    let rejectCatalog!: (reason: Error) => void;
+    catalogMocks.loadCatalog.mockImplementationOnce(() => new Promise((_, reject) => { rejectCatalog = reject; }));
+
+    renderAt("/library");
+    expect(screen.getByRole("link", { name: /人民日报/ })).toBeTruthy();
+
+    rejectCatalog(new Error("offline"));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /人民日报/ })).toBeTruthy();
+  });
+
   it("retries a failed library catalog without misreporting an empty collection", async () => {
-    catalogMocks.list.mockRejectedValueOnce(new Error("offline"));
+    catalogMocks.loadCatalog.mockRejectedValueOnce(new Error("offline"));
     renderAt("/library?type=book");
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.queryByText("没有找到匹配的资料。")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "重新载入" }));
     expect(await screen.findByRole("link", { name: /毛泽东文集/ })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(catalogMocks.list).toHaveBeenCalledTimes(2);
+    expect(catalogMocks.loadCatalog).toHaveBeenCalledTimes(2);
   });
 
-  it("retries a failed volume list in place and clears its error", async () => {
-    catalogMocks.getSources.mockRejectedValueOnce(new Error("offline"));
+  it("retries a failed detail index in place and clears its error", async () => {
+    catalogMocks.fetchJson.mockRejectedValueOnce(new Error("offline"));
     renderAt("/library/mao");
-    expect((await screen.findByRole("alert")).textContent).toContain("分卷目录暂时无法载入");
+    expect((await screen.findByRole("alert")).textContent).toContain("这份资料的目录暂时无法载入");
     expect(screen.queryByText("没有找到匹配的资料。")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "重新载入" }));
     expect(await screen.findByRole("link", { name: /毛泽东文集 第一卷/ })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(catalogMocks.list).toHaveBeenCalledTimes(1);
-    expect(catalogMocks.getSources).toHaveBeenCalledTimes(2);
+    expect(catalogMocks.loadCatalog).toHaveBeenCalledTimes(1);
+    expect(catalogMocks.fetchJson).toHaveBeenCalledTimes(2);
   });
 
   it("dismisses the library keyboard when the reader swipes or submits", async () => {
@@ -606,13 +820,14 @@ describe("app library", () => {
     expect(document.activeElement).not.toBe(input);
   });
 
-  it("opens a periodical without fabricating a reading record first", async () => {
-    renderAt("/library?type=periodical");
+  it("opens a periodical detail view with reader launch link without fabricating a reading record first", async () => {
+    renderAt("/library?type=newspaper");
     const paper = await screen.findByRole("link", { name: /人民日报/ });
     fireEvent.click(paper);
 
-    await waitFor(() => expect(window.location.pathname).toBe("/archive/rmrb/19760910"));
-    // The archive reader records actual reading; opening the cover alone must not
+    await waitFor(() => expect(window.location.pathname).toBe("/library/rmrb"));
+    expect((await screen.findByRole("link", { name: "开始阅读" })).getAttribute("href")).toBe("/archive/rmrb/19760910");
+    // The archive reader records actual reading; opening the detail view alone must not
     // overwrite the synced page with page 1.
     expect(useRecentReadingStore.getState().items).toHaveLength(0);
   });

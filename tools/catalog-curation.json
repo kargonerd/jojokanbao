@@ -1,0 +1,179 @@
+{
+  "formatVersion": "jojo-catalog-curation/1",
+  "datasets": {
+    "rmrb": {
+      "type": "newspaper",
+      "title": "人民日报",
+      "publisher": "人民日报社",
+      "yearsLabel": "1946 — 至今",
+      "yearRange": [1946, null],
+      "sortWeight": 100,
+      "description": "1946 年创刊于晋冀鲁豫解放区，1949 年起为中共中央机关报。提供逐日原版版面、全文检索及文本阅读与 AI 问答。",
+      "tags": {
+        "types": ["报纸"],
+        "themes": ["时政新闻"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": true,
+        "ebook": false,
+        "search": true,
+        "ai": true
+      },
+      "periodical": {
+        "issueScheme": "calendar-date",
+        "defaultItemKey": "19760910",
+        "resolutionControl": true,
+        "enableTextLayer": true
+      }
+    },
+    "ckxx": {
+      "type": "newspaper",
+      "title": "参考消息",
+      "publisher": "新华通讯社",
+      "yearsLabel": "1957 — 1998",
+      "yearRange": [1957, 1998],
+      "sortWeight": 94,
+      "description": "新华社编译的外电外报参考刊物，1957 年扩大发行范围，是观察冷战时期国际格局与海外舆论的重要一手窗口。",
+      "tags": {
+        "types": ["报纸"],
+        "themes": ["国际外事"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": false,
+        "ebook": false,
+        "search": false,
+        "ai": false
+      },
+      "periodical": {
+        "issueScheme": "calendar-date",
+        "defaultItemKey": "19760910"
+      }
+    },
+    "whb": {
+      "type": "newspaper",
+      "title": "文汇报",
+      "publisher": "文汇报社",
+      "yearsLabel": "1938 — 1999",
+      "yearRange": [1938, 1999],
+      "sortWeight": 92,
+      "description": "创刊于 1938 年的综合性大型日报，涵盖抗战、解放战争与新中国时期文化知识界及社会报道。",
+      "tags": {
+        "types": ["报纸"],
+        "themes": ["时政新闻"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": false,
+        "ebook": false,
+        "search": false,
+        "ai": false
+      },
+      "periodical": {
+        "issueScheme": "calendar-date",
+        "defaultItemKey": "19760910"
+      }
+    },
+    "hq": {
+      "type": "magazine",
+      "title": "红旗",
+      "publisher": "中共中央主办",
+      "yearsLabel": "1958 — 1988",
+      "yearRange": [1958, 1988],
+      "sortWeight": 95,
+      "description": "中共中央主办的理论与政论刊物（1988 年停刊后改组为《求是》），集中呈现这一时期的重要社论与路线争鸣。",
+      "tags": {
+        "types": ["期刊"],
+        "themes": ["时政新闻"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": false,
+        "ebook": false,
+        "search": false,
+        "ai": false
+      },
+      "periodical": {
+        "issueScheme": "group-issue",
+        "defaultItemKey": "196419"
+      }
+    },
+    "rmhb": {
+      "type": "magazine",
+      "title": "人民画报",
+      "publisher": "人民画报社",
+      "yearsLabel": "1950 — 1976",
+      "yearRange": [1950, 1976],
+      "sortWeight": 91,
+      "description": "以纪实摄影为主的新中国大型综合画报，留存大量工业建设、农村风貌、外交往来与社会日常的历史影像。",
+      "tags": {
+        "types": ["期刊"],
+        "themes": ["文学艺术"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": false,
+        "ebook": false,
+        "search": false,
+        "ai": false
+      },
+      "periodical": {
+        "issueScheme": "group-issue",
+        "defaultItemKey": "197292"
+      }
+    },
+    "sjzs": {
+      "type": "magazine",
+      "title": "世界知识",
+      "publisher": "胡愈之等创刊 · 世界知识出版社",
+      "yearsLabel": "1934 — 2025",
+      "yearRange": [1934, 2025],
+      "sortWeight": 93,
+      "description": "横跨九十余年的连续国际政治期刊：1934 年创办于上海，历经抗战迁渝港与建国后复刊，持续追踪国际风云。",
+      "tags": {
+        "types": ["期刊"],
+        "themes": ["国际外事"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": false,
+        "ebook": false,
+        "search": false,
+        "ai": false
+      },
+      "periodical": {
+        "issueScheme": "group-issue",
+        "defaultItemKey": "196513",
+        "enableTextLayer": true
+      }
+    },
+    "mao-ze-dong-xuan-ji": {
+      "type": "book-series",
+      "title": "毛泽东选集",
+      "authors": ["毛泽东"],
+      "publisher": "人民出版社",
+      "yearsLabel": "1925 — 1957",
+      "yearRange": [1925, 1957],
+      "sortWeight": 99,
+      "description": "收录中国革命各历史时期至社会主义改造初期的主要著作，支持分卷阅读、书内搜索、听书与 AI 原文问答。",
+      "tags": {
+        "types": ["图书文献"],
+        "themes": ["党史与文献"]
+      }
+    },
+    "mao-ze-dong-zi-shu": {
+      "type": "book",
+      "title": "毛泽东自述",
+      "authors": ["毛泽东", "埃德加·斯诺"],
+      "yearsLabel": "1936",
+      "yearRange": [1936, 1936],
+      "sortWeight": 88,
+      "description": "1936 年保安窑洞中由斯诺记录整理的口述生平，涵盖求学经历、建党早期至长征到达陕北的亲历回忆。",
+      "tags": {
+        "types": ["图书文献"],
+        "themes": ["党史与文献"]
+      }
+    }
+  }
+}

@@ -7,6 +7,7 @@ import {
   selectPublishedBooks,
   selectPublishedBookVolumes,
 } from "./books";
+import { selectPublishedPeriodicals } from "./periodicals";
 
 describe("mobile book catalog", () => {
   it("migrates a legacy whole-book percentage to a chapter position", () => {
@@ -61,5 +62,29 @@ describe("mobile book catalog", () => {
       trailingEllipsis: true,
     });
     expect(result?.before.endsWith("劳动")).toBe(true);
+  });
+
+  it("merges dynamic periodicals with curated tags and capabilities", () => {
+    const entries: JojoCatalogEntry[] = [
+      {
+        datasetId: "jczbrb",
+        type: "newspaper",
+        title: "晋察冀日报",
+        language: "zh-CN",
+        yearsLabel: "1937–1948",
+        yearRange: [1937, 1948],
+        indexObject: "content/newspapers/jczbrb/index.jox",
+        tags: { types: ["报纸"], themes: ["时政新闻"] },
+        capabilities: { pdf: false, text: true },
+        periodical: { issueScheme: "group-issue", defaultItemKey: "19480101" },
+      },
+    ];
+    const resolved = selectPublishedPeriodicals(entries);
+    const jczb = resolved.find((item) => item.datasetId === "jczbrb");
+    expect(jczb).toBeDefined();
+    expect(jczb?.defaultIssueId).toBe("19480101");
+    expect(jczb?.tags?.periods).toEqual(["土地革命与抗战", "解放战争"]);
+    expect(jczb?.capabilities).toMatchObject({ pdf: false, text: true });
+    expect(resolved.some((item) => item.datasetId === "rmrb")).toBe(true);
   });
 });

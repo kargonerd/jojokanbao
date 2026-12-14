@@ -1,4 +1,4 @@
-import { libraryBookPolicy, isLibrarySourceEnabled } from "@jojo/content";
+import { libraryBookPolicy, isLibrarySourceEnabled, resolveItemReadingModes } from "@jojo/content";
 import { useLibraryPreferencesStore } from "../../library/preferencesStore";
 import DOMPurify from "dompurify";
 import { renderedChapter, shouldRenderChapterTitle } from "@jojo/content/book-renderer";
@@ -27,6 +27,7 @@ import { ReadingLoadingState } from "../../reading/ReadingLoadingState";
 import { SpeechPlayer } from "../../reading/SpeechPlayer";
 import { speechSegments } from "../../reading/speech";
 import { BookReader } from "../components/BookReader";
+import { PdfBookReader } from "../components/PdfBookReader";
 import { useAccountSessionStore } from "../../account/session";
 import { browserOfflineBookIdentity } from "../../offline/identity";
 import { useOfflineBooksStore } from "../../offline/books";
@@ -204,6 +205,7 @@ export function ReaderPage() {
   const [focusAnchorId, setFocusAnchorId] = useState(requestedAnnotation);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [pdfDocState, setPdfDocState] = useState<{ key: string; ready: boolean; error: string }>({ key: "", ready: false, error: "" });
   const { initialized: authInitialized, userId } = useAccountSessionStore();
   const offlineIdentityVersion = useOfflineBooksStore((state) => state.identityVersion);
   const bookLoadKey = JSON.stringify([datasetId, itemKey, requestedAnnotation, requestedChapter, requestedQuote, authInitialized, userId, offlineIdentityVersion, enabledSources]);
@@ -325,7 +327,7 @@ export function ReaderPage() {
       if (!active) return;
       setLoaded(value);
       setLoadedBookKey(bookLoadKey);
-      const requested = value.manifest.content.chapters?.find((chapter) => chapter.id === requestedChapter);
+      const requested = value.manifest.content?.chapters?.find((chapter) => chapter.id === requestedChapter);
       setFocusAnchorId(requestedAnnotation);
       const normalizedQuote = requestedQuote
         .replace(/^…+|…+$/g, "")
@@ -334,8 +336,8 @@ export function ReaderPage() {
       setFocusText(normalizedQuote
         ? { text: normalizedQuote.slice(0, 80), token: Date.now() }
         : undefined);
-      const resumed = savedResume && value.manifest.content.chapters?.find((chapter) => chapter.id === savedResume.chapterId);
-      setActiveChapter(requested?.id || resumed?.id || value.manifest.content.chapters?.[0]?.id || "");
+      const resumed = savedResume && value.manifest.content?.chapters?.find((chapter) => chapter.id === savedResume.chapterId);
+      setActiveChapter(requested?.id || resumed?.id || value.manifest.content?.chapters?.[0]?.id || "");
     }).catch((reason: Error) => { if (active) setError(reason.message); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [readingKey, bookLoadKey, datasetId, itemKey, requestedAnnotation, requestedChapter, requestedQuote]);
@@ -416,13 +418,21 @@ export function ReaderPage() {
 
   followReferenceRef.current = followAnnotationReference;
 
-  const toc = useMemo(() => flattenToc(loaded?.manifest.content.toc), [loaded]);
+  const toc = useMemo(() => flattenToc(loaded?.manifest.content?.toc), [loaded]);
+  const readingModes = useMemo(() => (loaded ? resolveItemReadingModes(loaded.manifest) : null), [loaded]);
+  const isPdfOnlyBook = Boolean(readingModes && readingModes.pdf && !readingModes.ebook);
   const spokenChapter = useMemo(() => fragment
     ? speechSegments(fragment.title, fragment.body.value, fragment.body.format)
     : [], [fragment]);
   const analyticsAccess = loaded && libraryBookPolicy(loaded.entry, loaded.index, loaded.item, loaded.manifest).access;
   const readingStateIsCurrent = readingStateKey === readingKey;
-  useReadingAnalytics("book", `${datasetId}:${itemKey}`, readingStateIsCurrent && Boolean(loaded && loadedBookKey === bookLoadKey && fragment && !loading && (analyticsAccess !== "authenticated" || (readerIdentityReady && Boolean(readerUserId)))), readingStateIsCurrent && Boolean(error));
+  const contentReady = isPdfOnlyBook
+    ? (pdfDocState.key === readingKey && pdfDocState.ready)
+    : Boolean(fragment);
+  const contentFailed = isPdfOnlyBook
+    ? Boolean(error || (pdfDocState.key === readingKey && pdfDocState.error))
+    : Boolean(error);
+  useReadingAnalytics("book", `${datasetId}:${itemKey}`, readingStateIsCurrent && Boolean(loaded && loadedBookKey === bookLoadKey && contentReady && !loading && (analyticsAccess !== "authenticated" || (readerIdentityReady && Boolean(readerUserId)))), readingStateIsCurrent && contentFailed);
   if (loading || (loaded && loadedBookKey !== bookLoadKey)) return <ReadingLoadingState kind="book" status="正在打开书籍" fullscreen />;
   if (!loaded) return <div className="p-8 text-center text-muted">{error || "内容不存在"}</div>;
   const { access, librarySource, publicationStatus } = libraryBookPolicy(loaded.entry, loaded.index, loaded.item, loaded.manifest);
@@ -433,7 +443,19 @@ export function ReaderPage() {
     const returnTo = `${window.location.pathname}${window.location.search}`;
     return <main className="flex min-h-screen items-center justify-center bg-paper px-6 text-center"><div className="max-w-md border-l-2 border-red pl-6 text-left"><p className="m-0 text-xs tracking-[.18em] text-red">登录后阅读</p><h1 className="my-4 text-2xl">{loaded.manifest.title}</h1><p className="text-sm leading-7 text-muted">这本书需要登录后阅读。登录后会回到这里。</p><Link className="text-sm font-bold text-red no-underline" to={`/account?returnTo=${encodeURIComponent(returnTo)}`}>登录 / 注册 →</Link></div></main>;
   }
-  const chapters = loaded.manifest.content.chapters ?? [];
+  if (isPdfOnlyBook) {
+    return (
+      <PdfBookReader
+        key={`${loaded.manifest.datasetId}:${loaded.item.itemKey}`}
+        loaded={loaded}
+        datasetId={loaded.manifest.datasetId}
+        itemKey={loaded.item.itemKey}
+        backHref={readerReturnTo}
+        onStatusChange={(ready, pdfErr) => setPdfDocState({ key: readingKey, ready, error: pdfErr || "" })}
+      />
+    );
+  }
+  const chapters = loaded.manifest.content?.chapters ?? [];
   const savedResume = recentBookResume(useRecentReadingStore.getState().items, datasetId ?? "", itemKey ?? "");
   const resumePosition = savedResume && chapters.some((chapter) => chapter.id === savedResume.chapterId)
     ? savedResume : undefined;

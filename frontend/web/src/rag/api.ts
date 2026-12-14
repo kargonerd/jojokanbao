@@ -1,5 +1,5 @@
 import { useLibraryPreferencesStore } from "../library/preferencesStore";
-import { libraryBookPolicy, supportsJojoDatasetAi } from "@jojo/content";
+import { libraryBookPolicy, resolveCuratedDatasetTags, supportsJojoDatasetAi } from "@jojo/content";
 import { agentAskUrl } from "../api/agentGateway";
 import { randomId } from "../lib/randomId";
 import { loadCatalog, loadDataset } from "./content";
@@ -100,15 +100,23 @@ async function accessToken(): Promise<string> {
 // Public
 export const notebookApi = {
   list: async (): Promise<RagNotebook[]> => (await loadCatalog()).datasets.filter((dataset) => (
-    dataset.publicationStatus !== "draft" && supportsJojoDatasetAi(dataset)
-    && (dataset.type === "book" || dataset.type === "book-series")
+    dataset.publicationStatus !== "draft"
+    && supportsJojoDatasetAi(dataset)
+    && (
+      dataset.type === "book"
+      || dataset.type === "book-series"
+      || dataset.type === "newspaper"
+      || dataset.type === "magazine"
+    )
   )).map((dataset) => ({
     id: dataset.datasetId,
     title: dataset.title,
     sources_count: dataset.itemCount,
     type: dataset.type,
     indexObject: dataset.indexObject,
-    aiEnabled: dataset.aiEnabled,
+    aiEnabled: supportsJojoDatasetAi(dataset),
+    tags: resolveCuratedDatasetTags(dataset),
+    yearsLabel: dataset.yearsLabel,
     ...libraryBookPolicy(dataset),
   })),
   getSources: async (nid: string): Promise<RagSource[]> => {

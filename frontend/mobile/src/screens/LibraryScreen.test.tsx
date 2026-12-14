@@ -24,7 +24,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("react-native", async () => {
   const { createElement, Fragment } = await import("react");
   return {
-    ActivityIndicator: "progress", Pressable: "button", Text: "span", TextInput: "input", View: "div",
+    ActivityIndicator: "progress", Pressable: "button", Text: "span", TextInput: "input", View: "div", ScrollView: "nav",
     Modal: "dialog",
     AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
     FlatList: ({ data, renderItem, keyExtractor }: {
@@ -58,6 +58,10 @@ vi.mock("../components/ScreenHeader", () => ({ ScreenHeader: "header" }));
 vi.mock("../lib/books", async () => ({
   loadMobileBooks: () => mocks.loadBooks(), loadMobileBookVolumes: mocks.volumes, resolveMobileBookOpenTarget: mocks.openTarget,
   fuzzyBookTitleScore: (await import("@jojo/content/book-title-search")).fuzzyBookTitleScore,
+}));
+vi.mock("../lib/periodicals", () => ({
+  loadMobilePeriodicals: async () => [...ARCHIVE_PUBLICATIONS],
+  loadMobileDatasetCover: async () => undefined,
 }));
 vi.mock("../lib/haptics", () => ({ impactHaptic: vi.fn() }));
 vi.mock("../store/mobileStore", () => ({

@@ -1,0 +1,128 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { gzipSync } from "node:zlib";
+import { gunzipJoxJson, transformJoxBytes, type JojoCatalog, type JojoDatasetIndex } from "@jojo/content";
+import { afterEach, describe, expect, it } from "vitest";
+import { curateDeliveryCatalog } from "../src/catalog-curate";
+
+const tempDirs: string[] = [];
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+async function putJox(root: string, key: string, value: unknown) {
+  const target = path.join(root, ...key.split("/"));
+  await mkdir(path.dirname(target), { recursive: true });
+  await writeFile(target, transformJoxBytes(gzipSync(JSON.stringify(value)), key));
+}
+
+describe("catalog curation registry", () => {
+  it("applies curated tags, descriptions, sortWeight, and capabilities without rebuilding payloads", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "jojo-curate-"));
+    tempDirs.push(root);
+    const delivery = path.join(root, "delivery");
+    await putJox(delivery, "catalog.jox", {
+      formatVersion: "jojo-catalog/1",
+      revision: 1,
+      updatedAt: "2026-10-01T00:00:00Z",
+      datasets: [
+        {
+          datasetId: "sjzs",
+          type: "magazine",
+          title: "世界知识",
+          language: "zh-CN",
+          indexObject: "content/newspapers/sjzs/index.jox",
+        },
+        {
+          datasetId: "xin-qing-nian-zheng-li-ben",
+          type: "book-series",
+          title: "新青年（整理本）",
+          language: "zh-CN",
+          indexObject: "content/books/xin-qing-nian-zheng-li-ben/index.jox",
+          aiEnabled: true,
+        },
+      ],
+    } satisfies JojoCatalog);
+
+    await putJox(delivery, "content/books/xin-qing-nian-zheng-li-ben/index.jox", {
+      formatVersion: "jojo-delivery-index/1",
+      revision: 1,
+      datasetId: "xin-qing-nian-zheng-li-ben",
+      type: "book-series",
+      title: "新青年（整理本）",
+      language: "zh-CN",
+      items: [],
+    } satisfies JojoDatasetIndex);
+
+    const curationPath = path.join(root, "curation.json");
+    await writeFile(curationPath, JSON.stringify({
+      formatVersion: "jojo-catalog-curation/1",
+      datasets: {
+        "xin-qing-nian-zheng-li-ben": {
+          yearsLabel: "1915 — 1926",
+          yearRange: [1915, 1926],
+          sortWeight: 98,
+          description: "五四新文化运动及建党早期重要期刊校勘整理本。",
+          tags: {
+            types: ["期刊"],
+            themes: ["时政新闻", "党史档案与文件"],
+          },
+          capabilities: { ebook: true, search: true, ai: true },
+        },
+        "sjzs": {
+          yearsLabel: "1934 — 2025",
+          yearRange: [1934, 2025],
+          sortWeight: 90,
+          description: "横跨九十余年的连续国际政治期刊。",
+          tags: {
+            types: ["期刊"],
+            themes: ["国际外事"],
+          },
+          capabilities: { pdf: true, text: false, search: false, ai: false },
+        },
+      },
+    }));
+
+    const result = await curateDeliveryCatalog({
+      deliveryRoot: delivery,
+      curationPath,
+      updatedAt: "2026-10-02T00:00:00Z",
+    });
+    expect(result).toEqual({ datasets: 2, curatedDatasets: 2, indexesUpdated: 1 });
+
+    const catalog = await gunzipJoxJson<JojoCatalog>(
+      new Uint8Array(await readFile(path.join(delivery, "catalog.jox"))),
+      "catalog.jox",
+    );
+    expect(catalog.revision).toBe(2);
+    expect(catalog.datasets.map((d) => d.datasetId)).toEqual([
+      "xin-qing-nian-zheng-li-ben",
+      "sjzs",
+    ]);
+    expect(catalog.datasets[0]).toMatchObject({
+      datasetId: "xin-qing-nian-zheng-li-ben",
+      description: "五四新文化运动及建党早期重要期刊校勘整理本。",
+      tags: {
+        types: ["期刊"],
+        themes: ["时政新闻", "党史档案与文件"],
+        periods: ["建党与早期"],
+      },
+      capabilities: { ebook: true, search: true, ai: true },
+    });
+    expect(catalog.datasets[1]?.tags?.periods).toEqual([
+      "土地革命与抗战",
+      "解放战争",
+      "建国初期",
+      "文革十年",
+      "改革开放后",
+    ]);
+
+    const index = await gunzipJoxJson<JojoDatasetIndex>(
+      new Uint8Array(await readFile(path.join(delivery, "content/books/xin-qing-nian-zheng-li-ben/index.jox"))),
+      "content/books/xin-qing-nian-zheng-li-ben/index.jox",
+    );
+    expect(index.revision).toBe(2);
+    expect(index.tags?.types).toEqual(["期刊"]);
+  });
+});

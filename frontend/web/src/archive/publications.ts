@@ -1,6 +1,9 @@
 import {
   ARCHIVE_PUBLICATION_NAMES,
   type ArchivePublicationName,
+  type JojoCatalogEntry,
+  type JojoDatasetIndex,
+  type JojoPeriodicalDisplayConfig,
 } from "@jojo/content";
 
 /**
@@ -17,8 +20,12 @@ import {
 export const PUBLICATION_NAMES = ARCHIVE_PUBLICATION_NAMES;
 export type PublicationName = ArchivePublicationName;
 
+export function isKnownPublicationName(name: string): name is PublicationName {
+  return Object.prototype.hasOwnProperty.call(PUBLICATIONS, name);
+}
+
 export interface PublicationConfig {
-  name: PublicationName;
+  name: string;
   label: string;
   type: "newspaper" | "magazine";
   defaultId: string;
@@ -26,6 +33,8 @@ export interface PublicationConfig {
   pageOutlineAvailable?: (id: string) => boolean;
   enableTextLayer?: boolean;
   resolutionControl?: boolean;
+  issueScheme?: JojoPeriodicalDisplayConfig["issueScheme"];
+  genIssueText?: (seq: number) => string;
 }
 
 function genSeqTextDefault(seq: number): string {
@@ -46,6 +55,7 @@ function hasRmrbPageOutline(id: string): boolean {
 export const PUBLICATIONS: Record<PublicationName, PublicationConfig> = {
   rmrb: {
     name: "rmrb", label: "人民日报", type: "newspaper", defaultId: "19760910",
+    issueScheme: "calendar-date",
     resolutionControl: true,
     // Audited against representative local issues for every year. Some 2011
     // and 2012 issues still contain only production codes; the reader applies
@@ -54,9 +64,11 @@ export const PUBLICATIONS: Record<PublicationName, PublicationConfig> = {
   },
   ckxx: {
     name: "ckxx", label: "参考消息", type: "newspaper", defaultId: "19760910",
+    issueScheme: "calendar-date",
   },
   whb: {
     name: "whb", label: "文汇报", type: "newspaper", defaultId: "19760910",
+    issueScheme: "calendar-date",
   },
   hq: {
     name: "hq", label: "红旗", type: "magazine", defaultId: "196419",
@@ -72,3 +84,27 @@ export const PUBLICATIONS: Record<PublicationName, PublicationConfig> = {
     enableTextLayer: true,
   },
 };
+
+export function resolvePublicationConfig(
+  name: string,
+  dataset?: Pick<JojoCatalogEntry | JojoDatasetIndex, "title" | "type" | "periodical"> | null,
+): PublicationConfig {
+  const known = isKnownPublicationName(name) ? PUBLICATIONS[name] : undefined;
+  const datasetType = dataset?.type === "newspaper" || dataset?.type === "magazine"
+    ? dataset.type
+    : known?.type ?? "magazine";
+  const periodical = dataset?.periodical;
+  const issueScheme = periodical?.issueScheme ?? known?.issueScheme;
+  return {
+    name,
+    label: dataset?.title || known?.label || name,
+    type: datasetType,
+    defaultId: periodical?.defaultItemKey || known?.defaultId || "",
+    genSeqText: known?.genSeqText ?? (datasetType === "magazine" ? genSeqTextDefault : undefined),
+    pageOutlineAvailable: known?.pageOutlineAvailable,
+    enableTextLayer: periodical?.enableTextLayer ?? known?.enableTextLayer,
+    resolutionControl: periodical?.resolutionControl ?? known?.resolutionControl,
+    issueScheme,
+    genIssueText: known?.genIssueText,
+  };
+}

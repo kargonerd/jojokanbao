@@ -25,6 +25,7 @@ import { IS_EINK_RELEASE } from "../config/appVariant";
 import { impactHaptic } from "../lib/haptics";
 import { REMOVE_CLIPPED_SUBVIEWS } from "../lib/nativePerformance";
 import { loadMobileBooks, type MobileBook } from "../lib/books";
+import { loadMobilePeriodicals, type MobilePeriodical } from "../lib/periodicals";
 import { searchArchive, searchBooks, type ArchiveSearchResult, type BookSearchResult } from "../lib/search";
 import type { RootStackParamList } from "../navigation/types";
 import { useMobileStore } from "../store/mobileStore";
@@ -72,16 +73,34 @@ interface PageBatch {
 
 // Results carry their own dataset id, so a periodical added to the content
 // index renders under its real name without another client change.
-function publicationOf(datasetId: string) {
-  return ARCHIVE_PUBLICATION_NAMES.includes(datasetId as ArchivePublicationName)
-    ? ARCHIVE_PUBLICATION_BY_ID[datasetId as ArchivePublicationName]
-    : ARCHIVE_PUBLICATION_BY_ID.rmrb;
+function publicationOf(datasetId: string, periodicals?: readonly MobilePeriodical[]) {
+  const dynamicMatch = periodicals?.find((item) => item.datasetId === datasetId || item.id === datasetId);
+  if (dynamicMatch) {
+    return {
+      id: dynamicMatch.datasetId,
+      title: dynamicMatch.title,
+      isLegacy: ARCHIVE_PUBLICATION_NAMES.includes(datasetId as ArchivePublicationName),
+    };
+  }
+  if (ARCHIVE_PUBLICATION_NAMES.includes(datasetId as ArchivePublicationName)) {
+    return {
+      id: datasetId,
+      title: ARCHIVE_PUBLICATION_BY_ID[datasetId as ArchivePublicationName].title,
+      isLegacy: true,
+    };
+  }
+  return {
+    id: datasetId || "rmrb",
+    title: datasetId || ARCHIVE_PUBLICATION_BY_ID.rmrb.title,
+    isLegacy: false,
+  };
 }
 
 const SearchResultRow = memo(function SearchResultRow({
   item,
   index,
   theme,
+  periodicalTitle,
   expanded,
   onToggleExpanded,
   onPress,
@@ -89,6 +108,7 @@ const SearchResultRow = memo(function SearchResultRow({
   item: ArchiveSearchResult;
   index: number;
   theme: MobileTheme;
+  periodicalTitle: string;
   expanded: boolean;
   onToggleExpanded: () => void;
   onPress: () => void;
@@ -103,7 +123,7 @@ const SearchResultRow = memo(function SearchResultRow({
           <Text style={[styles.resultTitle, { color: theme.ink, fontFamily: theme.serif }]}>{item.title || "未命名文章"}</Text>
         </Pressable>
         <View style={styles.tags}>
-          <Text style={[styles.tag, { color: theme.red, borderColor: theme.rule, fontFamily: theme.sans }]}>{publicationOf(item.datasetId).title}</Text>
+          <Text style={[styles.tag, { color: theme.red, borderColor: theme.rule, fontFamily: theme.sans }]}>{periodicalTitle}</Text>
           <Text style={[styles.tag, { color: theme.muted, borderColor: theme.rule, fontFamily: theme.sans }]}>{item.date}</Text>
           {item.page > 0 ? <Text style={[styles.tag, { color: theme.muted, borderColor: theme.rule, fontFamily: theme.sans }]}>第 {item.page} 版</Text> : null}
         </View>
@@ -177,6 +197,7 @@ export function SearchScreen() {
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [dateRange, setDateRange] = useState<SearchDateRange>(EMPTY_SEARCH_DATE_RANGE);
   const [results, setResults] = useState<ArchiveSearchResult[]>([]);
+  const [periodicals, setPeriodicals] = useState<MobilePeriodical[]>([]);
   const [bookResults, setBookResults] = useState<BookSearchResult[]>([]);
   const [visibleBooks, setVisibleBooks] = useState<MobileBook[]>([]);
   const [booksReady, setBooksReady] = useState(false);
@@ -198,6 +219,14 @@ export function SearchScreen() {
   dateRangeRef.current = dateRange;
   const booksRef = useRef(visibleBooks);
   booksRef.current = visibleBooks;
+
+  useEffect(() => {
+    let active = true;
+    void loadMobilePeriodicals()
+      .then((items) => { if (active) setPeriodicals(items); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
 
   // Book search needs the delivery catalog for its source filter and for
   // resolving each result's canonical dataset; it stays lazy until needed.
@@ -442,27 +471,32 @@ export function SearchScreen() {
               theme={theme}
               onPress={() => openBookResult(item)}
             />
-          ) : (
-            <SearchResultRow
-              item={item}
-              index={(page - 1) * PAGE_SIZE + index}
-              theme={theme}
-              expanded={expandedResults.has(index)}
-              onToggleExpanded={() => setExpandedResults((previous) => {
-                const next = new Set(previous);
-                if (next.has(index)) next.delete(index);
-                else next.add(index);
-                return next;
-              })}
-              onPress={() => navigation.navigate("Reader", {
-                publication: publicationOf(item.datasetId).id,
-                issueId: item.date.replaceAll("-", ""),
-                page: item.page || undefined,
-                searchQuery: submittedQuery,
-                searchTitle: searchResultTitle(item.title),
-              })}
-            />
-          )}
+          ) : (() => {
+            const pub = publicationOf(item.datasetId, periodicals);
+            return (
+              <SearchResultRow
+                item={item}
+                index={(page - 1) * PAGE_SIZE + index}
+                theme={theme}
+                periodicalTitle={pub.title}
+                expanded={expandedResults.has(index)}
+                onToggleExpanded={() => setExpandedResults((previous) => {
+                  const next = new Set(previous);
+                  if (next.has(index)) next.delete(index);
+                  else next.add(index);
+                  return next;
+                })}
+                onPress={() => navigation.navigate("Reader", {
+                  publication: pub.id,
+                  ...(pub.isLegacy ? {} : { publicationTitle: pub.title }),
+                  issueId: item.date.replaceAll("-", ""),
+                  page: item.page || undefined,
+                  searchQuery: submittedQuery,
+                  searchTitle: searchResultTitle(item.title),
+                })}
+              />
+            );
+          })()}
           contentContainerStyle={[
             items.length ? styles.results : styles.emptyResults,
             { paddingBottom: 24 },

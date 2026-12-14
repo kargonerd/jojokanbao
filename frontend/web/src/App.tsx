@@ -1,15 +1,16 @@
 import { LibrarySettingsPage } from "./library/LibrarySettingsPage";
-import { Fragment, lazy, Suspense, useEffect, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { ArchivePublicationRedirect } from "./archive/components/ArchivePublicationRedirect";
 import { Layout } from "./archive/components/Layout";
 import { SearchPage } from "./archive/pages/SearchPage";
 import { DonationPage } from "./archive/pages/SupportPage";
-import { PUBLICATIONS, PUBLICATION_NAMES } from "./archive/publications";
+import { PUBLICATION_NAMES } from "./archive/publications";
 import { NotFoundPage } from "./NotFoundPage";
 import { AppLayout } from "./shell/AppLayout";
 import { NotificationsPage } from "./notifications/NotificationsPage";
 import { PERIODICALS } from "./library/catalog";
-import { ARCHIVE_ROOT, defaultArchiveIssuePath } from "./routes";
+import { ARCHIVE_ROOT } from "./routes";
 import { AccountEntry } from "./account/AccountEntry";
 import { TimesSourceSettingsPage } from "./account/pages/TimesSourceSettingsPage";
 import { startAccountSessionSync, useAccountSessionStore } from "./account/session";
@@ -52,7 +53,6 @@ const OpenSourceLicensesPage = lazy(() =>
 );
 
 const archivePaths = [...PUBLICATION_NAMES] as const;
-const archivePublications = Object.values(PUBLICATIONS);
 
 function ArchiveRedirect({ stripPrefix = "" }: { stripPrefix?: string }) {
   const location = useLocation();
@@ -95,18 +95,8 @@ function archiveRoute() {
   return (
     <Route path={ARCHIVE_ROOT} element={<Layout />}>
       <Route index element={<Navigate to="/library" replace />} />
-      {archivePublications.map((publication) => (
-        <Fragment key={publication.name}>
-          <Route
-            path={`${publication.name}/:id`}
-            element={<LazyRoute><ReaderPage type={publication.type} name={publication.name} /></LazyRoute>}
-          />
-          <Route
-            path={publication.name}
-            element={<Navigate to={defaultArchiveIssuePath(publication.name)} replace />}
-          />
-        </Fragment>
-      ))}
+      <Route path=":publication/:id" element={<LazyRoute><ReaderPage /></LazyRoute>} />
+      <Route path=":publication" element={<ArchivePublicationRedirect />} />
       <Route path="search" element={<SearchPage />} />
       <Route path="support" element={<LazyRoute><SupportPage /></LazyRoute>} />
       <Route path="support/licenses" element={<LazyRoute><OpenSourceLicensesPage /></LazyRoute>} />

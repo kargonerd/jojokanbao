@@ -1,5 +1,6 @@
 import { useLibraryPreferencesStore } from "../../library/preferencesStore";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { JOJO_THEME_TAGS } from "@jojo/content";
 import { AppShell } from "@jojo/ui";
 import { AiExperimentalNotice } from "../components/AiBetaNotice";
 import { ReferenceButtons } from "../components/ReferenceButtons";
@@ -127,21 +128,29 @@ function ScopeSelector({ onClose }: { onClose?: () => void }) {
     historyLoading,
     selectNotebook,
     toggleNotebook,
+    selectMatchingNotebooks,
   } = useChatStore();
   const [query, setQuery] = useState("");
   const sourceLabel = contentType === "all" ? "资料" : contentType === "book" ? "书籍" : "报刊";
   const disabled = streaming || historyLoading;
-  const tabIds = scopeNotebooks(notebooks, contentType).map((item) => item.id);
+  const tabCandidates = useMemo(() => scopeNotebooks(notebooks, contentType), [notebooks, contentType]);
+  const tabIds = tabCandidates.map((item) => item.id);
   const allSelected = allSourcesSelected(tabIds, selectedNotebookIds);
   const partiallySelected = tabIds.some((id) => selectedNotebookIds.includes(id)) && !allSelected;
+  const availableThemes = useMemo(() => {
+    const present = new Set<string>();
+    for (const candidate of tabCandidates) {
+      for (const theme of candidate.tags?.themes ?? []) present.add(theme);
+    }
+    return JOJO_THEME_TAGS.filter((theme) => present.has(theme));
+  }, [tabCandidates]);
   const visibleNotebooks = useMemo(() => {
-    const candidates = scopeNotebooks(notebooks, contentType);
     const normalized = query.trim().toLocaleLowerCase("zh-CN");
-    if (!normalized) return candidates;
-    return candidates.filter((notebook) => (
+    if (!normalized) return tabCandidates;
+    return tabCandidates.filter((notebook) => (
       notebook.title || notebook.name || ""
     ).toLocaleLowerCase("zh-CN").includes(normalized));
-  }, [notebooks, contentType, query]);
+  }, [tabCandidates, query]);
 
   return (
     <section aria-label="提问范围" className="p-4">
@@ -181,6 +190,30 @@ function ScopeSelector({ onClose }: { onClose?: () => void }) {
           className="w-full border border-rule-dark bg-paper px-3 py-2 text-xs shadow-none focus:border-red focus:outline-none"
         />
       </label>
+      {availableThemes.length > 0 ? (
+        <div role="group" aria-label="按主题快选" className="mt-2 flex flex-wrap gap-1.5">
+          {availableThemes.map((theme) => {
+            const matchingIds = tabCandidates
+              .filter((candidate) => candidate.tags?.themes?.includes(theme))
+              .map((candidate) => candidate.id);
+            const active = matchingIds.length > 0
+              && matchingIds.length === selectedNotebookIds.length
+              && matchingIds.every((id) => selectedNotebookIds.includes(id));
+            return (
+              <button
+                key={theme}
+                type="button"
+                aria-pressed={active}
+                disabled={disabled}
+                onClick={() => selectMatchingNotebooks(matchingIds)}
+                className={`border px-2 py-0.5 text-[10px] font-medium transition-colors ${active ? "border-red bg-red text-white" : "border-rule bg-paper text-muted hover:border-red hover:text-red"}`}
+              >
+                {theme}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
 
       <div className="mt-3 max-h-44 overflow-y-auto border-t border-rule pt-2">
         <button
@@ -289,7 +322,7 @@ export function ChatPage() {
     };
   }, []);
 
-  const contentType = selectedContentType(selectedNotebookIds);
+  const contentType = selectedContentType(selectedNotebookIds, notebooks);
   const availableNotebooks = scopeNotebooks(notebooks, "all");
   const selectedTitles = selectedNotebookIds.map((id) => {
     const notebook = availableNotebooks.find((candidate) => candidate.id === id);
@@ -298,7 +331,7 @@ export function ChatPage() {
   const scopeLabel = selectedTitles.length === 0
     ? "未选择资料"
     : allSourcesSelected(scopeNotebooks(notebooks, contentType).map((item) => item.id), selectedNotebookIds)
-      ? (contentType === "all" ? ALL_RAG_SOURCES_LABEL : contentType === "book" ? "全部书籍" : "报刊 · 人民日报")
+      ? (contentType === "all" ? ALL_RAG_SOURCES_LABEL : contentType === "book" ? "全部书籍" : (selectedTitles.length === 1 ? `报刊 · ${selectedTitles[0]}` : "全部报刊"))
       : selectedTitles.length === 1
         ? `仅《${selectedTitles[0]}》`
         : `限定 ${selectedTitles.length} ${contentType === "all" ? "份资料" : contentType === "book" ? "本书" : "种报刊"}`;
