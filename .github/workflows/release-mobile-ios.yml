@@ -61,6 +61,7 @@ jobs:
       EXPO_PUBLIC_POSTHOG_HOST: ${{ vars.POSTHOG_API_HOST }}
       EXPO_PUBLIC_AGENT_API_URL: https://agent-global.jojokanbao.cn/ask
       EXPO_PUBLIC_TIMES_AGENT_API_URL: https://agent-global.jojokanbao.cn/ask/times
+      EXPO_PUBLIC_ARCHIVE_SEARCH_DATASETS: ${{ vars.EXPO_PUBLIC_ARCHIVE_SEARCH_DATASETS || 'rmrb' }}
       EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
