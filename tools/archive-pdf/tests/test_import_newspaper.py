@@ -1,17 +1,23 @@
 import gzip
 import json
+import os
 import sys
 import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "content-pipeline"))
 
+import import_newspaper
 from import_newspaper import (
     build_availability,
     discover_source_pdfs,
+    load_b2_routes,
+    proxy_env,
+    rclone_copy_sharded,
     stage_newspaper,
 )
 from jojo_format import _available_dates, _decode_jox, _transform_jox
@@ -36,6 +42,7 @@ class ImportNewspaperTests(unittest.TestCase):
         self._write_pdf("1949/19490621.pdf")
         self._write_pdf("1949/notes.txt", b"ignore")
         self._write_pdf("1950/1949-12-31.pdf")  # wrong year dir -> ignored
+        self._write_pdf("2008/20081131.pdf")  # invalid calendar date -> skipped
 
         found = discover_source_pdfs(self.source)
         self.assertEqual([d for d, _ in found], [date(1938, 1, 25), date(1949, 6, 21)])
@@ -95,6 +102,47 @@ class ImportNewspaperTests(unittest.TestCase):
         asset_key = manifest_key.removesuffix("manifest.jox") + asset_rel
         decoded_pdf = _transform_jox((delivery_root / asset_key).read_bytes(), asset_key)
         self.assertEqual(decoded_pdf, pdf_b)
+
+    def test_load_b2_routes_and_sharded_retry_on_healthy_route(self):
+        routes_path = self.root / "routes.json"
+        routes_path.write_text(json.dumps({
+            "routes": [
+                {"id": "node-001", "proxy": "http://127.0.0.1:19001"},
+                {"id": "node-002", "proxy": "http://127.0.0.1:19002"},
+            ]
+        }), encoding="utf-8")
+        routes = load_b2_routes(routes_path)
+        self.assertEqual(len(routes), 2)
+
+        with mock.patch.dict(os.environ, {"all_proxy": "socks5://127.0.0.1:7890", "HTTPS_PROXY": "http://127.0.0.1:7890"}):
+            env = proxy_env("http://127.0.0.1:19001")
+            self.assertNotIn("all_proxy", env)
+            self.assertEqual(env["HTTPS_PROXY"], "http://127.0.0.1:19001")
+
+        calls = []
+
+        def fake_rclone_copy(src, dst, *, immutable, transfers, checkers, extra_args, env):
+            proxy = env["HTTPS_PROXY"]
+            shard = Path(extra_args[extra_args.index("--files-from") + 1]).read_text(encoding="utf-8").splitlines()
+            calls.append((proxy, shard))
+            if proxy == "http://127.0.0.1:19001" and len(calls) <= 2:
+                raise RuntimeError("simulated node failure")
+
+        with mock.patch.object(import_newspaper, "rclone_copy", side_effect=fake_rclone_copy):
+            rclone_copy_sharded(
+                self.root,
+                "remote:bucket/items",
+                rel_paths=["a.pdf.jox", "b.pdf.jox", "c.pdf.jox"],
+                routes=routes,
+                work_dir=self.work,
+                stage_name="pdfs",
+                immutable=True,
+                transfers_per_route=4,
+            )
+
+        # Round 1 splits across both; node-001 fails ["a.pdf.jox", "c.pdf.jox"], round 2 retries them on node-002.
+        retried = [files for proxy, files in calls if proxy == "http://127.0.0.1:19002"]
+        self.assertEqual(retried, [["b.pdf.jox"], ["a.pdf.jox", "c.pdf.jox"]])
 
 
 if __name__ == "__main__":

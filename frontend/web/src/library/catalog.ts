@@ -1,6 +1,7 @@
 import rmrbImage from "../../../packages/content/assets/periodicals/people-daily-brand.jpg";
 import ckxxImage from "../../../packages/content/assets/periodicals/reference-news-brand.jpg";
 import whbImage from "../../../packages/content/assets/periodicals/wen-hui-bao-brand.jpg";
+import jfjbImage from "../../../packages/content/assets/periodicals/jiefangjun-bao-brand.jpg";
 import hqImage from "../../../packages/content/assets/periodicals/red-flag-brand.jpg";
 import rmhbImage from "../../../packages/content/assets/periodicals/china-pictorial-brand.jpg";
 import sjzsImage from "../../../packages/content/assets/periodicals/world-affairs-brand.jpg";
@@ -22,6 +23,7 @@ const periodicalImages: Record<ArchivePublicationName, string> = {
   rmrb: rmrbImage,
   ckxx: ckxxImage,
   whb: whbImage,
+  jfjb: jfjbImage,
   hq: hqImage,
   rmhb: rmhbImage,
   sjzs: sjzsImage,

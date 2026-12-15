@@ -8,6 +8,7 @@ export const publicationImages: Record<ArchivePublicationName, ImageSourcePropTy
   rmrb: require("../../../packages/content/assets/periodicals/people-daily-brand.jpg"),
   ckxx: require("../../../packages/content/assets/periodicals/reference-news-brand.jpg"),
   whb: require("../../../packages/content/assets/periodicals/wen-hui-bao-brand.jpg"),
+  jfjb: require("../../../packages/content/assets/periodicals/jiefangjun-bao-brand.jpg"),
   hq: require("../../../packages/content/assets/periodicals/red-flag-brand.jpg"),
   rmhb: require("../../../packages/content/assets/periodicals/china-pictorial-brand.jpg"),
   sjzs: require("../../../packages/content/assets/periodicals/world-affairs-brand.jpg"),
