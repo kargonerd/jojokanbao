@@ -12,6 +12,8 @@ function parseArguments(argv) {
   return values;
 }
 
+export const VERIFY_USER_AGENT = "JOJO-Verify/1.0";
+
 export function catalogCacheIsSafe(cacheControl) {
   if (!cacheControl) return false;
   const normalized = cacheControl.toLowerCase();
@@ -34,6 +36,7 @@ export async function verifyReleaseCdn({ catalogUrl, version, origin, fetchImpl 
       Accept: "application/json",
       "Cache-Control": "no-cache",
       Origin: origin,
+      "User-Agent": VERIFY_USER_AGENT,
     },
   });
   if (!response.ok) throw new Error(`CDN catalog returned HTTP ${response.status}`);
