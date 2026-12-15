@@ -3,7 +3,7 @@ import { PUBLICATIONS } from "../src/archive/publications";
 import { yearSeqMapFromItemKeys } from "../src/archive/useArchiveIssueOptions";
 
 describe("publication catalog invariants", () => {
-  it("keeps all six route keys, labels, types, and defaults stable", () => {
+  it("keeps all seven route keys, labels, types, and defaults stable", () => {
     expect(Object.entries(PUBLICATIONS).map(([key, publication]) => ({
       key,
       label: publication.label,
@@ -13,6 +13,7 @@ describe("publication catalog invariants", () => {
       { key: "rmrb", label: "人民日报", type: "newspaper", defaultId: "19760910" },
       { key: "ckxx", label: "参考消息", type: "newspaper", defaultId: "19760910" },
       { key: "whb", label: "文汇报", type: "newspaper", defaultId: "19760910" },
+      { key: "jfjb", label: "解放军报", type: "newspaper", defaultId: "19760910" },
       { key: "hq", label: "红旗", type: "magazine", defaultId: "196419" },
       { key: "rmhb", label: "人民画报", type: "magazine", defaultId: "197292" },
       { key: "sjzs", label: "世界知识", type: "magazine", defaultId: "196513" },
