@@ -121,12 +121,13 @@ export interface VuePreview extends ApiResult {
 
 export interface SearchDocument {
   documentId: string;
-  type?: "book" | "newspaper" | "news";
+  type?: "book" | "newspaper" | "news" | "magazine";
   datasetId?: string;
   itemId?: string;
   title?: string;
   content?: string;
   date?: string;
+  issueYear?: number;
   page?: number;
   source?: string;
   metadata?: Record<string, unknown>;

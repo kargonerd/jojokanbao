@@ -52,6 +52,13 @@ pnpm test:backend
 - 参数变更保留用户用量和业务状态。发布前核对部署目标的实际配置值，不用示例值覆盖线上配置。
 - 设计与使用文档直接描述当前结构、行为和操作方法；接入过程、已删除开关和新旧设计对比放在 PR 记录中。
 
+## 本地密钥与破坏性命令
+
+- 真实密钥只放在仓库外，默认 `~/.config/jojokanbao/env`；仓库内 `.env` 是指向它的软链。误删或新建 worktree 后运行 `~/.config/jojokanbao/link-env.sh --all` 重建链接，不要用 `.env.example` 覆盖。
+- 不删除、不移动、不整体重写 `.env` / `.env.local`；需要新增配置时只追加缺失的键，并说明原因。
+- 不执行 `git clean -fdx`、`git reset --hard`、`git checkout -- .` 或删除未跟踪文件；清理构建产物使用 `git clean -fd`（不带 `-x`）。
+- 发现 `.env` 缺失时停止操作并报告。
+
 ## Agent 约定
 
 - Agent 是单一 `@jojo/agent` 包，通用运行层位于 `agent/src`，使用

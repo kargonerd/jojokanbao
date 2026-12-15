@@ -71,6 +71,7 @@ jobs:
     env:
       EXPO_PUBLIC_AGENT_API_URL: https://agent-global.jojokanbao.cn/ask
       EXPO_PUBLIC_RELEASE_CDN_BASE: ${{ vars.DOWNLOAD_CDN_BASE || 'https://blacknews.jojokanbao.cn' }}/releases
+      EXPO_PUBLIC_ARCHIVE_SEARCH_DATASETS: ${{ vars.EXPO_PUBLIC_ARCHIVE_SEARCH_DATASETS || 'rmrb' }}
       EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
       EXPO_PUBLIC_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
       EXPO_PUBLIC_POSTHOG_TOKEN: ${{ vars.POSTHOG_PROJECT_TOKEN }}
@@ -232,7 +233,7 @@ jobs:
           set -euo pipefail
           url="$(jq -er '.artifacts[0].url' mobile-catalog.json)"
           expected="$(jq -er '.artifacts[0].sha256' mobile-catalog.json)"
-          curl --http1.1 --fail --location --retry 5 --retry-all-errors --connect-timeout 30 --max-time 900 --output "$RUNNER_TEMP/mobile.apk" "$url?release=$GITHUB_SHA"
+          curl --http1.1 --fail --location --retry 5 --retry-all-errors --connect-timeout 30 --max-time 900 -A "JOJO-Verify/1.0" --output "$RUNNER_TEMP/mobile.apk" "$url?release=$GITHUB_SHA"
           actual="$(sha256sum "$RUNNER_TEMP/mobile.apk" | cut -d' ' -f1)"
           test "$actual" = "$expected"
 
@@ -258,7 +259,7 @@ jobs:
           set -euo pipefail
           catalog_url="${{ vars.DOWNLOAD_CDN_BASE || 'https://blacknews.jojokanbao.cn' }}/releases/mobile/android/stable/catalog.json?release=$GITHUB_SHA"
           for attempt in $(seq 1 12); do
-            published_version="$(curl --fail --silent --show-error "$catalog_url" | jq -r '.version' || true)"
+            published_version="$(curl --fail --silent --show-error -A "JOJO-Verify/1.0" "$catalog_url" | jq -r '.version' || true)"
             if [[ "$published_version" == "${{ needs.validate.outputs.version }}" ]]; then break; fi
             test "$attempt" -lt 12
             sleep 10
