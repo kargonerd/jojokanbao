@@ -233,7 +233,7 @@ jobs:
           set -euo pipefail
           url="$(jq -er '.artifacts[0].url' mobile-catalog.json)"
           expected="$(jq -er '.artifacts[0].sha256' mobile-catalog.json)"
-          curl --http1.1 --fail --location --retry 5 --retry-all-errors --connect-timeout 30 --max-time 900 --output "$RUNNER_TEMP/mobile-eink.apk" "$url?release=$GITHUB_SHA"
+          curl --http1.1 --fail --location --retry 5 --retry-all-errors --connect-timeout 30 --max-time 900 -A "JOJO-Verify/1.0" --output "$RUNNER_TEMP/mobile-eink.apk" "$url?release=$GITHUB_SHA"
           actual="$(sha256sum "$RUNNER_TEMP/mobile-eink.apk" | cut -d' ' -f1)"
           test "$actual" = "$expected"
 
@@ -259,7 +259,7 @@ jobs:
           set -euo pipefail
           catalog_url="${{ vars.DOWNLOAD_CDN_BASE || 'https://blacknews.jojokanbao.cn' }}/releases/mobile/android-eink/stable/catalog.json?release=$GITHUB_SHA"
           for attempt in $(seq 1 12); do
-            published_version="$(curl --fail --silent --show-error "$catalog_url" | jq -r '.version' || true)"
+            published_version="$(curl --fail --silent --show-error -A "JOJO-Verify/1.0" "$catalog_url" | jq -r '.version' || true)"
             if [[ "$published_version" == "${{ needs.validate.outputs.version }}" ]]; then break; fi
             test "$attempt" -lt 12
             sleep 10

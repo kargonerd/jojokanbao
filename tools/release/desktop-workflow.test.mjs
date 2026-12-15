@@ -20,4 +20,6 @@ test("publishes signed desktop renderer JS OTA bundles to B2", async () => {
   assert.match(otaWorkflow, /--expected-revision/);
   assert.match(otaWorkflow, /purge-cache\.mjs/);
   assert.match(otaWorkflow, /releases\/desktop\/stable\/renderer-ota\/latest\.json/);
+  assert.match(otaWorkflow, /-A "JOJO-Verify\/1\.0"/);
+  assert.match(workflow, /-A "JOJO-Verify\/1\.0"/);
 });
