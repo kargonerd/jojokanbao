@@ -71,6 +71,7 @@ jobs:
     env:
       EXPO_PUBLIC_AGENT_API_URL: https://agent-global.jojokanbao.cn/ask
       EXPO_PUBLIC_RELEASE_CDN_BASE: ${{ vars.DOWNLOAD_CDN_BASE || 'https://blacknews.jojokanbao.cn' }}/releases
+      EXPO_PUBLIC_ARCHIVE_SEARCH_DATASETS: ${{ vars.EXPO_PUBLIC_ARCHIVE_SEARCH_DATASETS || 'rmrb' }}
       EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
       EXPO_PUBLIC_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
       EXPO_PUBLIC_POSTHOG_TOKEN: ${{ vars.POSTHOG_PROJECT_TOKEN }}

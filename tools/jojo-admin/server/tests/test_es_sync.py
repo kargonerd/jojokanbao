@@ -608,6 +608,18 @@ class AppendOnlySyncTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "issueYear"):
             ensure_unified_mapping(client, "test", require_issue_year=True)
 
+    def test_data_stream_mapping_reads_latest_write_backing_index(self):
+        prior = deepcopy(UNIFIED_MAPPING)
+        prior["properties"].pop("issueYear")
+        client = FakeClient()
+        with patch.object(client, "request", return_value=(200, {
+            ".ds-jojo-test-2026.08.30-000002": {"mappings": prior},
+            ".ds-jojo-test-2026.08.30-000001": {"mappings": prior},
+            ".ds-jojo-test-2026.09.30-000003": {"mappings": UNIFIED_MAPPING},
+        })):
+            result = ensure_unified_mapping(client, "jojo-test", require_issue_year=True)
+        self.assertIn("issueYear", result["fields"])
+
     def test_book_policy_changes_reuse_original_and_repaired_documents_without_writes(self):
         row = self.book_row()
         for repaired in (False, True):

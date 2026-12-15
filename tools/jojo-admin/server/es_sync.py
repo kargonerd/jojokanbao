@@ -676,12 +676,23 @@ class HuggingFaceCanonical:
                         yield result
 
 
+def _backing_index_sort_key(name: str) -> tuple[int, str]:
+    match = re.fullmatch(r"\.ds-.+-(\d+)", name)
+    return (int(match.group(1)) if match else -1, name)
+
+
 def _mapping_definition(payload: Any) -> dict[str, Any]:
     if not isinstance(payload, dict):
         return {}
-    for value in payload.values():
-        if isinstance(value, dict) and isinstance(value.get("mappings"), dict):
-            return value["mappings"]
+    candidates = [
+        (name, value["mappings"])
+        for name, value in payload.items()
+        if isinstance(value, dict) and isinstance(value.get("mappings"), dict)
+    ]
+    if candidates:
+        # Data streams return all backing indices in arbitrary order; only the
+        # newest rolled-over write index receives additive mapping updates.
+        return max(candidates, key=lambda item: _backing_index_sort_key(item[0]))[1]
     mappings = payload.get("mappings")
     return mappings if isinstance(mappings, dict) else {}
 
