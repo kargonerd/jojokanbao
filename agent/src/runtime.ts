@@ -33,7 +33,7 @@ function sourceReference(
   const citationId = stringField(value.citationId) ?? citationIdForLocation(value);
   return {
     ...(citationId ? { citationId } : {}),
-    ...(value.type === "newspaper" ? { type: "newspaper" as const } : {}),
+    ...(value.type === "newspaper" || value.type === "magazine" ? { type: value.type } : {}),
     ...(stringField(value.date) ? { date: stringField(value.date) } : {}),
     ...(typeof value.page === "number" && Number.isSafeInteger(value.page) && value.page > 0
       ? { page: value.page } : {}),
