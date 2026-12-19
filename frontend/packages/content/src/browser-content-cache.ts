@@ -16,7 +16,9 @@ function createStore(): ResourceCacheStore {
       const response = await cache.match(key);
       if (!response) return undefined;
       const expiresAt = Number(response.headers.get("x-jojo-expires"));
-      if (!expiresAt || expiresAt <= Date.now()) { await cache.delete(key); return undefined; }
+      if (!Number.isFinite(expiresAt) || expiresAt <= 0) { await cache.delete(key); return undefined; }
+      // Keep expired entries for stale-while-revalidate callers; eviction
+      // removes them on the next write so an offline read can still render.
       return { bytes: new Uint8Array(await response.arrayBuffer()), expiresAt };
     },
     set(key, entry) {
