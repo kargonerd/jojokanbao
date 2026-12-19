@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { loadArchivePdf } from "../src/archive-delivery";
+import {
+  loadArchiveArticleFragment,
+  loadArchiveIssueEntries,
+  loadArchiveIssueManifest,
+  loadArchivePdf,
+} from "../src/archive-delivery";
 import { JoxClient, transformJoxBytes } from "../src/jox";
 import { gzipSync, strToU8 } from "fflate";
 
@@ -54,5 +59,99 @@ describe("Archive Delivery PDFs", () => {
     const { client, fetchFn } = fixture();
     await expect(loadArchivePdf(client, "rmrb", "19760231")).rejects.toThrow("无效");
     expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("supports semantic volume-issue keys, text-only periodicals, and article fragments", async () => {
+    const indexKey = "content/magazines/xqn/index.jox";
+    const manifestKey = "content/magazines/xqn/items/v04-n05/manifest.jox";
+    const articleKey = "content/magazines/xqn/items/v04-n05/articles/art1.jox";
+    const objects: Record<string, unknown> = {
+      "catalog.jox": {
+        formatVersion: "jojo-catalog/1",
+        datasets: [{ datasetId: "xqn", type: "magazine", title: "新青年", indexObject: indexKey }],
+      },
+      [indexKey]: {
+        formatVersion: "jojo-delivery-index/1",
+        datasetId: "xqn",
+        type: "magazine",
+        items: [
+          {
+            itemId: "xqn:v04-n05",
+            itemKey: "v04-n05",
+            type: "magazine",
+            order: 23,
+            title: "新青年 第4卷第5号",
+            groupLabel: "第4卷 (1918)",
+            issueLabel: "第5号",
+            manifestObject: "items/v04-n05/manifest.jox",
+          },
+        ],
+      },
+      [manifestKey]: {
+        formatVersion: "jojo-item-manifest/1",
+        revision: 1,
+        itemId: "xqn:v04-n05",
+        datasetId: "xqn",
+        type: "magazine",
+        title: "新青年 第4卷第5号",
+        language: "zh-CN",
+        availability: { text: "available", pdf: "missing" },
+        metadata: {},
+        content: {
+          schema: "jojo-content/magazine/1",
+          articles: [
+            { id: "article:1", order: 1, title: "狂人日记", characterCount: 500, status: "available", object: "articles/art1.jox" },
+          ],
+        },
+        contentStats: { characterCount: 500 },
+        assets: [],
+        exports: [],
+      },
+      [articleKey]: {
+        formatVersion: "jojo-fragment/1",
+        itemId: "xqn:v04-n05",
+        fragmentId: "article:1",
+        type: "article",
+        order: 1,
+        title: "狂人日记",
+        status: "available",
+        body: { format: "text", value: "今天晚上，很好的月光。" },
+        assetRefs: [],
+        annotations: [],
+      },
+    };
+    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+      const key = new URL(String(input)).pathname.slice(1);
+      if (!(key in objects)) return new Response(null, { status: 404 });
+      return new Response(transformJoxBytes(gzipSync(strToU8(JSON.stringify(objects[key]))), key).slice().buffer);
+    });
+    const client = new JoxClient("https://cdn.example/", fetchFn);
+
+    const entries = await loadArchiveIssueEntries(client, "xqn");
+    expect(entries).toEqual([
+      expect.objectContaining({
+        itemKey: "v04-n05",
+        groupLabel: "第4卷 (1918)",
+        issueLabel: "第5号",
+      }),
+    ]);
+
+    const loaded = await loadArchiveIssueManifest(client, "xqn", "v04-n05");
+    expect(loaded.modes).toEqual({
+      ebook: false,
+      pdf: false,
+      text: true,
+      availableModes: ["text"],
+      defaultMode: "text",
+    });
+
+    const fragment = await loadArchiveArticleFragment(
+      client,
+      loaded.manifestObject,
+      loaded.manifest,
+      loaded.manifest.content.articles![0]!,
+    );
+    expect(fragment.title).toBe("狂人日记");
+    expect(fragment.body.value).toContain("很好的月光");
   });
 });

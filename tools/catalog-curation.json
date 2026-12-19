@@ -1,0 +1,187 @@
+{
+  "formatVersion": "jojo-catalog-curation/1",
+  "datasets": {
+    "rmrb": {
+      "type": "newspaper",
+      "title": "人民日报",
+      "publisher": "人民日报社",
+      "yearsLabel": "1946 — 至今",
+      "yearRange": [1946, null],
+      "sortWeight": 100,
+      "tags": {
+        "types": ["报纸"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": true,
+        "ebook": false,
+        "search": true,
+        "ai": true
+      },
+      "periodical": {
+        "issueScheme": "calendar-date",
+        "defaultItemKey": "19760910",
+        "resolutionControl": true,
+        "enableTextLayer": true
+      }
+    },
+    "ckxx": {
+      "type": "newspaper",
+      "title": "参考消息",
+      "publisher": "新华通讯社",
+      "yearsLabel": "1957 — 1998",
+      "yearRange": [1957, 1998],
+      "sortWeight": 94,
+      "tags": {
+        "types": ["报纸"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": false,
+        "ebook": false,
+        "search": false,
+        "ai": false
+      },
+      "periodical": {
+        "issueScheme": "calendar-date",
+        "defaultItemKey": "19760910"
+      }
+    },
+    "whb": {
+      "type": "newspaper",
+      "title": "文汇报",
+      "publisher": "文汇报社",
+      "yearsLabel": "1938 — 1999",
+      "yearRange": [1938, 1999],
+      "sortWeight": 92,
+      "tags": {
+        "types": ["报纸"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": false,
+        "ebook": false,
+        "search": false,
+        "ai": false
+      },
+      "periodical": {
+        "issueScheme": "calendar-date",
+        "defaultItemKey": "19760910"
+      }
+    },
+    "jfjb": {
+      "type": "newspaper",
+      "title": "解放军报",
+      "publisher": "解放军报社",
+      "yearsLabel": "1956 — 2014",
+      "yearRange": [1956, 2014],
+      "sortWeight": 91,
+      "tags": {
+        "types": ["报纸"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": false,
+        "ebook": false,
+        "search": false,
+        "ai": false
+      },
+      "periodical": {
+        "issueScheme": "calendar-date",
+        "defaultItemKey": "19760910"
+      }
+    },
+    "hq": {
+      "type": "magazine",
+      "title": "红旗",
+      "publisher": "中共中央主办",
+      "yearsLabel": "1958 — 1988",
+      "yearRange": [1958, 1988],
+      "sortWeight": 95,
+      "tags": {
+        "types": ["期刊"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": false,
+        "ebook": false,
+        "search": false,
+        "ai": false
+      },
+      "periodical": {
+        "issueScheme": "group-issue",
+        "defaultItemKey": "196419"
+      }
+    },
+    "rmhb": {
+      "type": "magazine",
+      "title": "人民画报",
+      "publisher": "人民画报社",
+      "yearsLabel": "1950 — 1976",
+      "yearRange": [1950, 1976],
+      "sortWeight": 91,
+      "tags": {
+        "types": ["期刊"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": false,
+        "ebook": false,
+        "search": false,
+        "ai": false
+      },
+      "periodical": {
+        "issueScheme": "group-issue",
+        "defaultItemKey": "197292"
+      }
+    },
+    "sjzs": {
+      "type": "magazine",
+      "title": "世界知识",
+      "publisher": "胡愈之等创刊 · 世界知识出版社",
+      "yearsLabel": "1934 — 2025",
+      "yearRange": [1934, 2025],
+      "sortWeight": 93,
+      "tags": {
+        "types": ["期刊"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": false,
+        "ebook": false,
+        "search": false,
+        "ai": false
+      },
+      "periodical": {
+        "issueScheme": "group-issue",
+        "defaultItemKey": "196513",
+        "enableTextLayer": true
+      }
+    },
+    "mao-ze-dong-xuan-ji": {
+      "type": "book-series",
+      "title": "毛泽东选集",
+      "authors": ["毛泽东"],
+      "publisher": "人民出版社",
+      "yearsLabel": "1925 — 1957",
+      "yearRange": [1925, 1957],
+      "sortWeight": 99,
+      "tags": {
+        "types": ["图书"],
+        "themes": ["马列毛经典"]
+      }
+    },
+    "mao-ze-dong-zi-shu": {
+      "type": "book",
+      "title": "毛泽东自述",
+      "authors": ["毛泽东", "埃德加·斯诺"],
+      "yearsLabel": "1936",
+      "yearRange": [1936, 1936],
+      "sortWeight": 88,
+      "tags": {
+        "types": ["图书"],
+        "themes": ["人物传记"]
+      }
+    }
+  }
+}

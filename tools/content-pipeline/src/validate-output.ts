@@ -67,6 +67,13 @@ export async function validatePipelineOutput(rootDirectory: string): Promise<Val
     knownObjects.add(entry.indexObject);
     const index = asJojoDatasetIndex(await jsonObject(root, entry.indexObject));
     if (index.datasetId !== entry.datasetId) errors.push(`${entry.indexObject}: datasetId 不一致`);
+    if (entry.coverObject) {
+      try {
+        await protectedBytes(root, entry.coverObject);
+      } catch {
+        errors.push(`${entry.coverObject}: Catalog 封面对象不存在`);
+      }
+    }
     for (const item of index.items ?? []) {
       items += 1;
       const manifestObject = resolveJoxObject(entry.indexObject, item.manifestObject);
