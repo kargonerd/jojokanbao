@@ -24,7 +24,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("react-native", async () => {
   const { createElement, Fragment } = await import("react");
   return {
-    ActivityIndicator: "progress", Pressable: "button", Text: "span", TextInput: "input", View: "div",
+    ActivityIndicator: "progress", Pressable: "button", Text: "span", TextInput: "input", View: "div", ScrollView: "nav",
     Modal: "dialog",
     AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
     FlatList: ({ data, renderItem, keyExtractor }: {
@@ -58,6 +58,10 @@ vi.mock("../components/ScreenHeader", () => ({ ScreenHeader: "header" }));
 vi.mock("../lib/books", async () => ({
   loadMobileBooks: () => mocks.loadBooks(), loadMobileBookVolumes: mocks.volumes, resolveMobileBookOpenTarget: mocks.openTarget,
   fuzzyBookTitleScore: (await import("@jojo/content/book-title-search")).fuzzyBookTitleScore,
+}));
+vi.mock("../lib/periodicals", () => ({
+  loadMobilePeriodicals: async () => [...ARCHIVE_PUBLICATIONS],
+  loadMobileDatasetCover: async () => undefined,
 }));
 vi.mock("../lib/haptics", () => ({ impactHaptic: vi.fn() }));
 vi.mock("../store/mobileStore", () => ({
@@ -225,5 +229,45 @@ describe.each([false, true])("library direct periodical entry (eInk=%s)", (eInk)
     expect(mocks.loadShelf).toHaveBeenCalledTimes(2);
     expect(mocks.setShelf).toHaveBeenCalledOnce();
     expect(view!.root.findAllByProps({ accessibilityRole: "alert" })).toHaveLength(0);
+  });
+
+  it("hides category popup on all-types and untagged periodicals tabs, and filters dynamically on books", async () => {
+    const bookA: MobileBook = {
+      datasetId: "mao-xuan",
+      title: "毛泽东选集",
+      itemCount: 4,
+      type: "book-series",
+      indexObject: "mao.jox",
+      tags: { types: ["图书"], themes: ["马列毛经典"], labels: ["重点文献"] },
+    };
+    const bookB: MobileBook = {
+      datasetId: "capital",
+      title: "资本论",
+      itemCount: 3,
+      type: "book-series",
+      indexObject: "capital.jox",
+      tags: { types: ["图书"], themes: ["政治经济学"], labels: ["马克思原著"] },
+    };
+    mocks.loadBooks.mockResolvedValue([bookA, bookB]);
+
+    await act(async () => { view = create(<LibraryScreen />); });
+    expect(view!.root.findAllByProps({ accessibilityLabel: "分类筛选：全部分类" })).toHaveLength(0);
+
+    const tabs = view!.root.findAllByProps({ accessibilityRole: "tab" });
+    await act(async () => { tabs[1]!.props.onPress(); });
+    expect(view!.root.findAllByProps({ accessibilityLabel: "分类筛选：全部分类" })).toHaveLength(0);
+
+    await act(async () => { tabs[2]!.props.onPress(); });
+    const trigger = view!.root.findByProps({ accessibilityLabel: "分类筛选：全部分类" });
+    await act(async () => { trigger.props.onPress(); });
+    expect(view!.root.findAllByProps({ accessibilityLabel: "重点文献" })).toHaveLength(0);
+    expect(view!.root.findAllByType("span").some((node) => typeof node.props.children === "string" && /\d+ 种/.test(node.props.children))).toBe(false);
+
+    await act(async () => { view!.root.findByProps({ accessibilityLabel: "政治经济学" }).props.onPress(); });
+    expect(view!.root.findAllByType(BookCoverCard).map((card) => card.props.title)).toEqual(["资本论"]);
+
+    await act(async () => { view!.root.findByProps({ accessibilityLabel: "分类筛选：政治经济学" }).props.onPress(); });
+    await act(async () => { view!.root.findByProps({ accessibilityLabel: "全部分类" }).props.onPress(); });
+    expect(view!.root.findAllByType(BookCoverCard).map((card) => card.props.title)).toEqual(["毛泽东选集", "资本论"]);
   });
 });

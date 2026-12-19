@@ -39,6 +39,7 @@ vi.mock("../config/appVariant", () => ({ get IS_EINK_RELEASE() { return mocks.eI
 vi.mock("../lib/haptics", () => ({ impactHaptic: vi.fn() }));
 vi.mock("../lib/search", () => ({ searchArchive: mocks.search, searchBooks: mocks.searchBooks }));
 vi.mock("../lib/books", () => ({ loadMobileBooks: mocks.loadBooks }));
+vi.mock("../lib/periodicals", () => ({ loadMobilePeriodicals: async () => [] }));
 vi.mock("../store/mobileStore", () => ({ useMobileStore: (select: (state: { hapticsEnabled: boolean; librarySources: string[] }) => unknown) => select({ hapticsEnabled: false, librarySources: [] }) }));
 
 const article: ArchiveSearchResult = { title: "测试文章", content: "第一段正文。\n第二段正文。\n第三段正文。\n完整文章的结尾。", date: "1965-01-01", page: 2, datasetId: "rmrb", documentId: "doc-1", itemId: "", type: "newspaper", itemTitle: "" };
