@@ -33,10 +33,11 @@ test.describe('Desktop renderer', () => {
 
   test('shared library exposes the same periodicals and books as Web', async ({ page }) => {
     await page.goto('/library');
-    await expect(page.getByRole('search').getByPlaceholder('搜索报刊或书名')).toBeVisible();
-    await expect(page.getByRole('button', { name: '全部' })).toBeVisible();
-    await expect(page.getByRole('button', { name: '书籍' })).toBeVisible();
-    await expect(page.getByRole('button', { name: '报刊' })).toBeVisible();
+    await expect(page.getByRole('search').getByPlaceholder('搜索报刊、书名或简介')).toBeVisible();
+    await expect(page.getByRole('button', { name: '全部类型' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '图书' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '报纸' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '期刊' })).toBeVisible();
     await expect(page.getByRole('link', { name: /人民日报/ })).toBeVisible();
   });
 
@@ -79,7 +80,7 @@ test.describe('Desktop renderer', () => {
     await page.goto('/');
     const header = page.locator('.app-header');
     const searchForm = page.getByRole('search');
-    const searchInput = searchForm.getByRole('searchbox', { name: '搜索书名' });
+    const searchInput = searchForm.getByRole('searchbox', { name: '搜索资料' });
 
     await expect(header).toHaveCSS('background-color', 'rgb(255, 255, 255)');
     await expect(searchForm).toHaveCSS('background-color', 'rgb(255, 255, 255)');
