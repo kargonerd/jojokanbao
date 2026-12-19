@@ -1,7 +1,7 @@
 import {
   createEdgeOneAgentHandler,
   createRagAgentDefinition,
-  createRagTools,
+  createRagToolsAsync,
 } from "@jojo/agent";
 
 const definition = createRagAgentDefinition();
@@ -10,7 +10,7 @@ const handle = createEdgeOneAgentHandler({
   systemPrompt: definition.systemPrompt,
   tools(context, _user, body) {
     const environment = context.env ?? process.env;
-    return createRagTools({
+    return createRagToolsAsync({
       contentCdnBase: environment.JOJO_CONTENT_CDN_BASE?.trim() || "https://blacknews.jojokanbao.cn/",
       scope: body.scope,
       focus: body.focus,

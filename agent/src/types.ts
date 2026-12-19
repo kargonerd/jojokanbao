@@ -31,7 +31,7 @@ export interface AgentUsage {
 export type PlatformAgentStatus = "placeholder" | "available";
 
 export interface AgentSourceReference {
-  type?: "newspaper";
+  type?: "newspaper" | "magazine";
   date?: string;
   page?: number;
   citationId?: string;

@@ -61,4 +61,25 @@ describe("referenceHref", () => {
     expect(links[0]?.textContent).toContain("《毛泽东传 第1卷》 · 第15章 长征");
     expect(screen.queryByText(/第18章/)).toBeNull();
   });
+
+  it("links dynamic newspaper and magazine citations back to archive reader issues", () => {
+    expect(referenceHref({
+      type: "newspaper",
+      datasetId: "rmrb",
+      itemId: "rmrb:1981-07-17",
+      date: "1981-07-17",
+      targetId: "doc-1",
+      title: "社论",
+      page: 2,
+    })).toBe("/archive/rmrb/19810717?title=%E7%A4%BE%E8%AE%BA&searchPage=2#page-2");
+
+    expect(referenceHref({
+      type: "magazine",
+      datasetId: "xqn",
+      itemId: "xqn:191501",
+      targetId: "doc-2",
+      title: "敬告青年",
+      page: 3,
+    })).toBe("/archive/xqn/191501?title=%E6%95%AC%E5%91%8A%E9%9D%92%E5%B9%B4&searchPage=3#page-3");
+  });
 });
