@@ -22,7 +22,7 @@ describe("content catalog loading", () => {
     await expect(loadCatalog()).rejects.toThrow("network unavailable");
     await expect(loadCatalog()).resolves.toEqual(catalog);
     expect(fetchJson).toHaveBeenCalledTimes(2);
-    expect(fetchJson).toHaveBeenLastCalledWith("catalog.jox", undefined, "no-store");
+    expect(fetchJson).toHaveBeenLastCalledWith("catalog.jox");
   });
 
   it("shares pending requests and keeps a successfully loaded catalog", async () => {
