@@ -19,6 +19,7 @@ export { SearchPage } from "./archive/pages/SearchPage";
 export { DonationPage, SupportPage } from "./archive/pages/SupportPage";
 export { OpenSourceLicensesPage, type OpenSourceLicenseData } from "./archive/pages/OpenSourceLicensesPage";
 export { ReaderPage as ArchiveReaderPage } from "./archive/pages/ReaderPage";
+export { ArchivePublicationRedirect } from "./archive/components/ArchivePublicationRedirect";
 export { PUBLICATIONS, PUBLICATION_NAMES } from "./archive/publications";
 export { defaultArchiveIssuePath } from "./routes";
 export { default as RagRoutes } from "./rag/RagRoutes";
