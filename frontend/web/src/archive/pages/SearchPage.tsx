@@ -57,7 +57,6 @@ interface SearchResult {
   source: string;
   itemTitle: string;
   chapterId: string;
-  ellipsis: boolean;
 }
 
 interface UnifiedSearchResult {
@@ -112,7 +111,66 @@ const SEARCH_CONTENT_TYPE_BY_ID = Object.fromEntries(
   SEARCH_CONTENT_TYPES.map((option) => [option.value, option]),
 ) as Record<SearchContentType, SearchContentTypeOption>;
 
-function renderHighlighted(value: string, replaceBreaks: boolean, strong: boolean): ReactNode[] {
+const QUERY_QUOTE_CHARS = /["“”‘’「」『』]/g;
+const QUERY_BOOLEAN_OPERATORS = new Set(["AND", "OR", "NOT"]);
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildKeywordHighlightPattern(keyword: string): RegExp | null {
+  const normalized = keyword.trim().replace(QUERY_QUOTE_CHARS, '"');
+  if (!normalized) return null;
+  const terms: string[] = [];
+  let pendingNot = false;
+  let word = "";
+  let index = 0;
+  const flushWord = () => {
+    if (!word) return;
+    const value = word;
+    word = "";
+    const operator = value.toUpperCase();
+    if (QUERY_BOOLEAN_OPERATORS.has(operator)) {
+      if (operator === "NOT") pendingNot = true;
+      return;
+    }
+    if (!pendingNot) terms.push(value);
+    pendingNot = false;
+  };
+  while (index < normalized.length) {
+    const char = normalized.charAt(index);
+    if (char === '"') {
+      flushWord();
+      const closing = normalized.indexOf('"', index + 1);
+      const end = closing === -1 ? normalized.length : closing;
+      const phrase = normalized.slice(index + 1, end).trim();
+      if (phrase) {
+        if (!pendingNot) terms.push(phrase);
+        pendingNot = false;
+      }
+      if (closing === -1) break;
+      index = closing + 1;
+    } else if (/\s/.test(char)) {
+      flushWord();
+      index += 1;
+    } else {
+      word += char;
+      index += 1;
+    }
+  }
+  flushWord();
+  if (terms.length === 0) return null;
+  const uniqueTerms = Array.from(new Set(terms)).sort((left, right) => right.length - left.length);
+  return new RegExp(`(${uniqueTerms.map(escapeRegExp).join("|")})`, "gi");
+}
+
+function highlightNode(text: string, strong: boolean, key: string): ReactNode {
+  return strong
+    ? <strong key={key} className="search-highlight">{text}</strong>
+    : <span key={key} className="search-highlight">{text}</span>;
+}
+
+function renderHighlighted(value: string, replaceBreaks: boolean, strong: boolean, keywordPattern?: RegExp | null): ReactNode[] {
   let highlighted = false;
   return value.split(/(@highlight@|@\/highlight@|\n)/g).flatMap((part, index) => {
     if (part === "@highlight@") {
@@ -125,10 +183,13 @@ function renderHighlighted(value: string, replaceBreaks: boolean, strong: boolea
     }
     if (part === "\n" && replaceBreaks) return [<br key={`break-${index}`} />];
     if (!part) return [];
-    if (!highlighted) return [<Fragment key={`text-${index}`}>{part}</Fragment>];
-    return strong
-      ? [<strong key={`highlight-${index}`} className="search-highlight">{part}</strong>]
-      : [<span key={`highlight-${index}`} className="search-highlight">{part}</span>];
+    if (highlighted) return [highlightNode(part, strong, `highlight-${index}`)];
+    if (!keywordPattern) return [<Fragment key={`text-${index}`}>{part}</Fragment>];
+    return part.split(keywordPattern).map((piece, pieceIndex) => {
+      if (!piece) return null;
+      if (pieceIndex % 2 === 1) return highlightNode(piece, strong, `text-${index}-match-${pieceIndex}`);
+      return <Fragment key={`text-${index}-${pieceIndex}`}>{piece}</Fragment>;
+    });
   });
 }
 
@@ -188,7 +249,6 @@ function normalizeUnifiedResult(result: UnifiedSearchResult): SearchResult {
     source: String(result.source ?? ""),
     itemTitle: String(metadata.itemTitle ?? ""),
     chapterId: String(metadata.chapterId ?? ""),
-    ellipsis: true,
   };
 }
 
@@ -252,6 +312,11 @@ function unifiedResultPath(result: SearchResult, bookDatasets: readonly SearchDa
   return "/library";
 }
 
+function resultKey(result: SearchResult): string {
+  if (result.itemId) return `${result.type}:${result.itemId}`;
+  return `${result.type}:${result.datasetId}:${result.date}:${result.page}:${result.title}`;
+}
+
 function resultSourceLabel(result: SearchResult): string {
   if (result.type === "book") return result.itemTitle || result.source || "书籍";
   if (ARCHIVE_PUBLICATION_NAMES.includes(result.datasetId as ArchivePublicationName)) {
@@ -286,9 +351,11 @@ export function SearchPage({
     && (requestedDatasetId === "" || requestedDatasetId !== urlDataset);
   const [term, setTerm] = useState(params.get("keyword") || "");
   const [results, setResults] = useState<SearchResult[] | null>(null);
+  const [expandedResultIds, setExpandedResultIds] = useState<ReadonlySet<string>>(() => new Set());
+  const resultContentRefs = useRef(new Map<string, HTMLDivElement>());
+  const pendingHighlightScrollRef = useRef<string | null>(null);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(parsePage(params.get("page")));
-  const [resultsPage, setResultsPage] = useState(page);
   const [sort, setSort] = useState(normalizeSort(params.get("sort")));
   const [startDate, setStartDate] = useState(params.get("startDate") || "");
   const [endDate, setEndDate] = useState(params.get("endDate") || "");
@@ -314,6 +381,7 @@ export function SearchPage({
   const activeBookDatasetsKey = requestedContentType === "book" ? JSON.stringify(bookDatasets) : "";
   const bookSearchReady = requestedContentType !== "book" || bookCatalogReady;
   const activeBookCatalogError = requestedContentType === "book" && bookCatalogError;
+  const keywordHighlightPattern = buildKeywordHighlightPattern((params.get("keyword") || "").trim());
   const latestAvailableDate = getLatestRmrbAvailableDate();
   const disableUnavailableDate = (date: string) => date < ARCHIVE_EARLIEST_ISSUE_ID || date > latestAvailableDate;
 
@@ -475,10 +543,10 @@ export function SearchPage({
           throw new Error("Search API returned an invalid response");
         }
         const normalizedResults: SearchResult[] = data.results.map(normalizeUnifiedResult);
+        setExpandedResultIds(new Set());
         setResults(nextContentType === "book"
           ? normalizedResults.filter((result) => findBookDataset(result, scopedBookDatasets))
           : normalizedResults);
-        setResultsPage(nextPage);
         analytics.track("search_completed", { ...searchProperties, result_count: Math.max(0, Number(data.total)), duration_ms: Date.now() - searchStarted });
         setTotal(Math.max(0, Number(data.total)));
       })
@@ -503,6 +571,25 @@ export function SearchPage({
     // can interrupt an in-flight smooth scroll in Firefox and WebKit.
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: "instant" });
   }, [loading, results]);
+
+  useLayoutEffect(() => {
+    const key = pendingHighlightScrollRef.current;
+    if (!key) return;
+    pendingHighlightScrollRef.current = null;
+    const highlight = resultContentRefs.current.get(key)?.querySelector<HTMLElement>(".search-highlight");
+    highlight?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  }, [expandedResultIds]);
+
+  function toggleResultExpanded(key: string) {
+    const willExpand = !expandedResultIds.has(key);
+    pendingHighlightScrollRef.current = willExpand ? key : null;
+    setExpandedResultIds((previous) => {
+      const next = new Set(previous);
+      if (willExpand) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }
 
   function handleSearch() {
     const keyword = term.trim();
@@ -736,11 +823,11 @@ export function SearchPage({
               ) : (
                 <ol className="list-none m-0 p-0">
                   {results.map((r, i) => {
+                    const key = resultKey(r);
+                    const expanded = expandedResultIds.has(key);
                     const issueLabel = resultIssueLabel(r);
-                    return <li key={i} className="relative pl-14 py-5 border-t border-rule first:border-rule-dark">
-                      <span className="absolute left-0 top-5 w-9 pb-1.5 border-b-2 border-red text-red text-[13px] font-bold tracking-wider">
-                        {String(i + 1 + (resultsPage - 1) * pageSize).padStart(2, "0")}
-                      </span>
+                    return (
+                    <li key={i} className="py-5 border-t border-rule first:border-rule-dark">
                       <Link
                         to={withSearchLocation(unifiedResultPath(r, bookDatasets), {
                           query: params.get("keyword") || "",
@@ -762,11 +849,28 @@ export function SearchPage({
                         {issueLabel && <Tag>{issueLabel}</Tag>}
                         {r.type !== "book" && r.page > 0 && <Tag>{r.type === "magazine" ? `第 ${r.page} 页` : `第${r.page}版`}</Tag>}
                       </div>
-                      <div className={`text-sm leading-7 text-ink/80 ${r.ellipsis ? "line-clamp-3" : ""}`}>
-                        {renderHighlighted(r.ellipsis && r.preview ? r.preview : r.content, true, false)}
+                      <div
+                        ref={(node) => {
+                          if (node) resultContentRefs.current.set(key, node);
+                          else resultContentRefs.current.delete(key);
+                        }}
+                        className={`text-sm leading-7 text-ink/80 ${expanded ? "" : "line-clamp-3"}`}
+                      >
+                        {renderHighlighted(
+                          !expanded && r.preview ? r.preview : r.content,
+                          true,
+                          false,
+                          !expanded && r.preview ? null : keywordHighlightPattern,
+                        )}
                       </div>
-                      {r.ellipsis && <button className="mt-1 text-xs font-bold text-red border-0 bg-transparent p-0 hover:text-red-dark cursor-pointer" onClick={() => { r.ellipsis = false; setResults([...results]); }}>显示全部</button>}
-                    </li>;
+                      <button
+                        className="mt-1 text-xs font-bold text-red border-0 bg-transparent p-0 hover:text-red-dark cursor-pointer"
+                        onClick={() => toggleResultExpanded(key)}
+                      >
+                        {expanded ? "收起" : "显示全部"}
+                      </button>
+                    </li>
+                    );
                   })}
                 </ol>
               )}
