@@ -72,7 +72,7 @@ export function mobileAgentToolActivity(name: unknown, args?: unknown, isError =
     case "search_content":
       return { phase: "searching", message: `正在馆藏中检索原文${suffix}` };
     case "search_periodicals":
-      return { phase: "searching", message: `正在人民日报中检索原文${suffix}` };
+      return { phase: "searching", message: `正在报刊中检索原文${suffix}` };
     case "read_periodical_article":
       return { phase: "reading", message: "正在读取报刊文章原文…" };
     case "inspect_item":

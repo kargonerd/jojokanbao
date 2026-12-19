@@ -1,4 +1,10 @@
-import { isLibraryBookVisible, libraryBookPolicy } from "@jojo/content";
+import {
+  ARCHIVE_PUBLICATION_BY_ID,
+  ARCHIVE_PUBLICATIONS,
+  getLatestRmrbAvailableDate,
+  isLibraryBookVisible,
+  libraryBookPolicy,
+} from "@jojo/content";
 import { mobileBookOwnerId } from "../offline/books";
 import { useLibraryVisibility } from "../lib/libraryVisibility";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -8,9 +14,15 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import type { MobileBookshelfEntry } from "../account/accountData";
 import { useBookshelf } from "../account/useBookshelf";
 import { BookCoverCard } from "../components/BookCoverCard";
+import { PeriodicalCoverCard, type PeriodicalCardSummary } from "../components/PeriodicalCoverCard";
 import { ScreenHeader } from "../components/ScreenHeader";
 import { IS_EINK_RELEASE } from "../config/appVariant";
 import { loadMobileBooks, type MobileBook } from "../lib/books";
+import {
+  PERIODICAL_BOOKSHELF_ITEM_ID,
+  loadMobilePeriodicals,
+  type MobilePeriodical,
+} from "../lib/periodicals";
 import { REMOVE_CLIPPED_SUBVIEWS } from "../lib/nativePerformance";
 import { getLibraryCellWidth, getLibraryColumnCount } from "../lib/tabletLayout";
 import type { RootStackParamList } from "../navigation/types";
@@ -22,19 +34,24 @@ import { startMobileOfflineAccountSync, useMobileOfflineBooksStore } from "../of
 
 type Props = NativeStackScreenProps<RootStackParamList, "Bookshelf">;
 
-type ShelfItem = MobileBookshelfEntry & { book?: MobileBook };
+type ShelfItem = MobileBookshelfEntry & {
+  book?: MobileBook;
+  periodical?: MobilePeriodical | PeriodicalCardSummary;
+};
 
 export function BookshelfScreen({ navigation }: Props) {
   const theme = mobileTheme;
   const { width } = useWindowDimensions();
   const librarySources = useMobileStore((state) => state.librarySources);
-  const recentBooks = useMobileStore((state) => state.recentBooks);
+  const recentBooks = useMobileStore((state) => state.recentBooks) ?? [];
+  const recentIssues = useMobileStore((state) => state.recentIssues) ?? [];
   const { entries, loading, error, busyKey, toggle, reload } = useBookshelf();
   const offlineRecords = useMobileOfflineBooksStore((state) => state.books);
   const offlineLoading = useMobileOfflineBooksStore((state) => state.loading);
   const offlineError = useMobileOfflineBooksStore((state) => state.error);
   const bookVisible = useLibraryVisibility();
   const [allBooks, setBooks] = useState<MobileBook[]>([]);
+  const [periodicals, setPeriodicals] = useState<Array<MobilePeriodical | PeriodicalCardSummary>>(() => [...ARCHIVE_PUBLICATIONS]);
   const books = useMemo(() => allBooks.filter(bookVisible), [allBooks, bookVisible]);
   const [booksFailed, setBooksFailed] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
@@ -49,21 +66,46 @@ export function BookshelfScreen({ navigation }: Props) {
     setBooksFailed(false);
     void loadMobileBooks().then((items) => { if (active) setBooks(items); })
       .catch(() => { if (active) setBooksFailed(true); });
+    void loadMobilePeriodicals()
+      .then((items) => { if (active) setPeriodicals(items); })
+      .catch(() => undefined);
     return () => { active = false; };
   }, [retryToken]);
 
   const items = useMemo<ShelfItem[]>(() => {
-    const visible = entries.filter((entry) => books.some((book) => book.datasetId === entry.datasetId));
+    const visible = entries.filter((entry) => (
+      books.some((book) => book.datasetId === entry.datasetId)
+      || (entry.itemId === PERIODICAL_BOOKSHELF_ITEM_ID && periodicals.some((pub) => pub.id === entry.datasetId))
+    ));
     for (const record of offlineRecords) {
       if (!isLibraryBookVisible(libraryBookPolicy(record.entry, record.index, record.item, record.manifest), Boolean(mobileBookOwnerId(true)), librarySources)) continue;
       if (!visible.some((entry) => entry.datasetId === record.entry.datasetId && (entry.itemId === record.item.itemId || entry.itemId === record.item.itemKey))) {
         visible.push({ datasetId: record.entry.datasetId, itemId: record.item.itemKey, title: record.item.title });
       }
     }
-    return visible.map((entry) => ({ ...entry, book: books.find((book) => book.datasetId === entry.datasetId) }));
-  }, [books, entries, offlineRecords, bookVisible, librarySources]);
+    return visible.map((entry) => ({
+      ...entry,
+      book: books.find((book) => book.datasetId === entry.datasetId),
+      periodical: entry.itemId === PERIODICAL_BOOKSHELF_ITEM_ID
+        ? periodicals.find((pub) => pub.id === entry.datasetId)
+        : undefined,
+    }));
+  }, [books, entries, offlineRecords, periodicals, bookVisible, librarySources]);
 
   const remove = (item: MobileBookshelfEntry) => toggle(`${item.datasetId}:${item.itemId}`, async () => item);
+
+  function openPeriodical(publication: MobilePeriodical | PeriodicalCardSummary) {
+    const recent = recentIssues.find((issue) => issue.publication === publication.id);
+    const issueId = recent?.issueId || (publication.id === "rmrb" ? getLatestRmrbAvailableDate() : publication.defaultIssueId);
+    navigation.navigate("Reader", {
+      publication: publication.id,
+      ...(publication.id in ARCHIVE_PUBLICATION_BY_ID
+        ? {}
+        : { publicationTitle: publication.title }),
+      issueId,
+      ...(recent?.currentPage && recent.currentPage > 1 ? { page: recent.currentPage } : {}),
+    });
+  }
 
   return (
     <SafeAreaView edges={["top"]} style={[styles.safe, { backgroundColor: theme.canvas }]}>
@@ -88,20 +130,27 @@ export function BookshelfScreen({ navigation }: Props) {
             const recent = recentBooks.find((entry) => entry.datasetId === item.datasetId && entry.itemKey === item.itemId);
             return (
               <View style={[styles.cell, { width: cellWidth }]}>
-                <BookCoverCard
-                  book={item.book ?? item.datasetId}
-                  itemKey={item.itemId}
-                  title={item.title}
-                  subtitle={recent?.progress ? `继续阅读 · ${recent.progress}%` : "开始阅读"}
-                  onPress={() => navigation.navigate("BookReader", {
-                    datasetId: item.datasetId,
-                    itemKey: item.itemId,
-                    title: item.title,
-                    bookTitle: item.book?.title ?? item.title,
-                  })}
-                />
+                {item.periodical ? (
+                  <PeriodicalCoverCard
+                    publication={item.periodical}
+                    onOpen={() => openPeriodical(item.periodical!)}
+                  />
+                ) : (
+                  <BookCoverCard
+                    book={item.book ?? item.datasetId}
+                    itemKey={item.itemId}
+                    title={item.title}
+                    subtitle={recent?.progress ? `继续阅读 · ${recent.progress}%` : "开始阅读"}
+                    onPress={() => navigation.navigate("BookReader", {
+                      datasetId: item.datasetId,
+                      itemKey: item.itemId,
+                      title: item.title,
+                      bookTitle: item.book?.title ?? item.title,
+                    })}
+                  />
+                )}
                 <View style={styles.actions}>
-                <MobileOfflineBookControl datasetId={item.datasetId} itemKey={item.itemId} title={item.title} />
+                {!item.periodical && <MobileOfflineBookControl datasetId={item.datasetId} itemKey={item.itemId} title={item.title} />}
                 {entries.some((entry) => entry.datasetId === item.datasetId && entry.itemId === item.itemId) && <Pressable accessibilityRole="button" accessibilityLabel={`移出书架：${item.title}`} disabled={busyKey === key} onPress={() => void remove(item)} style={styles.removeButton}>
                   <Text style={[styles.removeText, { color: theme.red, opacity: busyKey === key ? 0.4 : 1, fontFamily: theme.sans }]}>{busyKey === key ? "正在移出…" : "移出书架"}</Text>
                 </Pressable>}

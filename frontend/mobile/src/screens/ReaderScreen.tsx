@@ -3,7 +3,6 @@ import { createReadingAttempt } from "@jojo/analytics";
 import {
   ARCHIVE_CDN_ORIGIN,
   ARCHIVE_PUBLICATION_BY_ID,
-  ARCHIVE_PUBLICATION_NAMES,
   ARCHIVE_WEB_ORIGIN,
   archiveWebIssueUrl,
   withSearchLocation,
@@ -33,6 +32,14 @@ type ReaderMessage =
 
 const configuredReaderOrigin = process.env.EXPO_PUBLIC_READER_BASE?.trim() || ARCHIVE_WEB_ORIGIN;
 
+function resolvePublicationTitle(publicationId: string, fallbackTitle?: string): string {
+  if (fallbackTitle) return fallbackTitle;
+  if (publicationId in ARCHIVE_PUBLICATION_BY_ID) {
+    return ARCHIVE_PUBLICATION_BY_ID[publicationId as ArchivePublicationName].title;
+  }
+  return publicationId;
+}
+
 function safeHost(value: string): string {
   try { return new URL(value).host; } catch { return ""; }
 }
@@ -55,7 +62,10 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
     configuredReaderOrigin,
   ), { query: route.params.searchQuery || "", title: route.params.searchTitle, quote: route.params.searchQuote, page: route.params.searchQuery ? route.params.page : undefined }));
   const [loading, setLoading] = useState(true);
-  const publicationInfo = ARCHIVE_PUBLICATION_BY_ID[publication];
+  const publicationTitle = resolvePublicationTitle(
+    publication,
+    publication === route.params.publication ? route.params.publicationTitle : undefined,
+  );
   const readingAttempt = useRef({ key: `${publication}:${issueId}`, attempt: createReadingAttempt("periodical", `${publication}:${issueId}`) });
   function attemptFor(publicationName: string, id: string) {
     const key = `${publicationName}:${id}`;
@@ -83,8 +93,8 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
     if (!url) return;
     setCurrentUrl(url);
     const parsed = parseArchiveReaderUrl(url);
-    if (!parsed || !ARCHIVE_PUBLICATION_NAMES.includes(parsed.publication as ArchivePublicationName)) return;
-    setPublication(parsed.publication as ArchivePublicationName);
+    if (!parsed) return;
+    setPublication(parsed.publication);
     setIssueId(parsed.issueId);
     attemptFor(parsed.publication, parsed.issueId);
   }
@@ -107,13 +117,16 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
         // event, or starts a same-document navigation when the page hash changes.
         if (Number.isFinite(message.current) && Number.isFinite(message.total) && message.total > 0) {
           const parsed = message.url ? parseArchiveReaderUrl(message.url) : null;
-          const source = parsed && ARCHIVE_PUBLICATION_NAMES.includes(parsed.publication as ArchivePublicationName)
-            ? { publication: parsed.publication as ArchivePublicationName, issueId: parsed.issueId }
+          const source = parsed
+            ? { publication: parsed.publication, issueId: parsed.issueId }
             : { publication, issueId };
           attemptFor(source.publication, source.issueId).loaded();
           readingProgress.schedule({
             ...source,
-            title: ARCHIVE_PUBLICATION_BY_ID[source.publication].title,
+            title: resolvePublicationTitle(
+              source.publication,
+              source.publication === route.params.publication ? route.params.publicationTitle : undefined,
+            ),
             subtitle: formatArchiveIssueLabel(source.issueId),
             currentPage: Math.max(1, message.current),
             totalPages: message.total,
@@ -133,8 +146,8 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
   async function shareIssue() {
     void impactHaptic(hapticsEnabled);
     await Share.share({
-      title: `${publicationInfo.title} · ${formatArchiveIssueLabel(issueId)}`,
-      message: `${publicationInfo.title} · ${formatArchiveIssueLabel(issueId)}\n${currentUrl}`,
+      title: `${publicationTitle} · ${formatArchiveIssueLabel(issueId)}`,
+      message: `${publicationTitle} · ${formatArchiveIssueLabel(issueId)}\n${currentUrl}`,
       url: currentUrl,
     });
   }
@@ -147,7 +160,7 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
           <Ionicons name="chevron-back" size={24} color={theme.ink} />
         </Pressable>
         <View style={styles.headerCopy}>
-          <Text style={[styles.headerTitle, { color: theme.ink, fontFamily: theme.serif }]} numberOfLines={1}>{publicationInfo.title}</Text>
+          <Text style={[styles.headerTitle, { color: theme.ink, fontFamily: theme.serif }]} numberOfLines={1}>{publicationTitle}</Text>
           <Text style={[styles.headerMeta, { color: theme.muted, fontFamily: theme.sans }]} numberOfLines={1}>
             {formatArchiveIssueLabel(issueId)}{totalPages ? ` · ${currentPage}/${totalPages}` : ""}
           </Text>

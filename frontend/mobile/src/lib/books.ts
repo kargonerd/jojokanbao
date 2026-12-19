@@ -1,10 +1,16 @@
-import { libraryBookPolicy, isLibrarySourceEnabled, type LibrarySourceId } from "@jojo/content";
-import { useMobileStore } from "../store/mobileStore";
+import {
+  libraryBookPolicy,
+  isLibrarySourceEnabled,
+  parseYearRangeLabel,
+  resolveDatasetTags,
+  resolveDatasetCapabilities,
+  type LibrarySourceId,
+  type JojoDatasetTags,
+  type JojoDatasetCapabilities,
+} from "@jojo/content";
 import {
   JoxClient,
-  ResourceCache,
   abortable,
-  asJojoCatalog,
   asJojoBookSearchIndex,
   asJojoDatasetIndex,
   asJojoFragment,
@@ -19,7 +25,18 @@ import {
   type JojoContentAccess,
   bookFragmentAssetRefs,
 } from "@jojo/content";
-import { mobileContentCache } from "./contentCache";
+import {
+  bytesToBase64,
+  contentClient as client,
+  contentStore,
+  coverCache,
+  coverPromises,
+  loadedCoverUris,
+  loadMobileDatasetCover,
+  loadRawMobileCatalog,
+} from "./contentClient";
+
+import { useMobileStore } from "../store/mobileStore";
 
 export interface MobileBook {
   datasetId: string;
@@ -30,6 +47,16 @@ export interface MobileBook {
   aiEnabled?: boolean;
   access?: JojoContentAccess;
   librarySource?: LibrarySourceId;
+  description?: string;
+  authors?: string[];
+  publisher?: string;
+  yearsLabel?: string;
+  yearRange?: [number, number | null];
+  coverObject?: string;
+  coverSha256?: string;
+  sortWeight?: number;
+  tags?: JojoDatasetTags;
+  capabilities?: JojoDatasetCapabilities;
 }
 
 export interface MobileBookVolume {
@@ -110,16 +137,8 @@ export interface ResolvedMobileAnnotationReference {
   annotationId: string;
 }
 
-const CONTENT_CDN = process.env.EXPO_PUBLIC_CONTENT_CDN_BASE?.trim()
-  || "https://blacknews.jojokanbao.cn/";
-const contentStore = mobileContentCache();
-const client = new JoxClient(CONTENT_CDN, (input, init) => fetch(input, init),
-  new ResourceCache(contentStore, undefined, { staleWhileRevalidate: true }));
-const coverCache = new ResourceCache(contentStore, undefined, { staleWhileRevalidate: true });
 let catalogPromise: Promise<MobileBook[]> | undefined;
 const volumePromises = new Map<string, Promise<MobileBookVolume[]>>();
-const coverPromises = new Map<string, Promise<string | undefined>>();
-const loadedCoverUris = new Map<string, string>();
 const searchIndexPromises = new WeakMap<JoxClient, Map<string, Promise<JojoBookSearchIndex>>>();
 
 export { fuzzyBookTitleScore } from "@jojo/content/book-title-search";
@@ -137,9 +156,22 @@ export function selectPublishedBooks(entries: readonly JojoCatalogEntry[]): Mobi
       type: entry.type,
       itemCount: entry.itemCount,
       aiEnabled: entry.aiEnabled,
+      description: entry.description,
+      authors: entry.authors,
+      publisher: entry.publisher,
+      yearsLabel: entry.yearsLabel,
+      yearRange: entry.yearRange ?? parseYearRangeLabel(entry.yearsLabel),
+      coverObject: entry.coverObject,
+      coverSha256: entry.coverSha256,
+      sortWeight: entry.sortWeight,
+      tags: resolveDatasetTags(entry),
+      capabilities: resolveDatasetCapabilities(entry),
       ...libraryBookPolicy(entry),
     }))
-    .sort((left, right) => left.title.localeCompare(right.title, "zh-CN"));
+    .sort((left, right) => {
+      const weightDiff = (right.sortWeight ?? 0) - (left.sortWeight ?? 0);
+      return weightDiff !== 0 ? weightDiff : left.title.localeCompare(right.title, "zh-CN");
+    });
 }
 
 export function selectPublishedBookVolumes(items: readonly JojoDatasetItemSummary[]): MobileBookVolume[] {
@@ -157,8 +189,7 @@ export function selectPublishedBookVolumes(items: readonly JojoDatasetItemSummar
 }
 
 export function loadMobileBooks(): Promise<MobileBook[]> {
-  catalogPromise ??= client.fetchJson<unknown>("catalog.jox")
-    .then(asJojoCatalog)
+  catalogPromise ??= loadRawMobileCatalog()
     .then((catalog) => selectPublishedBooks(catalog.datasets))
     .catch((error: unknown) => {
       catalogPromise = undefined;
@@ -198,21 +229,6 @@ export async function resolveMobileBookOpenTarget(book: MobileBook): Promise<Mob
   } : { screen: "BookDetails", book };
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  let output = "";
-  for (let index = 0; index < bytes.length; index += 3) {
-    const first = bytes[index] ?? 0;
-    const second = bytes[index + 1];
-    const third = bytes[index + 2];
-    output += alphabet[first >> 2];
-    output += alphabet[((first & 3) << 4) | ((second ?? 0) >> 4)];
-    output += second === undefined ? "=" : alphabet[((second & 15) << 2) | ((third ?? 0) >> 6)];
-    output += third === undefined ? "=" : alphabet[third & 63];
-  }
-  return output;
-}
-
 export function cachedMobileBookCover(book: MobileBook | string, itemKey?: string): string {
   return typeof book !== "string" && book.access === "authenticated" ? "" : loadedCoverUris.get(`${typeof book === "string" ? book : book.datasetId}:${itemKey ?? ""}`) ?? "";
 }
@@ -225,6 +241,13 @@ export function loadMobileBookCover(source: MobileBook | string, itemKey?: strin
   let promise = coverPromises.get(cacheKey);
   if (!promise) {
     promise = (async () => {
+      if (!itemKey && typeof source !== "string" && source.coverObject && source.access !== "authenticated") {
+        const direct = await loadMobileDatasetCover(source.coverObject, source.coverSha256).catch(() => undefined);
+        if (direct) {
+          loadedCoverUris.set(cacheKey, direct);
+          return direct;
+        }
+      }
       const cached = typeof source === "string" || source.access !== "authenticated"
         ? await contentStore?.get(publicCacheKey).catch(() => undefined) : undefined;
       fallback = cached?.bytes;

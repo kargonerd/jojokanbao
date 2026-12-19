@@ -1,3 +1,5 @@
+import { isValidDatasetId, isValidIssueKey } from "@jojo/content";
+
 interface ReaderAppearance {
   eInkRelease: boolean;
   textScale: number;
@@ -118,6 +120,9 @@ export function readerBootstrapScript(appearance: ReaderAppearance): string {
 }
 
 export function parseArchiveReaderUrl(url: string): { publication: string; issueId: string } | null {
-  const match = /\/archive\/([a-z]+)\/(\d{6,8})(?:[/?#]|$)/i.exec(url);
-  return match?.[1] && match[2] ? { publication: match[1].toLowerCase(), issueId: match[2] } : null;
+  const match = /\/archive\/([^/?#]+)\/([^/?#]+)(?:[/?#]|$)/i.exec(url);
+  if (!match?.[1] || !match[2]) return null;
+  const publication = decodeURIComponent(match[1]).toLowerCase();
+  const issueId = decodeURIComponent(match[2]);
+  return isValidDatasetId(publication) && isValidIssueKey(issueId) ? { publication, issueId } : null;
 }

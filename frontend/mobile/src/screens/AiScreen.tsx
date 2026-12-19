@@ -1,6 +1,6 @@
 import { useLibraryVisibility } from "../lib/libraryVisibility";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { ARCHIVE_PUBLICATION_BY_ID, JOJO_AI_PERIODICAL_IDS, isArchiveIssueId } from "@jojo/content";
+import { ARCHIVE_PUBLICATION_BY_ID, JOJO_AI_PERIODICAL_IDS, isArchiveIssueId, isValidDatasetId, isValidIssueKey, supportsJojoDatasetAi } from "@jojo/content";
 import { useNavigation, type NavigationProp } from "@react-navigation/native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -22,12 +22,13 @@ import { ScreenHeader } from "../components/ScreenHeader";
 import { IS_EINK_RELEASE } from "../config/appVariant";
 import type { MobileBookAgentMessage, MobileBookAgentReference } from "../lib/bookAgent";
 import { loadMobileBooks, loadMobileBookVolumes, type MobileBook } from "../lib/books";
+import { loadMobilePeriodicals } from "../lib/periodicals";
 import { askMobileLibraryAgent } from "../lib/libraryAgent";
 import type { MainTabParamList, RootStackParamList } from "../navigation/types";
 import { useMobileStore, type MobileAiConversation } from "../store/mobileStore";
 import { mobileTheme } from "../theme/tokens";
 
-const periodicalItems = JOJO_AI_PERIODICAL_IDS.map((datasetId) => ({
+const defaultPeriodicalItems = JOJO_AI_PERIODICAL_IDS.map((datasetId) => ({
   datasetId, title: ARCHIVE_PUBLICATION_BY_ID[datasetId].title,
 }));
 
@@ -130,6 +131,7 @@ export function AiScreen() {
   const cancelRef = useRef<(() => void) | undefined>(undefined);
   const bookVisible = useLibraryVisibility();
   const [allBooks, setBooks] = useState<MobileBook[]>([]);
+  const [periodicalItems, setPeriodicalItems] = useState<Array<{ datasetId: string; title: string }>>(defaultPeriodicalItems);
   const books = useMemo(() => allBooks.filter(bookVisible), [allBooks, bookVisible]);
   const [contentType, setContentType] = useState<"all" | "book" | "periodical">("all");
   const [loadingBooks, setLoadingBooks] = useState(false);
@@ -184,13 +186,32 @@ export function AiScreen() {
     let active = true;
     setLoadingBooks(true);
     setBooksError("");
-    void loadMobileBooks()
-      .then((items) => {
+    const periodicalsPromise = loadMobilePeriodicals()
+      .then((periodicals) => {
+        const aiEnabled = periodicals.filter((item) => supportsJojoDatasetAi({
+          datasetId: item.datasetId,
+          type: item.type,
+          aiEnabled: item.aiEnabled,
+          capabilities: item.capabilities,
+        }));
+        return aiEnabled.length > 0
+          ? aiEnabled.map((item) => ({ datasetId: item.datasetId, title: item.title }))
+          : defaultPeriodicalItems;
+      })
+      .catch(() => defaultPeriodicalItems);
+    void Promise.all([loadMobileBooks(), periodicalsPromise])
+      .then(([items, loadedPeriodicals]) => {
         if (active) {
-          const enabledBooks = items.filter((item) => item.aiEnabled === true);
+          const enabledBooks = items.filter((item) => supportsJojoDatasetAi({
+            datasetId: item.datasetId,
+            type: item.type,
+            aiEnabled: item.aiEnabled,
+            capabilities: item.capabilities,
+          }));
           setBooks(enabledBooks);
+          setPeriodicalItems(loadedPeriodicals);
           setContentType("all");
-          setSelectedDatasetIds([...JOJO_AI_PERIODICAL_IDS, ...enabledBooks.map((item) => item.datasetId)]);
+          setSelectedDatasetIds([...loadedPeriodicals.map((item) => item.datasetId), ...enabledBooks.map((item) => item.datasetId)]);
         }
       })
       .catch((reason: unknown) => {
@@ -241,11 +262,21 @@ export function AiScreen() {
 
   function openReference(reference: MobileBookAgentReference) {
     if (!reference.datasetId || !reference.itemId || !reference.targetId) return;
-    if (reference.type === "newspaper" || reference.datasetId === "rmrb") {
-      const issueId = (reference.date || reference.itemId.slice("rmrb:".length)).replaceAll("-", "");
-      if (reference.datasetId !== "rmrb" || !isArchiveIssueId("rmrb", issueId)) return;
+    if (reference.type === "newspaper" || reference.type === "magazine" || periodicalItems.some((item) => item.datasetId === reference.datasetId)) {
+      const prefix = `${reference.datasetId}:`;
+      const rawIssue = reference.date || (reference.itemId.startsWith(prefix) ? reference.itemId.slice(prefix.length) : reference.itemId);
+      const issueId = /^\d{4}-\d{2}-\d{2}$/.test(rawIssue) ? rawIssue.replaceAll("-", "") : rawIssue;
+      if (!isValidDatasetId(reference.datasetId) || !isValidIssueKey(issueId)) return;
+      if (reference.datasetId === "rmrb" && !isArchiveIssueId("rmrb", issueId)) return;
+      const customTitle = reference.datasetId === "rmrb"
+        ? undefined
+        : periodicalItems.find((item) => item.datasetId === reference.datasetId)?.title;
       navigation.navigate("Reader", {
-        publication: "rmrb", issueId, page: reference.page, searchTitle: reference.title,
+        publication: reference.datasetId,
+        ...(customTitle ? { publicationTitle: customTitle } : {}),
+        issueId,
+        page: reference.page,
+        searchTitle: reference.title,
       });
       return;
     }
