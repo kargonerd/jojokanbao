@@ -27,6 +27,7 @@ vi.mock("../components/AuthenticatedFeatureGate", () => ({ AuthenticatedFeatureG
 vi.mock("../config/appVariant", () => ({ IS_EINK_RELEASE: false }));
 vi.mock("../account/auth", () => ({ useMobileAuthStore: (select: (state: unknown) => unknown) => select({ initialized: true, user: { id: "user-1" } }) }));
 vi.mock("../lib/books", () => ({ loadMobileBooks: mocks.books, loadMobileBookVolumes: mocks.volumes }));
+vi.mock("../lib/periodicals", () => ({ loadMobilePeriodicals: async () => [] }));
 vi.mock("../lib/libraryAgent", () => ({ askMobileLibraryAgent: mocks.ask }));
 vi.mock("../store/mobileStore", () => ({ useMobileStore: (select: (state: unknown) => unknown) => select({
   aiConversations: mocks.conversations, upsertAiConversation: mocks.upsert, removeAiConversation: mocks.remove,

@@ -1,6 +1,6 @@
 import { useLibraryVisibility } from "../lib/libraryVisibility";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { dailyQuote, type ArchivePublicationName } from "@jojo/content";
+import { ARCHIVE_PUBLICATION_BY_ID, ARCHIVE_PUBLICATIONS, dailyQuote, getLatestRmrbAvailableDate, type ArchivePublicationName } from "@jojo/content";
 import { useNavigation, type NavigationProp } from "@react-navigation/native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
@@ -10,6 +10,7 @@ import { ScreenHeader } from "../components/ScreenHeader";
 import { SectionTitle } from "../components/SectionTitle";
 import { IS_EINK_RELEASE } from "../config/appVariant";
 import { cachedMobileBookCover, fuzzyBookTitleScore, loadMobileBookCover, loadMobileBooks, type MobileBook } from "../lib/books";
+import { loadMobilePeriodicals, type MobilePeriodical } from "../lib/periodicals";
 import { impactHaptic } from "../lib/haptics";
 import { useOpenBook } from "../lib/useOpenBook";
 import { useRetryOnFailure } from "../lib/useRetryOnFailure";
@@ -27,7 +28,7 @@ function RecentReadingCover({
 }: {
   kind: "book" | "periodical";
   title: string;
-  publication?: ArchivePublicationName;
+  publication?: string;
   book?: MobileBook;
   datasetId?: string;
   itemKey?: string;
@@ -56,10 +57,17 @@ function RecentReadingCover({
     return () => { active = false; };
   }, [coverSource, itemKey, kind, retryToken]);
 
-  if (kind === "periodical" && publication) {
+  if (kind === "periodical" && publication && publication in publicationImages) {
     return (
       <View style={[styles.recentCover, IS_EINK_RELEASE && styles.eInkCover, { borderColor: theme.rule }]}>
-        <Image source={publicationImages[publication]} resizeMode="cover" style={styles.recentCoverImage} accessibilityIgnoresInvertColors />
+        <Image source={publicationImages[publication as ArchivePublicationName]} resizeMode="cover" style={styles.recentCoverImage} accessibilityIgnoresInvertColors />
+      </View>
+    );
+  }
+  if (kind === "periodical") {
+    return (
+      <View style={[styles.recentCover, IS_EINK_RELEASE && styles.eInkCover, { borderColor: theme.rule, backgroundColor: theme.paperSoft }]}>
+        <Text numberOfLines={4} style={[styles.recentCoverFallback, { color: theme.ink, fontFamily: theme.serif }]}>{title}</Text>
       </View>
     );
   }
@@ -84,6 +92,7 @@ export function HomeScreen() {
   const [query, setQuery] = useState("");
   const bookVisible = useLibraryVisibility();
   const [allBooks, setBooks] = useState<MobileBook[]>([]);
+  const [periodicals, setPeriodicals] = useState<Array<Pick<MobilePeriodical, "id" | "datasetId" | "title" | "defaultIssueId" | "periodical">>>([]);
   const books = useMemo(() => allBooks.filter(bookVisible), [allBooks, bookVisible]);
   const [loadingBooks, setLoadingBooks] = useState(true);
   const [booksFailed, setBooksFailed] = useState(false);
@@ -96,8 +105,26 @@ export function HomeScreen() {
   useEffect(() => {
     let active = true;
     setLoadingBooks(true);
+    void loadMobilePeriodicals()
+      .then((loadedPeriodicals) => {
+        if (!active) return;
+        setPeriodicals(loadedPeriodicals);
+      })
+      .catch(() => {
+        if (!active) return;
+        setPeriodicals((current) => current.length > 0 ? current : ARCHIVE_PUBLICATIONS.map((item) => ({
+          id: item.id,
+          datasetId: item.id,
+          title: item.title,
+          defaultIssueId: item.defaultIssueId,
+        })));
+      });
     void loadMobileBooks()
-      .then((items) => { if (active) { setBooks(items); setBooksFailed(false); } })
+      .then((items) => {
+        if (!active) return;
+        setBooks(items);
+        setBooksFailed(false);
+      })
       .catch(() => { if (active) setBooksFailed(true); })
       .finally(() => { if (active) setLoadingBooks(false); });
     return () => { active = false; };
@@ -105,13 +132,31 @@ export function HomeScreen() {
 
   const matches = useMemo(() => {
     if (!query.trim()) return [];
-    return books
-      .map((book) => ({ book, score: fuzzyBookTitleScore(book.title, query) }))
+    const candidates: Array<{
+      id: string;
+      title: string;
+      score: number;
+      book?: MobileBook;
+      periodical?: Pick<MobilePeriodical, "id" | "datasetId" | "title" | "defaultIssueId" | "periodical">;
+    }> = [
+      ...periodicals.map((periodical) => ({
+        id: `periodical:${periodical.datasetId}`,
+        title: periodical.title,
+        score: fuzzyBookTitleScore(periodical.title, query),
+        periodical,
+      })),
+      ...books.map((book) => ({
+        id: `book:${book.datasetId}`,
+        title: book.title,
+        score: fuzzyBookTitleScore(book.title, query),
+        book,
+      })),
+    ];
+    return candidates
       .filter((result) => Number.isFinite(result.score))
       .sort((left, right) => left.score - right.score)
-      .slice(0, 6)
-      .map((result) => result.book);
-  }, [books, query]);
+      .slice(0, 6);
+  }, [books, periodicals, query]);
 
   const recentItems = useMemo(() => [
     ...recentIssues.map((item) => ({
@@ -189,9 +234,30 @@ export function HomeScreen() {
 
             {resultsOpen && query.trim() ? (
               <View style={[styles.matches, { borderColor: theme.rule, backgroundColor: theme.paper }]}>
-                {matches.map((book) => (
-                  <Pressable key={book.datasetId} accessibilityRole="button" onPress={() => void openBook(book)} style={[styles.match, { borderBottomColor: theme.rule }]}>
-                    <Text numberOfLines={1} style={[styles.matchTitle, { color: theme.ink, fontFamily: theme.serif }]}>{book.title}</Text>
+                {matches.map((match) => (
+                  <Pressable
+                    key={match.id}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      if (match.book) {
+                        void openBook(match.book);
+                      } else if (match.periodical) {
+                        dismissSearch();
+                        void impactHaptic(hapticsEnabled);
+                        navigation.navigate("Reader", {
+                          publication: match.periodical.datasetId,
+                          ...(match.periodical.id in ARCHIVE_PUBLICATION_BY_ID
+                            ? {}
+                            : { publicationTitle: match.periodical.title }),
+                          issueId: match.periodical.datasetId === "rmrb"
+                            ? getLatestRmrbAvailableDate()
+                            : (match.periodical.defaultIssueId || match.periodical.periodical?.defaultItemKey || ""),
+                        });
+                      }
+                    }}
+                    style={[styles.match, { borderBottomColor: theme.rule }]}
+                  >
+                    <Text numberOfLines={1} style={[styles.matchTitle, { color: theme.ink, fontFamily: theme.serif }]}>{match.title}</Text>
                   </Pressable>
                 ))}
                 {matches.length === 0 && !loadingBooks ? (
