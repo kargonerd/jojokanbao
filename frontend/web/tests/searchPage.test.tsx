@@ -396,14 +396,13 @@ describe("SearchPage results", () => {
     expect(screen.queryByText("搜索中…")).toBeNull();
   });
 
-  it("retains existing results and their numbering during a redesigned filter request", async () => {
+  it("retains existing results during a redesigned filter request", async () => {
     const pending = pendingSearchResponse();
     vi.mocked(axios.post)
       .mockImplementationOnce(() => searchResponse([{ ...defaultResult, title: "上次结果" }], 25))
       .mockReturnValueOnce(pending.promise);
     renderSearch("/search?keyword=历史&page=2");
     await screen.findByRole("heading", { name: "上次结果" });
-    expect(screen.getByText("11")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("combobox", { name: "排序" }));
     fireEvent.click(screen.getByRole("option", { name: "时间降序" }));
@@ -411,13 +410,11 @@ describe("SearchPage results", () => {
     expect(screen.getByText("搜索中，暂时保留上次结果…").getAttribute("role")).toBe("status");
     expect(screen.getByRole("region", { name: "搜索结果" }).getAttribute("aria-busy")).toBe("true");
     expect(screen.getByRole("heading", { name: "上次结果" })).toBeTruthy();
-    expect(screen.getByText("11")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "›" })).toBeNull();
 
     pending.resolve(await searchResponse([{ ...defaultResult, title: "排序后结果" }], 25));
     await screen.findByRole("heading", { name: "排序后结果" });
     expect(screen.queryByRole("heading", { name: "上次结果" })).toBeNull();
-    expect(screen.getByText("01")).toBeTruthy();
     expect(screen.getByRole("button", { name: "›" })).toBeTruthy();
     expect(screen.getByRole("region", { name: "搜索结果" }).getAttribute("aria-busy")).toBe("false");
   });
@@ -479,7 +476,6 @@ describe("SearchPage results", () => {
     expect(resultUrl.searchParams.get("searchPage")).toBe("5");
     expect(resultUrl.searchParams.get("returnTo")).toBe("/search?keyword=历史&page=2&sort=timeDesc&startDate=19660701&endDate=19660731");
     expect(screen.getByText("重点内容").className).toContain("search-highlight");
-    expect(screen.getByText("11")).toBeTruthy();
   });
 
   it("links the full source title even when search returns only a highlighted title fragment", async () => {
@@ -709,16 +705,45 @@ describe("SearchPage results", () => {
     expect(screen.getByText(/<script>window.__searchXss = true<\/script>正文/)).toBeTruthy();
   });
 
-  it("expands a clamped result and removes the one-shot expand control", async () => {
+  it("expands a clamped result with keyword highlights, scrolls to the match, and collapses back", async () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    vi.mocked(axios.post).mockImplementation(() => Promise.resolve({ data: { data: {
+      total: 1,
+      results: [{
+        type: "newspaper",
+        datasetId: "rmrb",
+        itemId: "rmrb:19660701",
+        title: "革命历史文献",
+        content: "第一段\n报纸记录了历史事件的全过程。",
+        date: "1966-07-01",
+        source: "人民日报",
+        metadata: { page: 5 },
+        titleHighlights: ["革命<mark>历史</mark>文献"],
+        highlights: ["报纸记录了<mark>历史</mark>事件"],
+      }],
+    } } }));
     renderSearch("/search?keyword=历史");
     await screen.findByRole("heading", { name: highlightedTitleName });
     const expand = screen.getByRole("button", { name: "显示全部" });
-    const content = screen.getByText("重点内容").parentElement!;
+    const content = screen.getByText("历史", { selector: "span.search-highlight" }).parentElement!;
     expect(content.className).toContain("line-clamp-3");
 
     fireEvent.click(expand);
     expect(content.className).not.toContain("line-clamp-3");
     expect(screen.queryByRole("button", { name: "显示全部" })).toBeNull();
+    expect(screen.getByRole("button", { name: "收起" })).toBeTruthy();
+    expect(content.querySelector("span.search-highlight")?.textContent).toBe("历史");
+    expect(content.textContent).toContain("第一段");
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
+
+    fireEvent.click(screen.getByRole("button", { name: "收起" }));
+    expect(content.className).toContain("line-clamp-3");
+    expect(screen.getByRole("button", { name: "显示全部" })).toBeTruthy();
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
 
   it("shows an explicit empty result state", async () => {
@@ -966,7 +991,6 @@ describe("SearchPage pagination", () => {
 
     await screen.findByRole("heading", { name: "第2页结果" });
     expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).toMatchObject({ query: "历史", page: 2, size: 10 });
-    expect(screen.getByText("11")).toBeTruthy();
     expect(screen.getByTestId("location").textContent).toBe("/search?keyword=%E5%8E%86%E5%8F%B2&page=2");
     expect(container.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "instant" });
   });
