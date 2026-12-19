@@ -1,17 +1,34 @@
 import { useParams, useNavigate, useSearchParams, useLocation } from "react-router-dom";
-import { type CSSProperties, useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { type CSSProperties, Suspense, lazy, useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useAccountSessionStore } from "../../account/session";
 import { useReadingAnalytics } from "../../analytics/useReadingAnalytics";
 import { fetchPdfDownloadBytes, findPdfOutlineLocation, resolvePdfOutlineDestination, PdfViewer, usePdfDocument, type PdfOutlineHighlightTarget, type PdfOutlineItem, type PdfOutlineLocation, type PdfSearchResult } from "@jojo/pdf-viewer";
-import { formatArchiveIssueLabel, isAdaptiveCalendarDateAvailable } from "@jojo/content";
+import {
+  formatArchiveIssueLabel,
+  isAdaptiveCalendarDateAvailable,
+  isValidIssueKey,
+  type ArchiveIssueEntry,
+  type JojoDatasetItemSummary,
+  type JojoItemReadingMode,
+} from "@jojo/content";
 import { EmptyState, DatePicker, Toolbar, YearPicker } from "@jojo/ui";
-import { PUBLICATIONS, type PublicationName } from "../publications";
+import type { LoadedItem } from "../../rag/content";
+import { archiveClient } from "../archiveClient";
+import { isKnownPublicationName, resolvePublicationConfig } from "../publications";
 import { archiveIssuePath } from "../../routes";
 import { recentIssuePage, useRecentReadingStore } from "../../library/recentReadingStore";
 import { ReadingLoadingState } from "../../reading/ReadingLoadingState";
+import { ReadingModeSwitcher } from "../../reading/ReadingModeSwitcher";
 import { useArchivePdf } from "../useArchivePdf";
-import { useArchiveIssueOptions } from "../useArchiveIssueOptions";
+import { useArchiveIssueOptions, type ArchiveIssueGroup } from "../useArchiveIssueOptions";
+import { useArchiveTextIssue } from "../useArchiveTextIssue";
+import { PeriodicalTextReader } from "../components/PeriodicalTextReader";
 import { isNativeReader, postPdfDownloadToNative } from "../pdfDownloadBridge";
 import { ACCESS_RESTRICTED_COPY, isAccessRestrictedError } from "../readerErrors";
+
+const EbookItemReader = lazy(() =>
+  import("../../rag/components/EbookItemReader").then((module) => ({ default: module.EbookItemReader })),
+);
 
 const PAGE_SCROLL_GAP = 16;
 const READER_TOOLBAR_MAX_HEIGHT = 61;
@@ -211,14 +228,15 @@ function OutlineItems({ items, onSelect }: { items: PdfOutlineItem[]; onSelect: 
 }
 
 interface ReaderPageProps {
-  type: "newspaper" | "magazine";
-  name: PublicationName;
+  type?: "newspaper" | "magazine";
+  name?: string;
 }
 
-export function ReaderPage({ type, name }: ReaderPageProps) {
-  const { id } = useParams<{ id: string }>();
+export function ReaderPage({ type: propType, name: propName }: ReaderPageProps = {}) {
+  const { publication: paramPublication, id = "" } = useParams<{ publication?: string; id?: string }>();
+  const name = propName || paramPublication || "";
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const routeLocation = useLocation();
   const searchQuery = (searchParams.get("query") || "").trim().slice(0, 200);
   const searchQuote = (searchParams.get("quote") || "").trim();
@@ -229,29 +247,84 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
   const [searchResult, setSearchResult] = useState<PdfSearchResult | null>(null);
   const searchActive = Boolean(searchText);
   const requestedSearchPage = Number(searchParams.get("searchPage"));
-  const config = PUBLICATIONS[name];
+  const rawRequestedMode = searchParams.get("mode");
+  const requestedMode: JojoItemReadingMode | null =
+    rawRequestedMode === "ebook" || rawRequestedMode === "pdf" || rawRequestedMode === "text"
+      ? rawRequestedMode
+      : null;
+
   // 期次/日历选项由 Delivery 数据层推导；加载中或失败时不拦截路由，
   // 深链阅读由数据层兜底校验。
-  const issueOptions = useArchiveIssueOptions(name);
+  const issueOptions = useArchiveIssueOptions(name || null);
   const issueOptionsReady = !issueOptions.loading && !issueOptions.error;
+  const config = useMemo(
+    () => resolvePublicationConfig(name, issueOptions.datasetEntry ?? issueOptions.datasetIndex),
+    [name, issueOptions.datasetEntry, issueOptions.datasetIndex],
+  );
+  const type: "newspaper" | "magazine" = propType ?? config.type;
+
+  const issueGroups: ArchiveIssueGroup[] = issueOptions.groups ?? [];
+  const hasGroupEntries = issueGroups.length > 0;
+  const allLegacySixDigit = useMemo(
+    () => issueGroups.every((group) => group.items.every((item) => /^\d{6}$/.test(item.itemKey))),
+    [issueGroups],
+  );
+  const isCalendarPathNewspaper =
+    type === "newspaper"
+    && Boolean(issueOptions.datasetIndex?.itemPath?.includes("{YYYY-MM-DD}"))
+    && config.issueScheme !== "group-issue";
+  const useSemanticGroupPicker = Boolean(
+    hasGroupEntries
+      && config.issueScheme !== "calendar-date"
+      && !isCalendarPathNewspaper
+      && (
+        type !== "magazine"
+        || !allLegacySixDigit
+        || config.issueScheme === "group-issue"
+      ),
+  );
+  const hasCalendarPicker = Boolean(issueOptions.pdfCalendar || issueOptions.textCalendar);
+  const pickerKind: "date" | "year-seq" | "group-issue" =
+    useSemanticGroupPicker
+      ? "group-issue"
+      : type === "magazine"
+        ? "year-seq"
+        : "date";
 
   // Route params are the source of truth. Deriving these synchronously avoids
   // issuing a PDF request with stale state while switching publications.
-  const rawId = id || "";
-  const hasExpectedShape = type === "magazine" ? /^\d{6}$/.test(rawId) : /^\d{8}$/.test(rawId);
+  const rawId = id;
+  const currentGroupItem: ArchiveIssueEntry | undefined = useMemo(
+    () => issueGroups.flatMap((group) => group.items).find((item) => item.itemKey === rawId),
+    [issueGroups, rawId],
+  );
+  const awaitingDynamicOptions = !propType && !isKnownPublicationName(name) && !issueOptionsReady;
   const candidateYear = rawId.slice(0, 4);
   const candidateSeq = Number(rawId.slice(4, 6));
-  const routeError = !hasExpectedShape
-    ? "链接中的日期或期数格式不正确。"
-    : type === "newspaper" && !isCalendarDate(rawId)
-      ? "链接中的日期不是有效日期。"
-      : type === "magazine" && issueOptionsReady
-        && !issueOptions.yearSeqMap?.[candidateYear]?.includes(candidateSeq)
-        ? "该年份没有对应的杂志期数。"
-        : null;
+  const routeError = !name
+    ? "链接中的报刊名称缺失。"
+    : awaitingDynamicOptions
+      ? (!isValidIssueKey(rawId) ? "链接中的日期或期数格式不正确。" : null)
+      : pickerKind === "group-issue"
+        ? (!isValidIssueKey(rawId)
+          ? "链接中的期号格式不正确。"
+          : issueOptionsReady && !currentGroupItem
+            ? "该报刊没有对应的期次。"
+            : null)
+        : pickerKind === "year-seq"
+          ? (!/^\d{6}$/.test(rawId)
+            ? "链接中的日期或期数格式不正确。"
+            : issueOptionsReady && !issueOptions.yearSeqMap?.[candidateYear]?.includes(candidateSeq)
+              ? "该年份没有对应的杂志期数。"
+              : null)
+          : (!/^\d{8}$/.test(rawId)
+            ? "链接中的日期或期数格式不正确。"
+            : !isCalendarDate(rawId)
+              ? "链接中的日期不是有效日期。"
+              : null);
   const routeId = routeError ? "" : rawId;
-  const date = type === "magazine" ? routeId.slice(0, 4) : routeId;
-  const seq = type === "magazine" ? Number(routeId.slice(4, 6)) || 1 : 1;
+  const date = pickerKind === "year-seq" ? routeId.slice(0, 4) : routeId;
+  const seq = pickerKind === "year-seq" ? Number(routeId.slice(4, 6)) || 1 : 1;
 
   // Reopening an issue without a page hash continues where the reader stopped.
   const savedIssuePage = useMemo(
@@ -271,6 +344,11 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
   const [outlineHighlight, setOutlineHighlight] = useState<PdfOutlineHighlightTarget | null>(null);
   const [renderedInitialPageKey, setRenderedInitialPageKey] = useState("");
   const [seqDropdownOpen, setSeqDropdownOpen] = useState(false);
+  const [pickerGroup, setPickerGroup] = useState("");
+  const [modeOverride, setModeOverride] = useState<{ issueKey: string; mode: JojoItemReadingMode } | null>(null);
+  const [ebookStatus, setEbookStatus] = useState<{ key: string; ready: boolean; error: string }>({ key: "", ready: false, error: "" });
+  const [selectedArticleId, setSelectedArticleId] = useState("");
+  const currentUserId = useAccountSessionStore((state) => state.userId);
   const [jumpToPageNum, setJumpToPageNum] = useState(1);
   const [currentPage, setCurrentPage] = useState(() => Math.max(1, savedIssuePage ?? 1));
   const [showBackTop, setShowBackTop] = useState(false);
@@ -288,16 +366,136 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
   const renderedPagesRef = useRef(new Set<number>());
   const outlineHighlightTokenRef = useRef(0);
 
-  const archivePdf = useArchivePdf(name, routeId);
-  const pdfUrl = archivePdf.source?.url ?? "";
-  const joxObjectKey = archivePdf.source?.objectKey;
+  const calPdfAvailable = pickerKind === "date" && issueOptions.pdfCalendar && routeId
+    ? isAdaptiveCalendarDateAvailable(issueOptions.pdfCalendar, routeId)
+    : true;
+  const calTextAvailable = pickerKind === "date" && issueOptions.textCalendar && routeId
+    ? isAdaptiveCalendarDateAvailable(issueOptions.textCalendar, routeId)
+    : false;
+  const pdfKnownAbsent = Boolean(
+    routeId && (
+      (currentGroupItem?.availability && currentGroupItem.availability.pdf !== "available")
+      || (hasCalendarPicker && !calPdfAvailable && calTextAvailable)
+      || (issueOptions.datasetEntry?.capabilities?.pdf === false
+        && (issueOptions.datasetEntry?.capabilities?.text || issueOptions.datasetEntry?.capabilities?.ebook))
+    ),
+  );
+  const archivePdf = useArchivePdf(name, pdfKnownAbsent ? "" : routeId);
+  const noPdfErrorFromServer = archivePdf.error === "该期报刊暂无 PDF";
+  const issueReadingKey = `${name}:${routeId}`;
+  const preferredMode = modeOverride?.issueKey === issueReadingKey ? modeOverride.mode : null;
+  const textExpectedFromOptions = Boolean(
+    currentGroupItem?.availability?.text === "available"
+    || calTextAvailable
+    || issueOptions.datasetEntry?.capabilities?.text,
+  );
+  const ebookExpectedFromOptions = Boolean(issueOptions.datasetEntry?.capabilities?.ebook);
+  const shouldLoadIssueManifest = Boolean(
+    name && routeId && !routeError && (
+      preferredMode === "text"
+      || preferredMode === "ebook"
+      || requestedMode === "text"
+      || requestedMode === "ebook"
+      || textExpectedFromOptions
+      || ebookExpectedFromOptions
+      || noPdfErrorFromServer
+      || pdfKnownAbsent
+      || Boolean(issueOptions.datasetEntry)
+    ),
+  );
+  const textIssue = useArchiveTextIssue(name, routeId, shouldLoadIssueManifest);
+  const hasEbookMode = Boolean(
+    textIssue.modes?.ebook
+    || (textIssue.manifest?.content?.chapters?.length ?? 0) > 0,
+  );
+  const hasTextMode = Boolean(
+    textIssue.modes?.text
+    || textIssue.articles.some((article) => article.status === "available")
+    || calTextAvailable,
+  );
+  const hasPdfMode = textIssue.modes
+    ? textIssue.modes.pdf
+    : !pdfKnownAbsent && !noPdfErrorFromServer;
+  const availableModes = useMemo<JojoItemReadingMode[]>(() => {
+    const modes: JojoItemReadingMode[] = [];
+    if (hasEbookMode) modes.push("ebook");
+    if (hasPdfMode) modes.push("pdf");
+    if (hasTextMode) modes.push("text");
+    return modes;
+  }, [hasEbookMode, hasPdfMode, hasTextMode]);
+  const defaultMode: JojoItemReadingMode = textIssue.modes?.defaultMode
+    ?? (hasPdfMode ? "pdf" : hasEbookMode ? "ebook" : hasTextMode ? "text" : "pdf");
+  const activeMode: JojoItemReadingMode = (() => {
+    const wanted = preferredMode ?? requestedMode;
+    if (wanted === "ebook" && (hasEbookMode || shouldLoadIssueManifest)) return "ebook";
+    if (wanted === "text" && (hasTextMode || shouldLoadIssueManifest)) return "text";
+    if (wanted === "pdf" && hasPdfMode) return "pdf";
+    if (textIssue.modes?.defaultMode) return textIssue.modes.defaultMode;
+    if (!hasPdfMode && (hasEbookMode || ebookExpectedFromOptions)) return "ebook";
+    if (!hasPdfMode && (hasTextMode || textIssue.loading)) return "text";
+    return "pdf";
+  })();
+
+  const ebookLoadedItem = useMemo<LoadedItem | null>(() => {
+    if (!textIssue.manifest || !textIssue.entry || !textIssue.index) return null;
+    const fallbackItem: JojoDatasetItemSummary = textIssue.item ?? {
+      itemId: textIssue.manifest.itemId,
+      itemKey: textIssue.issueKey,
+      type: textIssue.manifest.type,
+      order: 0,
+      title: textIssue.manifest.title,
+      manifestObject: textIssue.manifestObject,
+    };
+    return {
+      entry: textIssue.entry,
+      index: textIssue.index,
+      item: fallbackItem,
+      manifest: textIssue.manifest,
+      manifestObject: textIssue.manifestObject,
+      client: archiveClient,
+      ...(currentUserId ? { ownerId: currentUserId } : {}),
+    };
+  }, [currentUserId, textIssue.entry, textIssue.index, textIssue.issueKey, textIssue.item, textIssue.manifest, textIssue.manifestObject]);
+
+  const handleEbookStatusChange = useCallback((ready: boolean, statusError?: string) => {
+    const nextError = statusError || "";
+    setEbookStatus((current) => (
+      current.key === issueReadingKey && current.ready === ready && current.error === nextError
+        ? current
+        : { key: issueReadingKey, ready, error: nextError }
+    ));
+  }, [issueReadingKey]);
+
+  const pdfUrl = activeMode === "pdf" ? (archivePdf.source?.url ?? "") : "";
+  const joxObjectKey = activeMode === "pdf" ? archivePdf.source?.objectKey : undefined;
   const { document: pdfDoc, loading: pdfLoading, error: pdfError, numPages } = usePdfDocument({
     url: pdfUrl, protectedPdf: true, joxObjectKey,
   });
-  const loading = archivePdf.loading || pdfLoading;
-  const error = archivePdf.error || pdfError;
+  const loading = activeMode === "pdf" ? (archivePdf.loading || pdfLoading) : false;
+  const resolvedPdfError = (hasTextMode || hasEbookMode || textIssue.loading) && noPdfErrorFromServer
+    ? null
+    : (archivePdf.error || pdfError);
+  const error = activeMode === "text"
+    ? textIssue.error
+    : activeMode === "ebook"
+      ? (textIssue.error || (ebookStatus.key === issueReadingKey ? ebookStatus.error || null : null))
+      : resolvedPdfError;
   const downloadFilename = `${name}-${routeId}.pdf`;
   const outlineItems = outlineState?.document === pdfDoc ? outlineState.items : [];
+
+  const switchReadingMode = (nextMode: JojoItemReadingMode) => {
+    setModeOverride({ issueKey: issueReadingKey, mode: nextMode });
+    setSettingsOpen(false);
+    setOutlineOpen(false);
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextMode === defaultMode) nextParams.delete("mode");
+    else nextParams.set("mode", nextMode);
+    setSearchParams(nextParams, { replace: true });
+  };
+
+  useEffect(() => {
+    setSelectedArticleId("");
+  }, [name, routeId]);
 
   useEffect(() => {
     setSearchResult(null);
@@ -306,18 +504,22 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
   useEffect(() => {
     if (!routeId) return;
     const issueHref = archiveIssuePath(name, routeId);
-    const href = currentPage > 1 ? `${issueHref}#page-${currentPage}` : issueHref;
+    const modeQuery = activeMode !== defaultMode ? `?mode=${activeMode}` : "";
+    const href = activeMode === "pdf"
+      ? `${issueHref}${modeQuery}${currentPage > 1 ? `#page-${currentPage}` : ""}`
+      : `${issueHref}${modeQuery}`;
+    const issueTitle = formatArchiveIssueLabel(routeId, currentGroupItem);
     rememberRecentReading({
       id: `periodical:${name}:${routeId}`,
       kind: "periodical",
       publicationId: name,
       title: config.label,
-      subtitle: `${formatArchiveIssueLabel(routeId)}${currentPage > 1 ? ` · 第 ${currentPage} 页` : ""}`,
+      subtitle: `${issueTitle}${activeMode === "pdf" && currentPage > 1 ? ` · 第 ${currentPage} 页` : ""}`,
       href,
       progress: 0,
       totalPages: numPages,
     });
-  }, [config.label, currentPage, name, numPages, rememberRecentReading, routeId]);
+  }, [activeMode, config.label, currentGroupItem, currentPage, defaultMode, name, numPages, rememberRecentReading, routeId]);
 
   // ─── Hash navigation ───
   const getHashPageNum = useCallback((): number => {
@@ -412,9 +614,14 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
     return () => { disposed = true; };
   }, [pdfDoc, checkSearchOutline, outlineState, searchTitle, searchPage, outlineSearchKey]);
   const initialPageKey = pdfUrl ? `${pdfUrl}#${initialPage}` : "";
-  const waitingForInitialPage = Boolean(pdfDoc && renderedInitialPageKey !== initialPageKey);
-  const showInitialLoading = loading || waitingForInitialPage;
-  useReadingAnalytics("periodical", `${name}:${routeId}`, Boolean(routeId && pdfDoc && !showInitialLoading), Boolean(error));
+  const waitingForInitialPage = activeMode === "pdf" && Boolean(pdfDoc && renderedInitialPageKey !== initialPageKey);
+  const showInitialLoading = activeMode === "pdf" && (loading || waitingForInitialPage);
+  const analyticsReady = activeMode === "pdf"
+    ? Boolean(routeId && pdfDoc && !showInitialLoading)
+    : activeMode === "ebook"
+      ? Boolean(routeId && ebookLoadedItem && ebookStatus.key === issueReadingKey && ebookStatus.ready)
+      : Boolean(routeId && textIssue.manifest && !textIssue.loading);
+  useReadingAnalytics("periodical", `${name}:${routeId}`, analyticsReady, Boolean(error));
   const initialLoadingText = loading ? "正在加载 PDF 文档" : `正在加载第 ${initialPage} 页`;
 
   // Every page has a stable slot, so deep links can scroll before the canvas renders.
@@ -689,19 +896,31 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
 
   // ─── Document title ───
   useEffect(() => {
-    const titles: Record<string, string> = { rmrb: "人民日报", ckxx: "参考消息", whb: "文汇报", jfjb: "解放军报", hq: "红旗", rmhb: "人民画报", sjzs: "世界知识" };
-    document.title = `${titles[name] || name} ${id} - JOJO看报`;
-  }, [name, id]);
+    document.title = `${config.label} ${id || routeId} - JOJO看报`;
+  }, [config.label, id, routeId]);
 
   // ─── Seq options for magazines ───
   const seqOptions = issueOptions.yearSeqMap[date] || [];
   const selectedSeqText = config?.genSeqText?.(seq) || `第${seq}期`;
-  const fallbackYear = Number(config.defaultId.slice(0, 4));
+  const fallbackYear = Number(config.defaultId.slice(0, 4)) || new Date().getFullYear();
   const yearMin = Number(issueOptions.years[0] ?? fallbackYear);
   const yearMax = Number(issueOptions.years[issueOptions.years.length - 1] ?? fallbackYear);
-  const disabledDate = type === "newspaper" && issueOptions.pdfCalendar
-    ? (dateStr: string) => !isAdaptiveCalendarDateAvailable(issueOptions.pdfCalendar!, dateStr)
+  const disabledDate = pickerKind === "date" && hasCalendarPicker
+    ? (dateStr: string) => {
+      const pdfOk = issueOptions.pdfCalendar ? isAdaptiveCalendarDateAvailable(issueOptions.pdfCalendar, dateStr) : false;
+      const textOk = issueOptions.textCalendar ? isAdaptiveCalendarDateAvailable(issueOptions.textCalendar, dateStr) : false;
+      return !pdfOk && !textOk;
+    }
     : undefined;
+  const activePickerGroup = issueGroups.some((group) => group.groupLabel === pickerGroup)
+    ? pickerGroup
+    : (currentGroupItem?.groupLabel ?? issueGroups[0]?.groupLabel ?? "");
+  const activeGroupItems = issueGroups.find((group) => group.groupLabel === activePickerGroup)?.items ?? [];
+  const selectedGroupIssueText = currentGroupItem
+    ? (issueGroups.length > 1
+      ? `${currentGroupItem.groupLabel} · ${currentGroupItem.issueLabel}`
+      : currentGroupItem.issueLabel)
+    : (id || "选择期次");
 
   const handleVisiblePageChange = useCallback((pageNumber: number) => {
     setCurrentPage(pageNumber);
@@ -721,7 +940,7 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
       : "下载中"
     : "下载 PDF";
   const toolbarActions = pdfUrl ? (
-    <div ref={settingsRef} className="relative ml-auto flex shrink-0 items-center justify-end gap-1 sm:gap-2">
+    <div ref={settingsRef} className="relative flex shrink-0 items-center justify-end gap-1 sm:gap-2">
       <button
         type="button"
         onClick={() => {
@@ -849,42 +1068,28 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
     <div
       ref={containerRef}
       data-reader-scroll-container
-      className="h-full overflow-y-auto bg-paper"
+      className={activeMode === "ebook" ? "flex h-full flex-col overflow-hidden bg-paper" : "h-full overflow-y-auto bg-paper"}
       style={{ scrollPaddingTop: READER_TOOLBAR_MAX_HEIGHT + PAGE_SCROLL_GAP }}
     >
       {/* SEO hidden heading */}
       <h1 className="hidden">{config?.label || name} - {id}</h1>
 
       <div className="sticky left-0 top-0 z-[80]" data-reader-controls>
-      {/* Toolbar: Magazine mode */}
-      {type === "magazine" ? (
-        <Toolbar sticky data-reader-toolbar>
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none sm:gap-2.5">
-            <span className="hidden shrink-0 text-xs font-bold text-muted tracking-wide sm:inline sm:text-[13px]">日期</span>
-            <YearPicker
-              value={date}
-              onChange={(y) => {
-                const options = issueOptions.yearSeqMap?.[y];
-                if (!options?.length) return;
-                const firstSeq = options[0];
-                navigate(archiveIssuePath(name, `${y}${String(firstSeq).padStart(2, '0')}`), { replace: true });
-              }}
-              disabledYear={(year) => !issueOptions.yearSeqMap?.[year]?.length}
-              min={yearMin}
-              max={yearMax}
-              className="min-w-0 flex-1 sm:flex-none"
-            />
-          </div>
+      <Toolbar sticky data-reader-toolbar>
+        {pickerKind === "group-issue" ? (
           <div ref={seqDropdownRef} className="relative flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2.5">
-            <span className="hidden text-xs font-bold text-muted tracking-wide sm:inline sm:text-[13px]">期数</span>
+            <span className="hidden text-xs font-bold text-muted tracking-wide sm:inline sm:text-[13px]">期次</span>
             <button
               type="button"
-              className="flex h-8 min-w-[92px] items-center justify-between gap-3 border border-rule-dark bg-paper px-2.5 text-left text-xs text-ink transition-colors hover:border-red hover:text-red sm:min-w-[120px] sm:text-sm"
+              className="flex h-8 min-w-[120px] max-w-[240px] items-center justify-between gap-2 border border-rule-dark bg-paper px-2.5 text-left text-xs text-ink transition-colors hover:border-red hover:text-red sm:text-sm"
               aria-haspopup="listbox"
               aria-expanded={seqDropdownOpen}
-              onClick={() => setSeqDropdownOpen((open) => !open)}
+              onClick={() => {
+                setPickerGroup(currentGroupItem?.groupLabel ?? issueGroups[0]?.groupLabel ?? "");
+                setSeqDropdownOpen((open) => !open);
+              }}
             >
-              <span className="truncate">{selectedSeqText}</span>
+              <span className="truncate">{selectedGroupIssueText}</span>
               <svg
                 className={`h-3 w-3 shrink-0 transition-transform ${seqDropdownOpen ? "rotate-180" : ""}`}
                 viewBox="0 0 16 16"
@@ -897,36 +1102,53 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
               </svg>
             </button>
             {seqDropdownOpen && (
-              <div ref={seqDropdownPanelRef} className="absolute left-0 top-full z-[90] mt-1 w-[160px] overscroll-y-contain border-2 border-red bg-paper shadow-[4px_4px_0_rgba(139,26,26,.14)] min-[390px]:left-auto min-[390px]:right-0">
-                <div ref={seqListboxRef} className="max-h-64 overflow-y-auto overscroll-y-contain py-1" role="listbox" aria-label="期数">
-                  {issueOptions.error ? (
-                    <button
-                      type="button"
-                      className="block h-9 w-full px-4 text-left text-sm text-red transition-colors hover:bg-red/10"
-                      onClick={issueOptions.retry}
-                    >
-                      期数加载失败，点击重试
-                    </button>
-                  ) : null}
-                  {issueOptions.loading && seqOptions.length === 0 ? (
-                    <span className="block h-9 px-4 text-left text-sm leading-9 text-muted">正在加载期数…</span>
-                  ) : null}
-                  {seqOptions.map((option) => {
-                    const selected = option === seq;
-                    const label = config?.genSeqText?.(option) || `第${option}期`;
+              <div
+                ref={seqDropdownPanelRef}
+                className={`absolute left-0 top-full z-[90] mt-1 overscroll-y-contain border-2 border-red bg-paper shadow-[4px_4px_0_rgba(139,26,26,.14)] ${
+                  issueGroups.length > 1 ? "grid w-[280px] grid-cols-[116px_1fr] sm:w-[320px]" : "w-[180px]"
+                }`}
+              >
+                {issueGroups.length > 1 && (
+                  <div className="max-h-64 overflow-y-auto overscroll-y-contain border-r border-rule py-1" role="listbox" aria-label="分组">
+                    {issueGroups.map((group) => {
+                      const active = group.groupLabel === activePickerGroup;
+                      return (
+                        <button
+                          key={group.groupLabel}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          data-group-option={group.groupLabel}
+                          className={`block h-9 w-full truncate px-3 text-left text-xs transition-colors sm:text-sm ${
+                            active ? "bg-red text-paper" : "text-ink hover:bg-red/10 hover:text-red"
+                          }`}
+                          onClick={() => setPickerGroup(group.groupLabel)}
+                        >
+                          {group.groupLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                <div ref={seqListboxRef} className="max-h-64 overflow-y-auto overscroll-y-contain py-1" role="listbox" aria-label="期次">
+                  {activeGroupItems.map((item) => {
+                    const selected = item.itemKey === rawId;
                     return (
                       <button
-                        key={option}
+                        key={item.itemKey}
                         type="button"
                         role="option"
                         aria-selected={selected}
-                        data-seq-option={option}
-                        className={`block h-9 w-full px-4 text-left text-sm transition-colors ${
+                        data-issue-option={item.itemKey}
+                        className={`block h-9 w-full truncate px-3 text-left text-xs transition-colors sm:text-sm ${
                           selected ? "bg-red text-paper" : "text-ink hover:bg-red/10 hover:text-red"
                         }`}
-                        onClick={() => handleSeqChange(option)}
+                        onClick={() => {
+                          setSeqDropdownOpen(false);
+                          navigate(archiveIssuePath(name, item.itemKey), { replace: true });
+                        }}
                       >
-                        {label}
+                        {item.issueLabel}
                       </button>
                     );
                   })}
@@ -934,20 +1156,85 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
               </div>
             )}
           </div>
-          {numPages > 0 && (
-            <span
-              className="hidden shrink-0 whitespace-nowrap text-[11px] text-muted min-[360px]:inline sm:text-xs"
-              data-reader-page-status
-              aria-label={`第 ${currentPage} 页，共 ${numPages} 页`}
-            >
-              {currentPage} / {numPages}
-            </span>
-          )}
-          {toolbarActions}
-        </Toolbar>
-      ) : (
-        /* Toolbar: Newspaper mode */
-        <Toolbar sticky data-reader-toolbar>
+        ) : pickerKind === "year-seq" ? (
+          <>
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none sm:gap-2.5">
+              <span className="hidden shrink-0 text-xs font-bold text-muted tracking-wide sm:inline sm:text-[13px]">日期</span>
+              <YearPicker
+                value={date}
+                onChange={(y) => {
+                  const options = issueOptions.yearSeqMap?.[y];
+                  if (!options?.length) return;
+                  const firstSeq = options[0];
+                  navigate(archiveIssuePath(name, `${y}${String(firstSeq).padStart(2, '0')}`), { replace: true });
+                }}
+                disabledYear={(year) => !issueOptions.yearSeqMap?.[year]?.length}
+                min={yearMin}
+                max={yearMax}
+                className="min-w-0 flex-1 sm:flex-none"
+              />
+            </div>
+            <div ref={seqDropdownRef} className="relative flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2.5">
+              <span className="hidden text-xs font-bold text-muted tracking-wide sm:inline sm:text-[13px]">期数</span>
+              <button
+                type="button"
+                className="flex h-8 min-w-[92px] items-center justify-between gap-3 border border-rule-dark bg-paper px-2.5 text-left text-xs text-ink transition-colors hover:border-red hover:text-red sm:min-w-[120px] sm:text-sm"
+                aria-haspopup="listbox"
+                aria-expanded={seqDropdownOpen}
+                onClick={() => setSeqDropdownOpen((open) => !open)}
+              >
+                <span className="truncate">{selectedSeqText}</span>
+                <svg
+                  className={`h-3 w-3 shrink-0 transition-transform ${seqDropdownOpen ? "rotate-180" : ""}`}
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  aria-hidden="true"
+                >
+                  <path d="m4 6 4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+              {seqDropdownOpen && (
+                <div ref={seqDropdownPanelRef} className="absolute left-0 top-full z-[90] mt-1 w-[160px] overscroll-y-contain border-2 border-red bg-paper shadow-[4px_4px_0_rgba(139,26,26,.14)] min-[390px]:left-auto min-[390px]:right-0">
+                  <div ref={seqListboxRef} className="max-h-64 overflow-y-auto overscroll-y-contain py-1" role="listbox" aria-label="期数">
+                    {issueOptions.error ? (
+                      <button
+                        type="button"
+                        className="block h-9 w-full px-4 text-left text-sm text-red transition-colors hover:bg-red/10"
+                        onClick={issueOptions.retry}
+                      >
+                        期数加载失败，点击重试
+                      </button>
+                    ) : null}
+                    {issueOptions.loading && seqOptions.length === 0 ? (
+                      <span className="block h-9 px-4 text-left text-sm leading-9 text-muted">正在加载期数…</span>
+                    ) : null}
+                    {seqOptions.map((option) => {
+                      const selected = option === seq;
+                      const label = config?.genSeqText?.(option) || `第${option}期`;
+                      return (
+                        <button
+                          key={option}
+                          type="button"
+                          role="option"
+                          aria-selected={selected}
+                          data-seq-option={option}
+                          className={`block h-9 w-full px-4 text-left text-sm transition-colors ${
+                            selected ? "bg-red text-paper" : "text-ink hover:bg-red/10 hover:text-red"
+                          }`}
+                          onClick={() => handleSeqChange(option)}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          </>
+        ) : (
           <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none sm:gap-2.5">
             <span className="hidden shrink-0 text-xs font-bold text-muted tracking-wide sm:inline sm:text-[13px]">日期</span>
             <DatePicker
@@ -958,20 +1245,29 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
               className="min-w-0 flex-1 sm:flex-none"
             />
           </div>
-          {numPages > 0 && (
-            <span
-              className="hidden shrink-0 whitespace-nowrap text-[11px] text-muted min-[360px]:inline sm:text-xs"
-              data-reader-page-status
-              aria-label={`第 ${currentPage} 页，共 ${numPages} 页`}
-            >
-              {currentPage} / {numPages}
-            </span>
-          )}
-          {toolbarActions}
-        </Toolbar>
-      )}
+        )}
+        {activeMode === "pdf" && numPages > 0 && (
+          <span
+            className="hidden shrink-0 whitespace-nowrap text-[11px] text-muted min-[360px]:inline sm:text-xs"
+            data-reader-page-status
+            aria-label={`第 ${currentPage} 页，共 ${numPages} 页`}
+          >
+            {currentPage} / {numPages}
+          </span>
+        )}
+        {availableModes.length > 1 || (activeMode === "pdf" && toolbarActions) ? (
+          <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5 sm:gap-2">
+            <ReadingModeSwitcher
+              modes={availableModes}
+              activeMode={activeMode}
+              onChange={switchReadingMode}
+            />
+            {activeMode === "pdf" ? toolbarActions : null}
+          </div>
+        ) : null}
+      </Toolbar>
 
-      {searchActive && !searchResult && !routeError && !error ? (
+      {activeMode === "pdf" && searchActive && !searchResult && !routeError && !error ? (
         <div className="pointer-events-none absolute right-4 top-full mt-3 flex items-center gap-2 border border-rule bg-paper px-3 py-2 text-xs text-muted" role="status" aria-label="正在定位">
           <span className="h-1.5 w-1.5 bg-red animate-pulse motion-reduce:animate-none" aria-hidden="true" />
           正在定位…
@@ -981,15 +1277,36 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
       </div>
 
       {/* Content */}
+      {!routeError && activeMode === "ebook" ? (
+        <div className="min-h-0 flex-1" data-periodical-ebook-reader>
+          {textIssue.loading ? (
+            <ReadingLoadingState kind="periodical" status="正在加载本期电子书" fullscreen />
+          ) : textIssue.error ? (
+            <div className="px-4 py-4">
+              <EmptyState title="本期电子书加载失败" description={textIssue.error} />
+            </div>
+          ) : ebookLoadedItem ? (
+            <Suspense fallback={<ReadingLoadingState kind="periodical" status="正在加载阅读器" fullscreen />}>
+              <EbookItemReader
+                key={`${ebookLoadedItem.manifest.datasetId}:${ebookLoadedItem.item.itemKey}`}
+                loaded={ebookLoadedItem}
+                backHref={`/library/${encodeURIComponent(name)}`}
+                embedded
+                onStatusChange={handleEbookStatusChange}
+              />
+            </Suspense>
+          ) : null}
+        </div>
+      ) : (
       <div className="px-4 py-4">
         {routeError && <EmptyState title="阅读链接无效" description={routeError} />}
-        {showInitialLoading && <ReadingLoadingState kind="periodical" status={initialLoadingText} fullscreen />}
-        {error && (
+        {!routeError && activeMode === "pdf" && showInitialLoading && <ReadingLoadingState kind="periodical" status={initialLoadingText} fullscreen />}
+        {!routeError && activeMode === "pdf" && error && (
           isAccessRestrictedError(error)
             ? <EmptyState title={ACCESS_RESTRICTED_COPY.title} description={ACCESS_RESTRICTED_COPY.description} />
             : <EmptyState title="没有当天文档或数据缺失" description={error} />
         )}
-        {pdfDoc && (
+        {!routeError && activeMode === "pdf" && pdfDoc && (
           <PdfViewer
             document={pdfDoc}
             quality={resolutionRate}
@@ -1009,7 +1326,22 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
             onSearchResult={setSearchResult}
           />
         )}
+        {!routeError && activeMode === "text" && (
+          <PeriodicalTextReader
+            publicationLabel={config.label}
+            issueLabel={formatArchiveIssueLabel(routeId, currentGroupItem)}
+            manifest={textIssue.manifest}
+            articles={textIssue.articles}
+            pages={textIssue.pages}
+            loading={textIssue.loading}
+            error={textIssue.error}
+            selectedArticleId={selectedArticleId}
+            onSelectArticle={setSelectedArticleId}
+            loadArticle={textIssue.loadArticle}
+          />
+        )}
       </div>
+      )}
 
       {outlineJump ? (
         <div

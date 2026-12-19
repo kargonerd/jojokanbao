@@ -135,6 +135,8 @@ export interface BookReaderProps {
   loadChapter?: (chapterId: string, signal: AbortSignal) => Promise<ReactNode>;
   onVisibleChapterChange?: (chapterId: string) => void;
   speechControl?: ReactNode;
+  modeSwitcher?: ReactNode;
+  embedded?: boolean;
   children: ReactNode;
 }
 
@@ -243,6 +245,8 @@ export function BookReader({
   loadChapter,
   onVisibleChapterChange,
   speechControl,
+  modeSwitcher,
+  embedded = false,
   children,
 }: BookReaderProps) {
   const location = useLocation();
@@ -580,7 +584,7 @@ export function BookReader({
   }, [chapterKey, currentUserId, mode]);
 
   useEffect(() => {
-    if (contentLoading || !activeChapterId || resumePositionRef.current?.chapterId === activeChapterId) return;
+    if (embedded || contentLoading || !activeChapterId || resumePositionRef.current?.chapterId === activeChapterId) return;
     const query = new URLSearchParams({ chapter: activeChapterId });
     query.set("position", String(readingProgress / 100));
     const returnTo = new URLSearchParams(window.location.search).get("returnTo");
@@ -596,7 +600,7 @@ export function BookReader({
       progress: bookProgress,
       chapterProgress: readingProgress / 100,
     });
-  }, [activeChapterId, activeChapterTitle, bookProgress, bookTitle, contentLoading, datasetId, itemKey, readingProgress, rememberRecentReading]);
+  }, [activeChapterId, activeChapterTitle, bookProgress, bookTitle, contentLoading, datasetId, embedded, itemKey, readingProgress, rememberRecentReading]);
 
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get("discussion");
@@ -1682,7 +1686,7 @@ export function BookReader({
     getSpeechPosition,
     showSpeechLocation,
     chromeHidden: mobileChromeHidden || readerOverlayOpen,
-  }}><div data-reader-chrome-hidden={mobileChromeHidden || undefined} data-reader-touch={touchReader || undefined} className={`book-reader book-reader-root h-screen overflow-hidden ${isDark ? "book-reader-dark" : ""} ${shellClass}`}>
+  }}><div data-reader-chrome-hidden={mobileChromeHidden || undefined} data-reader-touch={touchReader || undefined} className={`book-reader book-reader-root ${embedded ? "h-full" : "h-screen"} overflow-hidden ${isDark ? "book-reader-dark" : ""} ${shellClass}`}>
     <nav {...chromeProps} data-book-toolbar data-reader-mobile-toolbar={touchReader || undefined} aria-label="阅读工具" className={`${touchReader ? "book-mobile-toolbar border-t" : "book-desktop-toolbar fixed right-5 top-1/2 -translate-y-1/2"} z-30 ${chromeClass}`}>
       <button type="button" onClick={() => tocOpen ? setTocOpen(false) : openPanel("toc")} className="book-mobile-tool" aria-label="打开目录" aria-pressed={tocOpen || searchOpen}><ReaderToolIcon name="toc" /><span>目录</span></button>
       <button type="button" onClick={() => aiOpen ? closeAiPanel() : openBookAi()} className="book-mobile-tool" aria-label="打开书内 AI" aria-pressed={aiOpen}><ReaderToolIcon name="ai" /><span>AI</span></button>
@@ -1784,6 +1788,7 @@ export function BookReader({
 
     {/* The slot keeps its height so the page never jumps. Dismissed, it becomes
         paper with a quiet chapter name instead of an empty strip of chrome. */}
+    {!embedded && (
     <header
       {...(mobileChromeHidden ? {} : chromeProps)}
       data-reader-quiet-title={mobileChromeHidden || undefined}
@@ -1819,10 +1824,12 @@ export function BookReader({
           <span>{onBookshelf ? "已在书架" : "加入书架"}</span>
         </button>}
         <span className="min-w-0 flex-1" aria-hidden="true" />
+        {modeSwitcher}
         <span className="hidden max-w-[42%] truncate text-muted sm:block">{chapters[activeChapterIndex]?.title}</span>
       </div>
       )}
     </header>
+    )}
 
     {expandedImage && <div role="dialog" aria-modal="true" aria-label="图片预览" onClick={() => setExpandedImage(undefined)} className="fixed inset-0 z-[70] flex items-center justify-center bg-black/85 p-5 md:p-10">
       <button type="button" onClick={() => setExpandedImage(undefined)} className="flex h-full w-full cursor-zoom-out flex-col items-center justify-center gap-3 border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-white" aria-label="关闭图片预览">
@@ -1835,7 +1842,7 @@ export function BookReader({
       // Native scrolling can cancel pointer events before the finger has moved far enough.
       if (event.touches.length === 1) trackReaderMovement(event.touches[0]!.clientX, event.touches[0]!.clientY);
       else if (readerTapRef.current) readerTapRef.current.canHideChrome = false;
-    }} onKeyUp={captureTextSelection} className={`book-scroll-surface h-[calc(100%-48px)] overflow-y-auto ${touchReader ? `${pageClass} ${paperTexture ? "book-page-texture" : ""}` : ""}`}>
+    }} onKeyUp={captureTextSelection} className={`book-scroll-surface ${embedded ? "h-full" : "h-[calc(100%-48px)]"} overflow-y-auto ${touchReader ? `${pageClass} ${paperTexture ? "book-page-texture" : ""}` : ""}`}>
       <main className={touchReader ? "mx-auto flex min-h-full w-full flex-col px-0 py-0" : "mx-auto flex min-h-full max-w-[920px] flex-col px-0 py-0 md:px-5 md:py-8"}>
         <article ref={contentRef} className={touchReader
           ? `relative flex-1 min-h-full border-0 px-6 pb-32 pt-4 shadow-none sm:px-12 sm:pt-6 ${pageClass} ${paperTexture ? "book-page-texture" : ""}`
@@ -1843,7 +1850,7 @@ export function BookReader({
           <div className="mx-auto max-w-[730px]">{error && <p data-self-selection-ignore="true" className="border-l-4 border-red bg-red/5 px-4 py-3 text-sm text-red">{error}</p>}<>{loadChapter ? <ContinuousBookContent key={`${datasetId}:${itemId}:${currentUserId ?? "guest"}`} ref={continuousRef} chapters={chapters} initialChapterId={activeChapterId} loadChapter={loadChapter} scrollRef={scrollRef} onPosition={continuousPosition} onReady={continuousContentReady} /> : <div data-speech-content>{children}</div>}</></div>
         </article>
       </main>
-    </div> : <main className={`relative h-[calc(100%-48px)] ${touchReader ? "px-0 py-0" : "px-0 py-0 md:px-20 md:py-6"}`}>
+    </div> : <main className={`relative ${embedded ? "h-full" : "h-[calc(100%-48px)]"} ${touchReader ? "px-0 py-0" : "px-0 py-0 md:px-20 md:py-6"}`}>
       <div className={`relative mx-auto h-full ${touchReader ? "" : "max-w-[1180px]"}`}>
         <article ref={articleRef} onClick={handleReaderClick} onPointerDown={startReaderTap} onPointerMove={moveReaderTap} onPointerCancel={cancelReaderTap} onPointerUp={finishReaderPointer} onKeyUp={captureTextSelection} className={touchReader
           ? `book-paged-article relative h-full overflow-hidden border-0 pt-4 shadow-none sm:pt-6 ${columnsPerSpread === 2 ? "px-10 lg:px-14" : "px-6 sm:px-12"} ${pageClass} ${paperTexture ? "book-page-texture" : ""}`
