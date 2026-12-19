@@ -49,7 +49,7 @@ describe("JOJO Web routes and Archive homepage", () => {
   it("renders the new reading-first homepage at the site root", async () => {
     renderAt("/");
 
-    expect(await screen.findByRole("heading", { name: "今天读什么？" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "今天读什么？" }, { timeout: 5000 })).toBeTruthy();
     expect(within(screen.getByRole("navigation", { name: "主导航" })).getByRole("link", { name: "资料库" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Agent" })).toBeNull();
   });

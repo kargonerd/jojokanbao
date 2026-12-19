@@ -174,6 +174,38 @@ describe("DatePicker reader interactions", () => {
     expect(onChange).not.toHaveBeenCalled();
     expect(input.getAttribute("aria-invalid")).toBe("true");
   });
+
+  it("uses defaultViewDate when empty and skips commit on blur when commitOnBlur is false", () => {
+    vi.useFakeTimers();
+    try {
+      const onChange = vi.fn();
+      render(
+        <DatePicker
+          value=""
+          defaultViewDate="19760930"
+          commitOnBlur={false}
+          editable
+          ariaLabel="选择日期"
+          onChange={onChange}
+        />,
+      );
+
+      const input = screen.getByRole("textbox", { name: "选择日期" }) as HTMLInputElement;
+      fireEvent.change(input, { target: { value: "1976-09-" } });
+      fireEvent.blur(input);
+      expect(input.getAttribute("aria-invalid")).toBe("false");
+      expect(onChange).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: "选择日期：打开日历" }));
+      expect(screen.getByText("1976 年")).toBeTruthy();
+      expect(screen.getByText("9月")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "10" }));
+      vi.runAllTimers();
+      expect(onChange).toHaveBeenCalledWith("19760910");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("DateRangePicker shortcuts", () => {

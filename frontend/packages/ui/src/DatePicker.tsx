@@ -4,6 +4,8 @@ interface DatePickerProps {
   value: string; // yyyyMMdd
   onChange: (date: string) => void;
   disabledDate?: (dateStr: string) => boolean;
+  defaultViewDate?: string; // yyyyMMdd fallback when value is empty
+  commitOnBlur?: boolean;
   format?: string;
   className?: string;
   editable?: boolean;
@@ -75,6 +77,8 @@ export function DatePicker({
   value,
   onChange,
   disabledDate,
+  defaultViewDate,
+  commitOnBlur = true,
   className = "",
   editable = false,
   ariaLabel = "日期",
@@ -84,32 +88,39 @@ export function DatePicker({
   const [draftValue, setDraftValue] = useState(formatEditableDate(value));
   const [inputError, setInputError] = useState(false);
   const parsed = parseDate(value);
+  const fallbackParsed = parseDate(defaultViewDate ?? "");
+  const initialView = parsed ?? fallbackParsed;
   const today = new Date();
   const [panelMode, setPanelMode] = useState<PanelMode>("date");
-  const [viewYear, setViewYear] = useState(parsed?.year ?? today.getFullYear());
-  const [viewMonth, setViewMonth] = useState(parsed?.month ?? today.getMonth());
-  const [decadeStart, setDecadeStart] = useState(getDecadeStart(parsed?.year ?? today.getFullYear()));
+  const [viewYear, setViewYear] = useState(initialView?.year ?? today.getFullYear());
+  const [viewMonth, setViewMonth] = useState(initialView?.month ?? today.getMonth());
+  const [decadeStart, setDecadeStart] = useState(getDecadeStart(initialView?.year ?? today.getFullYear()));
   const ref = useRef<HTMLDivElement>(null);
   const pendingChangeTimer = useRef<number | null>(null);
   const inputErrorId = useId();
 
   useEffect(() => {
     if (!open) return;
-    const handler = (e: MouseEvent) => {
+    const handler = (e: MouseEvent | TouchEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
     document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
+    document.addEventListener("touchstart", handler);
+    return () => {
+      document.removeEventListener("mousedown", handler);
+      document.removeEventListener("touchstart", handler);
+    };
   }, [open]);
 
   useEffect(() => {
     setDraftValue(formatEditableDate(value));
     setInputError(false);
-    if (!parsed) return;
-    setViewYear(parsed.year);
-    setViewMonth(parsed.month);
-    setDecadeStart(getDecadeStart(parsed.year));
-  }, [value]);
+    const nextView = parsed ?? fallbackParsed;
+    if (!nextView) return;
+    setViewYear(nextView.year);
+    setViewMonth(nextView.month);
+    setDecadeStart(getDecadeStart(nextView.year));
+  }, [value, defaultViewDate]);
 
   useEffect(() => {
     return () => {
@@ -241,7 +252,7 @@ export function DatePicker({
               setDraftValue(event.target.value);
               setInputError(false);
             }}
-            onBlur={commitEditableValue}
+            onBlur={commitOnBlur ? commitEditableValue : undefined}
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault();

@@ -111,8 +111,9 @@ test.describe('Real Electron client', () => {
       await expect(navigation.getByRole('link', { name: '关于' })).toBeVisible();
       await expect(navigation.getByRole('link', { name: 'AI' })).toHaveCount(0);
       await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '资料库' }).click();
-      await expect(page.getByPlaceholder('搜索报刊或书名')).toBeVisible();
-      await expect(page.getByRole('button', { name: '报刊' })).toBeVisible();
+      await expect(page.getByPlaceholder('搜索报刊、书名或简介')).toBeVisible();
+      await expect(page.getByRole('button', { name: '报纸' })).toBeVisible();
+      await expect(page.getByRole('button', { name: '期刊' })).toBeVisible();
       await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '搜索' }).click();
       await expect(page.getByRole('textbox', { name: '全文检索关键词' })).toBeVisible();
       await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '关于' }).click();

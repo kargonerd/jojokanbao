@@ -6,18 +6,26 @@ import { BookCover } from "../library/BookCover";
 import { bookCoverTone } from "../library/bookCatalog";
 import { fuzzyBookTitleScore } from "../library/bookSearch";
 import type { PeriodicalEntry } from "../library/catalog";
-import { useRecentReadingStore, type RecentReadingItem } from "../library/recentReadingStore";
-import { notebookApi } from "../rag/api";
+import { loadLibraryCatalog, type LibraryCatalogItem } from "../library/libraryApi";
 import { useLibraryVisibility } from "../library/preferencesStore";
+import { useRecentReadingStore, type RecentReadingItem } from "../library/recentReadingStore";
 import { readerReturnState, withReaderReturnTo } from "../rag/readerNavigation";
-import type { RagNotebook } from "../rag/types";
 import { dailyQuote } from "./dailyQuote";
 
-function RecentCover({ item, periodicals }: { item: RecentReadingItem; periodicals: readonly PeriodicalEntry[] }) {
+function RecentCover({
+  item,
+  periodicals,
+  catalogItems,
+}: {
+  item: RecentReadingItem;
+  periodicals: readonly PeriodicalEntry[];
+  catalogItems: readonly LibraryCatalogItem[];
+}) {
   if (item.kind === "book") {
     const path = item.href.split("?")[0]?.split("/").filter(Boolean) ?? [];
     const datasetId = item.datasetId ?? (path[0] === "book" && path[1] ? decodeURIComponent(path[1]) : undefined);
     const itemKey = item.itemKey ?? (path[0] === "book" && path[2] ? decodeURIComponent(path[2]) : undefined);
+    const catalogEntry = datasetId ? catalogItems.find((entry) => entry.datasetId === datasetId) : undefined;
     if (datasetId) {
       return (
         <BookCover
@@ -26,6 +34,9 @@ function RecentCover({ item, periodicals }: { item: RecentReadingItem; periodica
           tone={bookCoverTone(`${datasetId}:${itemKey ?? ""}`)}
           datasetId={datasetId}
           itemKey={itemKey}
+          coverObject={catalogEntry?.coverObject}
+          coverSha256={catalogEntry?.coverSha256}
+          fallbackImage={catalogEntry?.fallbackImage}
         />
       );
     }
@@ -33,6 +44,20 @@ function RecentCover({ item, periodicals }: { item: RecentReadingItem; periodica
   }
   const publicationId = item.publicationId ?? item.id.replace(/^periodical:/, "");
   const publication = periodicals.find((entry) => entry.id === publicationId);
+  const catalogEntry = catalogItems.find((entry) => entry.datasetId === publicationId);
+  if (catalogEntry?.coverObject) {
+    return (
+      <BookCover
+        className="recent-cover"
+        title={item.title}
+        tone={bookCoverTone(publicationId)}
+        datasetId={publicationId}
+        coverObject={catalogEntry.coverObject}
+        coverSha256={catalogEntry.coverSha256}
+        fallbackImage={publication?.image}
+      />
+    );
+  }
   if (publication) {
     return (
       <div className="recent-cover recent-cover-image">
@@ -69,10 +94,16 @@ function recentBookDatasetId(item: RecentReadingItem): string | undefined {
   return path[0] === "book" && path[1] ? decodeURIComponent(path[1]) : undefined;
 }
 
+function entryKindBadge(item: LibraryCatalogItem): string {
+  if (item.tags.types.includes("报纸") || item.type === "newspaper") return "报纸";
+  if (item.tags.types.includes("期刊") || item.type === "magazine") return "期刊";
+  return "图书";
+}
+
 export function HomePage({ periodicals = [] }: { periodicals?: readonly PeriodicalEntry[] }) {
   const location = useLocation();
   const [query, setQuery] = useState("");
-  const [books, setBooks] = useState<RagNotebook[]>([]);
+  const [catalogItems, setCatalogItems] = useState<LibraryCatalogItem[]>([]);
   const [catalogStatus, setCatalogStatus] = useState<"loading" | "ready" | "error">("loading");
   const [catalogRequest, setCatalogRequest] = useState(0);
   const [resultsOpen, setResultsOpen] = useState(false);
@@ -83,12 +114,13 @@ export function HomePage({ periodicals = [] }: { periodicals?: readonly Periodic
   const bookVisible = useLibraryVisibility(signedIn);
   const storedRecentItems = useRecentReadingStore((state) => state.items);
   const includePeriodicals = periodicals.length > 0;
+
   const recentBooksPending = !signedIn
     && (!accountInitialized || catalogStatus !== "ready")
     && storedRecentItems.some((item) => item.kind === "book");
-  const visibleBooks = useMemo(
-    () => books.filter((book) => bookVisible(book)),
-    [books, bookVisible],
+  const visibleCatalog = useMemo(
+    () => catalogItems.filter((item) => bookVisible(item)),
+    [bookVisible, catalogItems],
   );
   const recentItems = uniqueRecentReading(
     storedRecentItems.filter((item) => includePeriodicals || item.kind === "book"),
@@ -97,7 +129,7 @@ export function HomePage({ periodicals = [] }: { periodicals?: readonly Periodic
     if (!accountInitialized || catalogStatus !== "ready") return false;
     const datasetId = recentBookDatasetId(item);
     if (!datasetId) return false;
-    const book = books.find((candidate) => candidate.id === datasetId);
+    const book = catalogItems.find((candidate) => candidate.datasetId === datasetId);
     return Boolean(book && bookVisible(book));
   }).slice(0, 4);
   const quote = useMemo(() => dailyQuote(), []);
@@ -105,15 +137,17 @@ export function HomePage({ periodicals = [] }: { periodicals?: readonly Periodic
   useEffect(() => {
     let active = true;
     setCatalogStatus("loading");
-    void notebookApi.list().then((items) => {
-      if (!active) return;
-      setBooks(items.filter((item) => item.type === "book" || item.type === "book-series"));
-      setCatalogStatus("ready");
-    }).catch(() => {
-      if (active) setCatalogStatus("error");
-    });
+    void loadLibraryCatalog(periodicals)
+      .then((items) => {
+        if (!active) return;
+        setCatalogItems(items);
+        setCatalogStatus("ready");
+      })
+      .catch(() => {
+        if (active) setCatalogStatus("error");
+      });
     return () => { active = false; };
-  }, [catalogRequest]);
+  }, [catalogRequest, periodicals]);
 
   useEffect(() => {
     if (!resultsOpen) return;
@@ -127,20 +161,24 @@ export function HomePage({ periodicals = [] }: { periodicals?: readonly Periodic
   }, [resultsOpen]);
 
   const matches = useMemo(() => {
-    if (!query.trim()) return [];
-    return visibleBooks
-      .map((book) => ({ book, score: fuzzyBookTitleScore(book.title || book.name || "", query) }))
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    return visibleCatalog
+      .map((item) => ({ item, score: fuzzyBookTitleScore(item.title, trimmed) }))
       .filter((result) => Number.isFinite(result.score))
       .sort((left, right) => left.score - right.score)
-      .slice(0, 6)
-      .map((result) => result.book);
-  }, [query, visibleBooks]);
+      .slice(0, 8)
+      .map((result) => result.item);
+  }, [query, visibleCatalog]);
 
   function submitSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setResultsOpen(Boolean(query.trim()));
     searchRef.current?.querySelector("input")?.blur();
   }
+
+  const trimmedQuery = query.trim();
+  const searchPlaceholder = includePeriodicals ? "搜索报刊、书名" : "搜索书名";
 
   return (
     <main className="app-home">
@@ -160,35 +198,50 @@ export function HomePage({ periodicals = [] }: { periodicals?: readonly Periodic
           }}
         >
           <form className="app-search-box" onSubmit={submitSearch} role="search">
-            <label className="sr-only" htmlFor="app-home-search">搜索书名</label>
+            <label className="sr-only" htmlFor="app-home-search">搜索资料</label>
             <input
               id="app-home-search"
               type="search"
               value={query}
               onChange={(event) => { setQuery(event.target.value); setResultsOpen(true); }}
               onFocus={() => setResultsOpen(true)}
-              placeholder="搜索书名"
+              placeholder={searchPlaceholder}
               autoComplete="off"
               required
               aria-controls="home-book-results"
-              aria-expanded={resultsOpen && Boolean(query.trim() || catalogStatus === "error")}
+              aria-expanded={resultsOpen && Boolean(trimmedQuery || catalogStatus === "error")}
             />
           </form>
-          {resultsOpen && (query.trim() || catalogStatus === "error") && (
-            <div id="home-book-results" className="home-book-results" role="region" aria-label="书名匹配结果">
-              {catalogStatus === "loading" ? <p role="status">正在载入书籍目录…</p> : catalogStatus === "error" ? <>
-                <p role="alert">书籍目录暂时无法载入，请重试。</p>
+          {resultsOpen && (trimmedQuery || catalogStatus === "error") && (
+            <div id="home-book-results" className="home-book-results" role="region" aria-label="馆藏匹配结果">
+              {catalogStatus === "loading" ? <p role="status">正在载入馆藏目录…</p> : catalogStatus === "error" ? <>
+                <p role="alert">馆藏目录暂时无法载入，请重试。</p>
                 <button type="button" onClick={() => setCatalogRequest((request) => request + 1)}>重新载入</button>
               </> : <>
-                {matches.map((book) => (
-                  <Link key={book.id} to={withReaderReturnTo(
-                    `/library/${encodeURIComponent(book.id)}`,
-                    `${location.pathname}${location.search}`,
-                  )}>
-                    <span>{book.title || book.name || "未命名书籍"}</span>
+                {matches.map((entry) => (
+                  <Link
+                    key={entry.datasetId}
+                    to={withReaderReturnTo(
+                      `/library/${encodeURIComponent(entry.datasetId)}`,
+                      `${location.pathname}${location.search}`,
+                    )}
+                  >
+                    <span className="home-match-title">
+                      <em className="home-match-kind">{entryKindBadge(entry)}</em>
+                      {entry.title}
+                    </span>
+                    {entry.yearsLabel ? <small>{entry.yearsLabel}</small> : null}
                   </Link>
                 ))}
-                {matches.length === 0 && <p role="status">没有找到相近书名，请换个书名关键词。</p>}
+                {matches.length === 0 && <p role="status">没有找到相近资料，请换个关键词或尝试全文检索。</p>}
+                {trimmedQuery && (
+                  <Link
+                    className="home-match-fulltext"
+                    to={`/search?keyword=${encodeURIComponent(trimmedQuery)}`}
+                  >
+                    <span>在全文检索中搜“{trimmedQuery}” →</span>
+                  </Link>
+                )}
               </>}
             </div>
           )}
@@ -211,7 +264,7 @@ export function HomePage({ periodicals = [] }: { periodicals?: readonly Periodic
           <div className="recent-grid">
             {recentItems.map((item) => (
               <Link key={item.id} className={`recent-card${item.kind === "periodical" ? " recent-card-periodical" : ""}`} to={item.href} state={readerReturnState(`${location.pathname}${location.search}`)}>
-                <RecentCover item={item} periodicals={periodicals} />
+                <RecentCover item={item} periodicals={periodicals} catalogItems={catalogItems} />
                 <div className="recent-copy">
                   <strong>{item.title}</strong>
                   <div className="recent-meta">
@@ -228,7 +281,7 @@ export function HomePage({ periodicals = [] }: { periodicals?: readonly Periodic
             <span aria-hidden="true">阅</span>
             <div>
               <strong>{catalogStatus === "error" ? "暂时无法恢复阅读记录" : "正在恢复阅读记录…"}</strong>
-              <p>{catalogStatus === "error" ? "书籍目录暂时无法载入，重试后继续阅读。" : "正在确认书籍目录，请稍候。"}</p>
+              <p>{catalogStatus === "error" ? "馆藏目录暂时无法载入，重试后继续阅读。" : "正在确认馆藏目录，请稍候。"}</p>
             </div>
             {catalogStatus === "error" && <Button onClick={() => setCatalogRequest((request) => request + 1)}>重试恢复</Button>}
           </div>
