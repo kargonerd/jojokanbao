@@ -1,4 +1,4 @@
-import { libraryBookPolicy, type JojoCatalogEntry } from "@jojo/content";
+import { ARCHIVE_PUBLICATION_BY_ID, libraryBookPolicy, type JojoCatalogEntry } from "@jojo/content";
 import { loadCatalog } from "../rag/content";
 import { useLibraryVisibility } from "./preferencesStore";
 import { browserOfflineBookIdentity } from "../offline/identity";
@@ -10,6 +10,8 @@ import { loadBookshelf, setBookshelf, type BookshelfEntry } from "../rag/readerD
 import { readerReturnState } from "../rag/readerNavigation";
 import { BookCover } from "./BookCover";
 import { bookCoverTone } from "./bookCatalog";
+import { PERIODICALS } from "./catalog";
+import { isPeriodicalBookshelfEntry } from "./libraryApi";
 import { useRecentReadingStore } from "./recentReadingStore";
 import { OfflineBookControl } from "../offline/OfflineBookControl";
 import { startOfflineAccountSync, useOfflineBooksStore } from "../offline/books";
@@ -82,7 +84,8 @@ export function BookshelfPage() {
   const cloudItems = userId && userId === itemsOwner ? items : [];
   const visibleItems = cloudItems.filter((item) => {
     const entry = catalog.find((book) => book.datasetId === item.datasetId);
-    return Boolean(entry && bookVisible(entry));
+    if (entry) return bookVisible(entry);
+    return isPeriodicalBookshelfEntry(item) && item.datasetId in ARCHIVE_PUBLICATION_BY_ID;
   });
   if (offlineEnabled) for (const record of offlineRecords) {
     const entry = catalog.find((book) => book.datasetId === record.entry.datasetId);
@@ -137,25 +140,41 @@ export function BookshelfPage() {
         <section className="bookshelf-grid" aria-label="收藏的书">
           {visibleItems.map((item) => {
             const key = entryKey(item);
-            const recent = recentItems.find((candidate) => candidate.kind === "book" && candidate.datasetId === item.datasetId && candidate.itemKey === item.itemId);
+            const catalogEntry = catalog.find((book) => book.datasetId === item.datasetId);
+            const isPeriodical = isPeriodicalBookshelfEntry(item, catalogEntry);
+            const periodicalFallback = isPeriodical
+              ? PERIODICALS.find((candidate) => candidate.id === item.datasetId)
+              : undefined;
+            const recent = isPeriodical
+              ? recentItems.find((candidate) => candidate.kind === "periodical" && candidate.publicationId === item.datasetId)
+              : recentItems.find((candidate) => candidate.kind === "book" && candidate.datasetId === item.datasetId && candidate.itemKey === item.itemId);
+            const cardHref = isPeriodical
+              ? (recent?.href ?? `/library/${encodeURIComponent(item.datasetId)}`)
+              : (recent?.href ?? `/book/${encodeURIComponent(item.datasetId)}/${encodeURIComponent(item.itemId)}`);
+            const subtitle = isPeriodical
+              ? (recent ? `继续阅读 · ${recent.subtitle}` : (catalogEntry?.yearsLabel || periodicalFallback?.years || "查看期次"))
+              : (recent && recent.progress > 0 ? `继续阅读 · ${Math.round(recent.progress)}%` : "开始阅读");
             return (
               <article key={key} className="bookshelf-card">
                 <Link
-                  to={recent?.href ?? `/book/${encodeURIComponent(item.datasetId)}/${encodeURIComponent(item.itemId)}`}
-                  state={readerReturnState(`${location.pathname}${location.search}`)}
+                  to={cardHref}
+                  state={isPeriodical ? undefined : readerReturnState(`${location.pathname}${location.search}`)}
                 >
                   <BookCover
                     className="bookshelf-cover"
                     title={item.title}
                     tone={bookCoverTone(key)}
                     datasetId={item.datasetId}
-                    itemKey={item.itemId}
+                    itemKey={isPeriodical ? undefined : item.itemId}
+                    coverObject={catalogEntry?.coverObject}
+                    coverSha256={catalogEntry?.coverSha256}
+                    fallbackImage={periodicalFallback?.image}
                   />
                   <strong>{item.title}</strong>
-                  <small>{recent && recent.progress > 0 ? `继续阅读 · ${Math.round(recent.progress)}%` : "开始阅读"}</small>
+                  <small>{subtitle}</small>
                 </Link>
                 <div className="bookshelf-card-actions">
-                {offlineEnabled && <OfflineBookControl datasetId={item.datasetId} itemKey={item.itemId} title={item.title} />}
+                {offlineEnabled && !isPeriodical && <OfflineBookControl datasetId={item.datasetId} itemKey={item.itemId} title={item.title} />}
                 {cloudItems.some((entry) => entryKey(entry) === key) && <button
                   type="button"
                   disabled={busyKey === key}

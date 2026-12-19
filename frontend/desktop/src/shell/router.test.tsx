@@ -98,7 +98,7 @@ describe('Desktop shell routes', () => {
     const router = createMemoryRouter(createDesktopRoutes(), { initialEntries: ['/archive'] });
     render(<RouterProvider router={router} />);
 
-    expect(await screen.findByRole('button', { name: '报刊' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '报纸' })).toBeInTheDocument();
     expect(screen.getByRole('search').getAttribute('class')).toContain('library-filter');
   });
 

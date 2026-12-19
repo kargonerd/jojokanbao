@@ -189,7 +189,7 @@ export function createDesktopRoutes(): RouteObject[] {
           path: 'archive',
           element: <DesktopArchiveLayout />,
           children: [
-            { index: true, element: <Navigate to="/library?type=periodical" replace /> },
+            { index: true, element: <Navigate to="/library" replace /> },
             { path: ':publication/:id', element: <ArchiveReaderPage /> },
             { path: ':publication', element: <ArchivePublicationRedirect /> },
           ],

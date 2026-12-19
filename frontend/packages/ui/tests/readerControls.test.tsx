@@ -174,6 +174,77 @@ describe("DatePicker reader interactions", () => {
     expect(onChange).not.toHaveBeenCalled();
     expect(input.getAttribute("aria-invalid")).toBe("true");
   });
+
+  it("uses defaultViewDate when empty and skips commit on blur when commitOnBlur is false", () => {
+    vi.useFakeTimers();
+    try {
+      const onChange = vi.fn();
+      render(
+        <DatePicker
+          value=""
+          defaultViewDate="19760930"
+          commitOnBlur={false}
+          size="md"
+          placeholder="选择日期"
+          editable
+          ariaLabel="选择日期"
+          onChange={onChange}
+        />,
+      );
+
+      const input = screen.getByRole("textbox", { name: "选择日期" }) as HTMLInputElement;
+      expect(input.getAttribute("placeholder")).toBe("选择日期");
+      fireEvent.change(input, { target: { value: "1976-09-" } });
+      fireEvent.blur(input);
+      expect(input.getAttribute("aria-invalid")).toBe("false");
+      expect(onChange).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: "选择日期：打开日历" }));
+      expect(screen.getByText("1976 年")).toBeTruthy();
+      expect(screen.getByText("9月")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "10" }));
+      vi.runAllTimers();
+      expect(onChange).toHaveBeenCalledWith("19760910");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("supports reusable DateRangePicker-style shortcuts for view jumps and direct date selection", () => {
+    vi.useFakeTimers();
+    try {
+      const onChange = vi.fn();
+      render(
+        <DatePicker
+          value=""
+          defaultViewDate="19760930"
+          editable
+          ariaLabel="选择日期"
+          shortcuts={[
+            { value: "latest", label: "最新一期", date: "19760930" },
+            { value: "great-leap", label: "大跃进", date: "19580101", viewOnly: true },
+          ]}
+          onChange={onChange}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "选择日期：打开日历" }));
+      expect(screen.getByText("快速选择")).toBeTruthy();
+
+      const periodBtn = screen.getByRole("button", { name: "大跃进" });
+      fireEvent.click(periodBtn);
+      expect(periodBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(screen.getByText("1958 年")).toBeTruthy();
+      expect(screen.getByText("1月")).toBeTruthy();
+      expect(onChange).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: "最新一期" }));
+      vi.runAllTimers();
+      expect(onChange).toHaveBeenCalledWith("19760930");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("DateRangePicker shortcuts", () => {
