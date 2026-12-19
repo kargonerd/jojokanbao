@@ -1,4 +1,5 @@
 export * from "./builder";
+export * from "./catalog-curate";
 export * from "./ebook";
 export * from "./grouping";
 export * from "./models";
