@@ -33,11 +33,33 @@ function argValue(name, fallback = null) {
   return index >= 0 ? process.argv[index + 1] : fallback;
 }
 
-function publication() {
+async function resolveCatalogIndexObject(id) {
+  try {
+    const cdn = argValue("--cdn", CDN);
+    const catalog = await fetchJox("catalog.jox");
+    if (cdn && Array.isArray(catalog?.datasets)) {
+      const entry = catalog.datasets.find((row) => row.datasetId === id);
+      if (entry?.indexObject) return entry;
+    }
+  } catch {
+    // Fall back to explicit flags or legacy content/newspapers/<id> path when offline.
+  }
+  return null;
+}
+
+async function publication() {
   const id = argValue("--publication");
-  const label = LABELS[id];
-  if (!label) throw new Error(`--publication must be one of: ${Object.keys(LABELS).join(", ")}`);
-  return { id, label, dataset: `content/newspapers/${id}`, indexKey: `content/newspapers/${id}/index.jox` };
+  if (!id || !/^[a-z0-9][a-z0-9_-]*$/i.test(id)) {
+    throw new Error("--publication must be a valid dataset id (e.g. hq, sjzs, rmhb)");
+  }
+  const catalogEntry = await resolveCatalogIndexObject(id);
+  const explicitDatasetDir = argValue("--dataset-dir");
+  const indexKey = explicitDatasetDir
+    ? `${explicitDatasetDir.replace(/^\/+|\/+$/g, "")}/index.jox`
+    : catalogEntry?.indexObject || `content/newspapers/${id}/index.jox`;
+  const dataset = indexKey.replace(/\/index\.jox$/, "");
+  const label = argValue("--label") || catalogEntry?.title || LABELS[id] || id;
+  return { id, label, dataset, indexKey };
 }
 
 // ── jox codec (mirrors frontend/packages/content/src/jox.ts) ──
@@ -121,7 +143,7 @@ function issueTitle(pub, issue) {
 // ── stage ──
 
 async function stage() {
-  const pub = publication();
+  const pub = await publication();
   const source = resolve(argValue("--source"));
   if (!source) throw new Error("--source is required");
   const stageDir = join(WORK, pub.id, "stage");
@@ -135,7 +157,7 @@ async function stage() {
   const duplicate = issues.filter((id) => known.has(id));
   console.log(`discovered ${issues.length} issues, ${fresh.length} new, ${duplicate.length} already published (${duplicate.join(", ") || "-"})`);
 
-  let order = Math.max(...index.items.map((i) => i.order));
+  let order = Math.max(0, ...index.items.map((i) => i.order ?? 0));
   const staged = [];
   for (const issue of fresh) {
     const year = issue.slice(0, 4);
@@ -188,6 +210,8 @@ async function stage() {
       type: "magazine",
       order,
       title: issueTitle(pub, issue),
+      groupLabel: `${year}年`,
+      issueLabel: Number(issue.slice(4)) > 90 ? `增刊${Number(issue.slice(4)) % 90}` : `第${Number(issue.slice(4))}期`,
       manifestObject: `items/${year}/${issue}/manifest.jox`,
       availability: { text: "missing", pdf: "available" },
     });
@@ -215,7 +239,7 @@ function remoteObjectExists(key) {
 }
 
 async function upload() {
-  const pub = publication();
+  const pub = await publication();
   const stageDir = join(WORK, pub.id, "stage");
   const stagedIssues = JSON.parse(await readFile(join(WORK, `${pub.id}-staged-issues.json`), "utf8"));
   if (!Array.isArray(stagedIssues) || stagedIssues.length === 0) throw new Error("nothing staged");
@@ -271,7 +295,7 @@ async function fetchJox(key, revision) {
 }
 
 async function verify() {
-  const pub = publication();
+  const pub = await publication();
   const stagedIssues = JSON.parse(await readFile(join(WORK, `${pub.id}-staged-issues.json`), "utf8"));
   const index = await fetchJox(pub.indexKey);
   const missing = stagedIssues.filter((id) => !index.items.some((i) => i.itemKey === id));

@@ -13,13 +13,15 @@ for (let index = 2; index < process.argv.length; index += 2) {
 const localRoot = values.get("--local");
 const remoteRoot = values.get("--remote");
 const outputRoot = values.get("--output");
+const curationPath = values.get("--curation");
 if (!localRoot || !remoteRoot || !outputRoot) {
-  throw new Error("Usage: merge-delivery --local <delivery> --remote <metadata> --output <metadata>");
+  throw new Error("Usage: merge-delivery --local <delivery> --remote <metadata> --output <metadata> [--curation <curation.json>]");
 }
 const result = await mergeDeliveryMetadata({
   localRoot: path.resolve(localRoot),
   remoteRoot: path.resolve(remoteRoot),
   outputRoot: path.resolve(outputRoot),
   removeDatasetIds,
+  ...(curationPath ? { curationPath: path.resolve(curationPath) } : {}),
 });
 process.stdout.write(`${JSON.stringify(result)}\n`);
