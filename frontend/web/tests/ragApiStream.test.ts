@@ -44,7 +44,7 @@ describe("askStream references", () => {
     expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
       scope: { contentType, datasetIds: ["rmrb"], itemIds: [], manifestObjects: [] },
     });
-    expect(activity).toHaveBeenCalledWith({ phase: "searching", message: "正在人民日报中检索原文：“黄河”" });
+    expect(activity).toHaveBeenCalledWith({ phase: "searching", message: "正在报刊中检索原文：“黄河”" });
   });
 
   it("sends recent client history without stale citation ids", async () => {

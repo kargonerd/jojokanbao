@@ -1,5 +1,5 @@
 import { useLibraryPreferencesStore } from "../library/preferencesStore";
-import { libraryBookPolicy, supportsJojoDatasetAi } from "@jojo/content";
+import { isTimesNewsDataset, libraryBookPolicy, resolveDatasetTags, supportsJojoDatasetAi } from "@jojo/content";
 import { agentAskUrl } from "../api/agentGateway";
 import { randomId } from "../lib/randomId";
 import { loadCatalog, loadDataset } from "./content";
@@ -54,7 +54,7 @@ function toolActivity(name: unknown, args: unknown, isError?: boolean): RagStrea
     case "search_content":
       return { phase: "searching", message: `正在候选书籍中检索原文${suffix}` };
     case "search_periodicals":
-      return { phase: "searching", message: `正在人民日报中检索原文${suffix}` };
+      return { phase: "searching", message: `正在报刊中检索原文${suffix}` };
     case "read_periodical_article":
       return { phase: "reading", message: "正在读取报刊文章原文…" };
     case "inspect_item":
@@ -100,15 +100,24 @@ async function accessToken(): Promise<string> {
 // Public
 export const notebookApi = {
   list: async (): Promise<RagNotebook[]> => (await loadCatalog()).datasets.filter((dataset) => (
-    dataset.publicationStatus !== "draft" && supportsJojoDatasetAi(dataset)
-    && (dataset.type === "book" || dataset.type === "book-series")
+    dataset.publicationStatus !== "draft"
+    && !isTimesNewsDataset(dataset)
+    && supportsJojoDatasetAi(dataset)
+    && (
+      dataset.type === "book"
+      || dataset.type === "book-series"
+      || dataset.type === "newspaper"
+      || dataset.type === "magazine"
+    )
   )).map((dataset) => ({
     id: dataset.datasetId,
     title: dataset.title,
     sources_count: dataset.itemCount,
     type: dataset.type,
     indexObject: dataset.indexObject,
-    aiEnabled: dataset.aiEnabled,
+    aiEnabled: supportsJojoDatasetAi(dataset),
+    tags: resolveDatasetTags(dataset),
+    yearsLabel: dataset.yearsLabel,
     ...libraryBookPolicy(dataset),
   })),
   getSources: async (nid: string): Promise<RagSource[]> => {

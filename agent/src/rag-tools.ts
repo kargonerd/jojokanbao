@@ -2,7 +2,6 @@ import {
   JoxClient,
   isLibraryBookVisible,
   libraryBookPolicy,
-  JOJO_AI_PERIODICAL_IDS,
   asJojoBookSearchIndex,
   asJojoCatalog,
   asJojoDatasetIndex,
@@ -24,7 +23,12 @@ import {
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "@earendil-works/pi-ai";
 import { addCitationIds } from "./citations";
-import { createPeriodicalTools } from "./periodical-tools";
+import {
+  STARTER_AI_PERIODICALS,
+  createPeriodicalTools,
+  loadAiPeriodicalsFromCatalog,
+  type AiPeriodicalMeta,
+} from "./periodical-tools";
 
 export interface RagScope {
   contentType?: "all" | "book" | "periodical";
@@ -48,6 +52,7 @@ export interface RagToolOptions {
   scope?: RagScope;
   focus?: RagFocusContext;
   fetchFn?: typeof fetch;
+  catalogPeriodicals?: readonly AiPeriodicalMeta[];
   fullItemByteBudget?: number;
   searchIndexByteBudget?: number;
 }
@@ -201,6 +206,13 @@ function itemToc(manifest: JojoItemManifest, manifestObject: string): AgentTocEn
   }));
 }
 
+export async function createRagToolsAsync(options: RagToolOptions): Promise<AgentTool[]> {
+  const catalogPeriodicals = options.catalogPeriodicals
+    ?? (await loadAiPeriodicalsFromCatalog(options))
+    ?? STARTER_AI_PERIODICALS;
+  return createRagTools({ ...options, catalogPeriodicals });
+}
+
 export function createRagTools(options: RagToolOptions): AgentTool[] {
   if (options.scope?.contentType === "periodical") return createPeriodicalTools(options);
   const scope = options.scope ?? {};
@@ -211,7 +223,8 @@ export function createRagTools(options: RagToolOptions): AgentTool[] {
   if (options.focus || scope.itemIds?.length || scope.manifestObjects?.length) {
     throw new Error("跨书籍与报刊范围不支持章节或单期限制，请先选择资料类型");
   }
-  const isPeriodical = (id: string) => JOJO_AI_PERIODICAL_IDS.some((allowed) => allowed === id);
+  const periodicals = options.catalogPeriodicals ?? STARTER_AI_PERIODICALS;
+  const isPeriodical = (id: string) => periodicals.some((allowed) => allowed.datasetId === id);
   const bookIds = scope.datasetIds?.filter((id) => !isPeriodical(id));
   const periodicalIds = scope.datasetIds?.filter(isPeriodical);
   const unrestricted = !scope.datasetIds?.length;

@@ -9,15 +9,19 @@ import {
   CONTENT_SEARCH_API,
   SEARCH_PERIOD_PRESETS,
   archiveMagazineIssueId,
-  archiveSearchScope,
   formatArchiveIssueLabel,
   getArchiveSearchPublications,
+  isTimesNewsDataset,
+  parseYearRangeLabel,
   searchResultQuote,
   searchResultTitle,
+  supportsJojoDatasetSearch,
   toSearchApiDate,
   withSearchLocation,
   type ArchivePublicationName,
   type ArchivePublicationSummary,
+  type JojoDatasetType,
+  type SearchPeriodPreset,
 } from "@jojo/content";
 import { Button, Tag, Pagination, DateRangePicker, Select, type DateRangeValue } from "@jojo/ui";
 import { getDesktopSearchTransport } from "../../hostBridge";
@@ -42,6 +46,11 @@ interface SearchContentTypeOption {
 interface SearchDatasetOption {
   id: string;
   label: string;
+}
+
+interface SearchPeriodicalOption extends SearchDatasetOption {
+  type: JojoDatasetType;
+  yearRange?: readonly [number, number | null];
 }
 
 interface SearchResult {
@@ -85,6 +94,11 @@ const SORT_OPTIONS = [
   { value: "timeAsc", label: "时间升序" },
   { value: "timeDesc", label: "时间降序" },
 ] as const;
+
+const PRE_ARCHIVE_PERIOD_PRESETS: readonly SearchPeriodPreset[] = [
+  { value: "party-founding", label: "建党与早期", startDate: "19150101", endDate: "19270731" },
+  { value: "agrarian-anti-japanese", label: "土地革命与抗战", startDate: "19270801", endDate: "19450902" },
+];
 
 const SEARCH_CONTENT_TYPES: readonly SearchContentTypeOption[] = [
   {
@@ -170,6 +184,30 @@ function highlightNode(text: string, strong: boolean, key: string): ReactNode {
     : <span key={key} className="search-highlight">{text}</span>;
 }
 
+function periodicalStartDate(yearRange?: readonly [number, number | null], id?: string): string {
+  if (!yearRange || !Number.isFinite(yearRange[0])) return ARCHIVE_EARLIEST_ISSUE_ID;
+  if (id === "rmrb" && yearRange[0] === 1946) return ARCHIVE_EARLIEST_ISSUE_ID;
+  return `${String(yearRange[0]).padStart(4, "0")}0101`;
+}
+
+function resolveDateBounds(
+  periodicalDatasets: readonly SearchPeriodicalOption[],
+  selectedPeriodical: SearchPeriodicalOption | undefined,
+  latestGlobalDate: string,
+): { startDate: string; endDate: string } {
+  const candidates = selectedPeriodical ? [selectedPeriodical] : periodicalDatasets;
+  const starts = candidates
+    .map((entry) => periodicalStartDate(entry.yearRange, entry.id))
+    .filter(Boolean)
+    .sort();
+  const startDate = starts[0] ?? ARCHIVE_EARLIEST_ISSUE_ID;
+  if (selectedPeriodical?.yearRange?.[1]) {
+    const bound = `${String(selectedPeriodical.yearRange[1]).padStart(4, "0")}1231`;
+    return { startDate, endDate: bound < latestGlobalDate ? bound : latestGlobalDate };
+  }
+  return { startDate, endDate: latestGlobalDate };
+}
+
 function renderHighlighted(value: string, replaceBreaks: boolean, strong: boolean, keywordPattern?: RegExp | null): ReactNode[] {
   let highlighted = false;
   return value.split(/(@highlight@|@\/highlight@|\n)/g).flatMap((part, index) => {
@@ -209,12 +247,12 @@ function normalizeContentType(value: string | null): SearchContentType {
 function normalizeDatasetId(
   value: string | null,
   contentType: SearchContentType,
-  periodicals: readonly ArchivePublicationSummary[],
+  periodicalDatasets?: readonly SearchPeriodicalOption[],
 ): string {
   const datasetId = (value || "").trim();
   if (!datasetId) return "";
-  if (contentType === "book") return datasetId;
-  return periodicals.some((publication) => publication.id === datasetId) ? datasetId : "";
+  if (contentType === "book" || !periodicalDatasets) return datasetId;
+  return periodicalDatasets.some((dataset) => dataset.id === datasetId) ? datasetId : "";
 }
 
 function convertUnifiedHighlight(value: string): string {
@@ -299,14 +337,17 @@ function unifiedResultPath(result: SearchResult, bookDatasets: readonly SearchDa
     const chapter = result.chapterId ? `?chapter=${encodeURIComponent(result.chapterId)}` : "";
     return `/book/${encodeURIComponent(canonicalDatasetId)}/${encodeURIComponent(itemKey)}${chapter}`;
   }
-  if (ARCHIVE_PUBLICATION_NAMES.includes(result.datasetId as ArchivePublicationName)) {
-    const publication = result.datasetId as ArchivePublicationName;
-    const issueId = ARCHIVE_PUBLICATION_BY_ID[publication].type === "magazine" || result.type === "magazine"
-      ? archiveMagazineIssueId(publication, result.itemId)
-      : (result.itemId.split(":").at(-1) || result.date).replace(/\D/g, "");
+  if (result.datasetId) {
+    const isKnownMagazine = ARCHIVE_PUBLICATION_NAMES.includes(result.datasetId as ArchivePublicationName)
+      && ARCHIVE_PUBLICATION_BY_ID[result.datasetId as ArchivePublicationName].type === "magazine";
+    const issueId = isKnownMagazine || result.type === "magazine"
+      ? (ARCHIVE_PUBLICATION_NAMES.includes(result.datasetId as ArchivePublicationName)
+        ? archiveMagazineIssueId(result.datasetId as ArchivePublicationName, result.itemId)
+        : (result.itemId.includes(":") ? result.itemId.slice(result.itemId.indexOf(":") + 1) : result.itemId))
+      : (result.itemId.includes(":") ? result.itemId.slice(result.itemId.indexOf(":") + 1) : (result.itemId || result.date)).replace(/\D/g, "");
     if (issueId) {
       const pageHash = result.page > 0 ? `#page-${result.page}` : "";
-      return `${archiveIssuePath(publication, issueId)}${pageHash}`;
+      return `${archiveIssuePath(result.datasetId, issueId)}${pageHash}`;
     }
   }
   return "/library";
@@ -317,12 +358,17 @@ function resultKey(result: SearchResult): string {
   return `${result.type}:${result.datasetId}:${result.date}:${result.page}:${result.title}`;
 }
 
-function resultSourceLabel(result: SearchResult): string {
+function resultSourceLabel(
+  result: SearchResult,
+  periodicalDatasets: readonly SearchPeriodicalOption[],
+): string {
   if (result.type === "book") return result.itemTitle || result.source || "书籍";
-  if (ARCHIVE_PUBLICATION_NAMES.includes(result.datasetId as ArchivePublicationName)) {
+  const dynamicMatch = periodicalDatasets.find((dataset) => dataset.id === result.datasetId);
+  if (dynamicMatch) return dynamicMatch.label;
+  if (result.datasetId in ARCHIVE_PUBLICATION_BY_ID) {
     return ARCHIVE_PUBLICATION_BY_ID[result.datasetId as ArchivePublicationName].title;
   }
-  return result.source || "报刊";
+  return result.source || result.datasetId || "报刊";
 }
 
 function resultIssueLabel(result: SearchResult): string {
@@ -334,6 +380,19 @@ function resultIssueLabel(result: SearchResult): string {
   return issueId ? formatArchiveIssueLabel(issueId) : "";
 }
 
+function toSearchPeriodicalOption(summary: ArchivePublicationSummary): SearchPeriodicalOption {
+  const yearMatch = summary.years.match(/^(\d{4})(?:\D+(\d{4}))?/);
+  const yearRange: readonly [number, number | null] | undefined = yearMatch
+    ? [Number(yearMatch[1]), yearMatch[2] ? Number(yearMatch[2]) : null]
+    : undefined;
+  return {
+    id: summary.id,
+    label: summary.title,
+    type: summary.type,
+    ...(yearRange ? { yearRange } : {}),
+  };
+}
+
 export function SearchPage({
   openResultsInNewTab = true,
 }: {
@@ -341,11 +400,14 @@ export function SearchPage({
 }) {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
-  const [periodicals] = useState(() => getArchiveSearchPublications(import.meta.env.VITE_ARCHIVE_SEARCH_DATASETS));
+  const [envPeriodicals] = useState<SearchPeriodicalOption[]>(() => (
+    getArchiveSearchPublications(import.meta.env.VITE_ARCHIVE_SEARCH_DATASETS).map(toSearchPeriodicalOption)
+  ));
+  const [periodicalDatasets, setPeriodicalDatasets] = useState<SearchPeriodicalOption[]>(envPeriodicals);
   const paramsKey = params.toString();
   const requestedContentType = normalizeContentType(params.get("type"));
   const urlDataset = params.get("dataset");
-  const requestedDatasetId = normalizeDatasetId(urlDataset, requestedContentType, periodicals);
+  const requestedDatasetId = normalizeDatasetId(urlDataset, requestedContentType, periodicalDatasets);
   const normalizePeriodicalUrl = requestedContentType === "periodical"
     && urlDataset !== null
     && (requestedDatasetId === "" || requestedDatasetId !== urlDataset);
@@ -362,7 +424,7 @@ export function SearchPage({
   const [contentType, setContentType] = useState<SearchContentType>(normalizeContentType(params.get("type")));
   const [datasetId, setDatasetId] = useState(requestedDatasetId);
   const [bookDatasets, setBookDatasets] = useState<SearchDatasetOption[]>([]);
-  const [bookCatalogReady, setBookCatalogReady] = useState(false);
+  const [catalogReady, setCatalogReady] = useState(false);
   const [bookCatalogError, setBookCatalogError] = useState(false);
   const [catalogRetryToken, setCatalogRetryToken] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -379,44 +441,100 @@ export function SearchPage({
   const requestIdRef = useRef(0);
   const pageSize = 10;
   const activeBookDatasetsKey = requestedContentType === "book" ? JSON.stringify(bookDatasets) : "";
-  const bookSearchReady = requestedContentType !== "book" || bookCatalogReady;
+  const activePeriodicalDatasetsKey = requestedContentType === "periodical" ? JSON.stringify(periodicalDatasets) : "";
   const activeBookCatalogError = requestedContentType === "book" && bookCatalogError;
   const keywordHighlightPattern = buildKeywordHighlightPattern((params.get("keyword") || "").trim());
-  const latestAvailableDate = getLatestRmrbAvailableDate();
-  const disableUnavailableDate = (date: string) => date < ARCHIVE_EARLIEST_ISSUE_ID || date > latestAvailableDate;
+  const globalLatestDate = getLatestRmrbAvailableDate();
+  const selectedPeriodicalOption = contentType === "periodical" && datasetId
+    ? periodicalDatasets.find((dataset) => dataset.id === datasetId)
+    : undefined;
+  const { startDate: scopeEarliestDate, endDate: scopeLatestDate } = resolveDateBounds(
+    periodicalDatasets,
+    selectedPeriodicalOption,
+    globalLatestDate,
+  );
+  const disableUnavailableDate = (date: string) => date < scopeEarliestDate || date > scopeLatestDate;
+  const scopedPeriodShortcuts = [...PRE_ARCHIVE_PERIOD_PRESETS, ...SEARCH_PERIOD_PRESETS]
+    .map((period) => {
+      const effectiveStart = period.value === "new-democratic" && scopeEarliestDate < ARCHIVE_EARLIEST_ISSUE_ID
+        ? "19450903"
+        : period.startDate;
+      const effectiveEnd = period.endDate || scopeLatestDate;
+      if (effectiveEnd < scopeEarliestDate || effectiveStart > scopeLatestDate) return null;
+      const clampedStart = effectiveStart < scopeEarliestDate ? scopeEarliestDate : effectiveStart;
+      const clampedEnd = effectiveEnd > scopeLatestDate ? scopeLatestDate : effectiveEnd;
+      if (clampedEnd < clampedStart) return null;
+      return {
+        ...period,
+        startDate: clampedStart,
+        endDate: clampedEnd,
+      };
+    })
+    .filter((period): period is NonNullable<typeof period> => Boolean(period));
 
   useEffect(() => {
-
     setBookCatalogError(false);
     if (!accountInitialized) {
       setBookDatasets([]);
-      setBookCatalogReady(false);
+      setCatalogReady(false);
       return;
     }
     let active = true;
-    setBookCatalogReady(false);
+    setCatalogReady(false);
     void loadCatalog()
       .then((catalog) => {
         if (!active) return;
+        const catalogPeriodicals = catalog.datasets.filter(
+          (dataset) => (dataset.type === "newspaper" || dataset.type === "magazine") && !isTimesNewsDataset(dataset),
+        );
+        const envPeriodicalIds = new Set(envPeriodicals.map((item) => item.id));
+        const catalogPeriodicalIds = new Set(catalogPeriodicals.map((dataset) => dataset.datasetId));
+        const resolvedPeriodicals = catalogPeriodicals.length > 0
+          ? [
+              ...catalogPeriodicals
+                .filter((dataset) => (
+                  dataset.publicationStatus !== "draft"
+                  && bookVisible(dataset)
+                  && (
+                    supportsJojoDatasetSearch(dataset)
+                    || (envPeriodicalIds.has(dataset.datasetId) && dataset.capabilities?.search !== false)
+                  )
+                ))
+                .sort((left, right) => {
+                  const weightDiff = (right.sortWeight ?? 0) - (left.sortWeight ?? 0);
+                  return weightDiff !== 0 ? weightDiff : left.title.localeCompare(right.title, "zh-CN");
+                })
+                .map((dataset): SearchPeriodicalOption => ({
+                  id: dataset.datasetId,
+                  label: dataset.title,
+                  type: dataset.type,
+                  yearRange: dataset.yearRange ?? parseYearRangeLabel(dataset.yearsLabel),
+                })),
+              ...envPeriodicals.filter((item) => !catalogPeriodicalIds.has(item.id)),
+            ]
+          : envPeriodicals;
+        setPeriodicalDatasets(resolvedPeriodicals.length > 0 ? resolvedPeriodicals : envPeriodicals);
         setBookDatasets(catalog.datasets
           .filter((dataset) => (
             (dataset.type === "book" || dataset.type === "book-series")
             && dataset.publicationStatus !== "draft"
             && bookVisible(dataset)
+            && supportsJojoDatasetSearch(dataset)
           ))
           .map((dataset) => ({ id: dataset.datasetId, label: dataset.title }))
           .sort((left, right) => left.label.localeCompare(right.label, "zh-CN")));
       })
       .catch(() => {
         if (!active) return;
+        setPeriodicalDatasets(envPeriodicals);
         setBookDatasets([]);
         setBookCatalogError(true);
       })
       .finally(() => {
-        if (active) setBookCatalogReady(true);
+        if (active) setCatalogReady(true);
       });
     return () => { active = false; };
-  }, [accountInitialized, catalogRetryToken, signedIn, bookVisible]);
+  }, [accountInitialized, catalogRetryToken, signedIn, bookVisible, envPeriodicals]);
 
   useEffect(() => {
     const nextContentType = normalizeContentType(params.get("type"));
@@ -428,16 +546,19 @@ export function SearchPage({
     setEndDate(option.supportsDate ? params.get("endDate") || "" : "");
     setContentType(nextContentType);
     setDatasetId(requestedDatasetId);
-    if (normalizePeriodicalUrl) {
-      const normalized = new URLSearchParams(params);
-      if (requestedDatasetId) normalized.set("dataset", requestedDatasetId);
-      else normalized.delete("dataset");
-      setParams(normalized, { replace: true });
-    }
-  }, [paramsKey, normalizePeriodicalUrl, requestedDatasetId, setParams]);
+  }, [paramsKey]);
 
   useEffect(() => {
-    if (normalizePeriodicalUrl) return;
+    if (!catalogReady || !normalizePeriodicalUrl) return;
+    setDatasetId(requestedDatasetId);
+    const normalized = new URLSearchParams(params);
+    if (requestedDatasetId) normalized.set("dataset", requestedDatasetId);
+    else normalized.delete("dataset");
+    setParams(normalized, { replace: true });
+  }, [paramsKey, catalogReady, normalizePeriodicalUrl, requestedDatasetId, setParams]);
+
+  useEffect(() => {
+    if (catalogReady && normalizePeriodicalUrl) return;
     const keyword = (params.get("keyword") || "").trim();
     const nextPage = parsePage(params.get("page"));
     const nextContentType = normalizeContentType(params.get("type"));
@@ -468,7 +589,7 @@ export function SearchPage({
       return;
     }
 
-    if (nextContentType === "book" && !bookSearchReady) {
+    if (!catalogReady) {
       setBeforeSearch(false);
       setLoading(true);
       setError(null);
@@ -487,6 +608,16 @@ export function SearchPage({
       return;
     }
 
+    if (nextContentType === "periodical" && periodicalDatasets.length === 0) {
+      requestIdRef.current += 1;
+      setBeforeSearch(false);
+      setResults([]);
+      setTotal(0);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
     const controller = new AbortController();
     const requestId = ++requestIdRef.current;
     const searchStarted = Date.now();
@@ -496,9 +627,9 @@ export function SearchPage({
     setLoading(true);
     setError(null);
 
-    const scopedPeriodicals = nextDatasetId
-      ? periodicals.filter((publication) => publication.id === nextDatasetId)
-      : periodicals;
+    const scopedPeriodicals = nextDatasetId && nextContentType === "periodical"
+      ? periodicalDatasets.filter((dataset) => dataset.id === nextDatasetId)
+      : periodicalDatasets;
     const selectedBook = nextDatasetId && nextContentType === "book"
       ? bookDatasets.find((dataset) => dataset.id === nextDatasetId)
       : undefined;
@@ -508,8 +639,14 @@ export function SearchPage({
       page: nextPage,
       size: pageSize,
       ...(nextContentType === "book"
-        ? { sources: scopedBookDatasets.map((dataset) => dataset.label), types: ["book"] }
-        : archiveSearchScope(scopedPeriodicals)),
+        ? {
+            ...(selectedBook ? { sources: [selectedBook.label] } : {}),
+            types: ["book"],
+          }
+        : {
+            datasetIds: scopedPeriodicals.map((dataset) => dataset.id),
+            types: [...new Set(scopedPeriodicals.map((dataset) => dataset.type))],
+          }),
       ...(nextSort ? { sort: nextSort } : {}),
       ...(nextStartDate && nextEndDate
         ? {
@@ -562,7 +699,7 @@ export function SearchPage({
       });
 
     return () => controller.abort();
-  }, [activeBookDatasetsKey, activeBookCatalogError, bookSearchReady, normalizePeriodicalUrl, paramsKey, requestedDatasetId, retryToken]);
+  }, [activeBookDatasetsKey, activePeriodicalDatasetsKey, activeBookCatalogError, catalogReady, normalizePeriodicalUrl, paramsKey, requestedDatasetId, retryToken]);
 
   useLayoutEffect(() => {
     if (loading || !scrollToResultsRef.current) return;
@@ -689,7 +826,7 @@ export function SearchPage({
   const datasetSelectOptions = [
     { value: "", label: contentTypeOption.allLabel },
     ...(contentType === "periodical"
-      ? periodicals.map((publication) => ({ value: publication.id, label: publication.title }))
+      ? periodicalDatasets.map((publication) => ({ value: publication.id, label: publication.label }))
       : bookDatasets.map((option) => ({ value: option.id, label: option.label }))),
   ];
   const searchPlaceholder = `检索${contentTypeOption.label}正文`;
@@ -740,7 +877,7 @@ export function SearchPage({
               <Button onClick={handleSearch}>搜索</Button>
             </div>
             {catalogFailure}
-            {contentType === "book" && !bookCatalogReady && !bookCatalogError && (
+            {contentType === "book" && !catalogReady && !bookCatalogError && (
               <p role="status" className="mt-4 text-sm text-muted">正在加载书籍目录…</p>
             )}
           </div>
@@ -779,10 +916,7 @@ export function SearchPage({
                   disabledEndDate={disableUnavailableDate}
                   editable
                   shortcutLabel="常用时期"
-                  shortcuts={SEARCH_PERIOD_PRESETS.map((period) => ({
-                    ...period,
-                    endDate: period.endDate || latestAvailableDate,
-                  }))}
+                  shortcuts={scopedPeriodShortcuts}
                   widthClassName="w-full sm:w-[250px]"
                 />
               )}
@@ -844,8 +978,8 @@ export function SearchPage({
                         </h3>
                       </Link>
                       <div className="flex gap-1.5 py-2">
-                        <Tag>{resultSourceLabel(r)}</Tag>
-                        {r.type === "book" && r.source && r.source !== resultSourceLabel(r) && <Tag>{r.source}</Tag>}
+                        <Tag>{resultSourceLabel(r, periodicalDatasets)}</Tag>
+                        {r.type === "book" && r.source && r.source !== resultSourceLabel(r, periodicalDatasets) && <Tag>{r.source}</Tag>}
                         {issueLabel && <Tag>{issueLabel}</Tag>}
                         {r.type !== "book" && r.page > 0 && <Tag>{r.type === "magazine" ? `第 ${r.page} 页` : `第${r.page}版`}</Tag>}
                       </div>
