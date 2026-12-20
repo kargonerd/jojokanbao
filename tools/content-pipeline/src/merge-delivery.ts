@@ -62,7 +62,13 @@ export async function mergeDeliveryMetadata(input: {
       }
     }
     const mergedEntry = {
+      ...(remoteMatch?.description !== undefined && entry.description === undefined ? { description: remoteMatch.description } : {}),
+      ...(remoteMatch?.publisher && !entry.publisher ? { publisher: remoteMatch.publisher } : {}),
+      ...(remoteMatch?.coverObject && !entry.coverObject ? { coverObject: remoteMatch.coverObject } : {}),
+      ...(remoteMatch?.coverSha256 && !entry.coverSha256 ? { coverSha256: remoteMatch.coverSha256 } : {}),
       ...(remoteMatch?.tags && !entry.tags ? { tags: remoteMatch.tags } : {}),
+      ...(remoteMatch?.capabilities && !entry.capabilities ? { capabilities: remoteMatch.capabilities } : {}),
+      ...(remoteMatch?.periodical && !entry.periodical ? { periodical: remoteMatch.periodical } : {}),
       ...(remoteMatch?.yearsLabel && !entry.yearsLabel ? { yearsLabel: remoteMatch.yearsLabel } : {}),
       ...(remoteMatch?.yearRange && !entry.yearRange ? { yearRange: remoteMatch.yearRange } : {}),
       ...(remoteMatch?.sortWeight !== undefined && entry.sortWeight === undefined ? { sortWeight: remoteMatch.sortWeight } : {}),
@@ -88,7 +94,13 @@ export async function mergeDeliveryMetadata(input: {
     const items = new Map((remoteIndex?.items ?? []).map((item) => [item.itemId, item]));
     for (const item of localIndex.items ?? []) items.set(item.itemId, item);
     const merged: JojoDatasetIndex = applyCatalogCurationToIndex({
+      ...(remoteIndex?.description !== undefined && localIndex.description === undefined ? { description: remoteIndex.description } : {}),
+      ...(remoteIndex?.publisher && !localIndex.publisher ? { publisher: remoteIndex.publisher } : {}),
+      ...(remoteIndex?.coverObject && !localIndex.coverObject ? { coverObject: remoteIndex.coverObject } : {}),
+      ...(remoteIndex?.coverSha256 && !localIndex.coverSha256 ? { coverSha256: remoteIndex.coverSha256 } : {}),
       ...(remoteIndex?.tags && !localIndex.tags ? { tags: remoteIndex.tags } : {}),
+      ...(remoteIndex?.capabilities && !localIndex.capabilities ? { capabilities: remoteIndex.capabilities } : {}),
+      ...(remoteIndex?.periodical && !localIndex.periodical ? { periodical: remoteIndex.periodical } : {}),
       ...(remoteIndex?.yearsLabel && !localIndex.yearsLabel ? { yearsLabel: remoteIndex.yearsLabel } : {}),
       ...(remoteIndex?.yearRange && !localIndex.yearRange ? { yearRange: remoteIndex.yearRange } : {}),
       ...(remoteIndex?.sortWeight !== undefined && localIndex.sortWeight === undefined ? { sortWeight: remoteIndex.sortWeight } : {}),

@@ -256,12 +256,29 @@ export async function loadArchiveIssueEntries(
     .filter((item) => item.publicationStatus !== "draft")
     .map((item) => {
       const legacy6 = /^\d{6}$/.test(item.itemKey);
-      const seq = legacy6 ? Number(item.itemKey.slice(4)) : undefined;
+      const dashedIssue = /^(\d{4})-(\d{1,3})$/.exec(item.itemKey);
+      const specialIssue = /^(\d{4})-special-(\d+)$/i.exec(item.itemKey);
+      const seq = legacy6
+        ? Number(item.itemKey.slice(4))
+        : dashedIssue
+          ? Number(dashedIssue[2])
+          : undefined;
       const defaultGroup = item.groupLabel
-        || (legacy6 ? item.itemKey.slice(0, 4) : item.publishedDate?.slice(0, 4))
-        || "全部期次";
+        || (legacy6
+          ? `${item.itemKey.slice(0, 4)}年`
+          : dashedIssue
+            ? `${dashedIssue[1]}年`
+            : specialIssue
+              ? `${specialIssue[1]}年`
+              : item.publishedDate
+                ? `${item.publishedDate.slice(0, 4)}年`
+                : "全部期次");
       const defaultLabel = item.issueLabel
-        || (seq !== undefined ? (seq > 90 ? `增刊${seq % 90}` : `第${seq}期`) : item.title || item.itemKey);
+        || (specialIssue
+          ? `增刊${Number(specialIssue[2])}`
+          : seq !== undefined
+            ? (seq > 90 ? `增刊${seq % 90}` : `第${seq}期`)
+            : item.title || item.itemKey);
       return {
         itemId: item.itemId,
         itemKey: item.itemKey,

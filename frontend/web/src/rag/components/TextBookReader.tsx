@@ -117,15 +117,21 @@ export function TextBookReader({
         loaded.manifest,
         descriptor,
       );
-      const assetUrls: Record<string, string> = {};
-      for (const assetId of fragment.assetRefs ?? []) {
-        const asset = (loaded.manifest.assets ?? []).find((entry) => entry.id === assetId);
-        if (!asset) continue;
-        const bytes = await loadDeliveryAssetBytes(loaded.client, loaded.manifestObject, asset);
-        const blobUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: asset.mediaType }));
-        createdUrlsRef.current.push(blobUrl);
-        assetUrls[assetId] = blobUrl;
-      }
+      const pairs = await Promise.all(
+        (fragment.assetRefs ?? []).map(async (assetId): Promise<readonly [string, string] | undefined> => {
+          const asset = (loaded.manifest.assets ?? []).find((entry) => entry.id === assetId);
+          if (!asset) return undefined;
+          try {
+            const bytes = await loadDeliveryAssetBytes(loaded.client, loaded.manifestObject, asset);
+            const blobUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: asset.mediaType }));
+            createdUrlsRef.current.push(blobUrl);
+            return [assetId, blobUrl] as const;
+          } catch {
+            return undefined;
+          }
+        }),
+      );
+      const assetUrls = Object.fromEntries(pairs.filter((pair): pair is readonly [string, string] => Boolean(pair)));
       return { descriptor, fragment, assetUrls };
     })();
 

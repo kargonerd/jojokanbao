@@ -16,6 +16,7 @@ describe("native reader bridge", () => {
     expect(script).toContain("filter: grayscale(1)");
     expect(script).toContain("element.querySelector('nav')");
     expect(script).toContain("MutationObserver");
+    expect(script).toContain("data-periodical-text-reader");
     expect(script).toContain("1.12");
   });
 

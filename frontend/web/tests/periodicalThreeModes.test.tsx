@@ -1,7 +1,7 @@
 import { StrictMode, type ReactNode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { gzipSync } from "node:zlib";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { transformJoxBytes, type JojoCatalog, type JojoDatasetIndex, type JojoFragment, type JojoItemManifest } from "@jojo/content";
 import { useAccountSessionStore } from "../src/account/session";
@@ -293,6 +293,17 @@ const TEST_OBJECTS: Record<string, unknown> = {
         availability: { pdf: "missing", text: "available" },
         manifestObject: "items/19480101/manifest.jox",
       },
+      {
+        itemId: "jczbrb:19480102",
+        itemKey: "19480102",
+        type: "newspaper",
+        order: 2,
+        title: "1948年1月2日",
+        groupLabel: "1948年",
+        issueLabel: "1月2日",
+        availability: { pdf: "missing", text: "available" },
+        manifestObject: "items/19480102/manifest.jox",
+      },
     ],
   } satisfies JojoDatasetIndex,
 
@@ -373,6 +384,54 @@ const TEST_OBJECTS: Record<string, unknown> = {
     status: "available",
     body: { format: "text", value: "边区各地春耕准备就绪。" },
     assetRefs: [],
+    annotations: [],
+  } satisfies JojoFragment,
+
+  "content/newspapers/jczbrb/items/19480102/manifest.jox": {
+    formatVersion: "jojo-item-manifest/1",
+    revision: 1,
+    itemId: "jczbrb:19480102",
+    datasetId: "jczbrb",
+    type: "newspaper",
+    title: "晋察冀日报 1948年1月2日",
+    language: "zh-CN",
+    availability: { pdf: "missing", text: "available" },
+    metadata: {},
+    content: {
+      schema: "jojo-content/newspaper/1",
+      articles: [
+        {
+          id: "art-img-1",
+          order: 1,
+          title: "带配图报道",
+          characterCount: 20,
+          status: "available",
+          object: "articles/art-img-1.jox",
+          sha256: "sha-art-img-1",
+        },
+      ],
+    },
+    contentStats: { articleCount: 1, availableArticleCount: 1, characterCount: 20 },
+    assets: [
+      { id: "asset:img-missing", type: "image", mediaType: "image/jpeg", object: "assets/missing.jpg.jox", size: 12, sha256: "missing" },
+    ],
+    exports: [],
+  } satisfies JojoItemManifest,
+
+  "content/newspapers/jczbrb/items/19480102/articles/art-img-1.jox": {
+    formatVersion: "jojo-fragment/1",
+    itemId: "jczbrb:19480102",
+    fragmentId: "art-img-1",
+    type: "article",
+    order: 1,
+    title: "带配图报道",
+    status: "available",
+    body: {
+      format: "html",
+      profile: "jojo-semantic-html/1",
+      value: '<p>带缺失配图的正文段落。</p><figure data-asset-id="asset:img-missing"><figcaption>图注</figcaption></figure>',
+    },
+    assetRefs: ["asset:img-missing"],
     annotations: [],
   } satisfies JojoFragment,
 
@@ -741,5 +800,142 @@ describe("decoupled three-mode readers and dynamic periodical routing", () => {
     expect(await screen.findByText("纯电子书模式期刊正文。")).toBeTruthy();
     expect(screen.queryByRole("group", { name: "阅读模式" })).toBeNull();
     expect(screen.queryByText(/没有当天文档|暂无 PDF/)).toBeNull();
+  });
+
+  it("deep-links ?article=, falls back safely on unknown article IDs, shows share button, and scrolls to top on switch", async () => {
+    function LocationProbe() {
+      const loc = useLocation();
+      return <output data-testid="reader-location">{loc.pathname}{loc.search}</output>;
+    }
+
+    const scrollTo = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollTo", {
+      configurable: true,
+      value: scrollTo,
+    });
+
+    const first = render(
+      <MemoryRouter initialEntries={["/archive/jczbrb/19480101?article=art-2"]}>
+        <Routes>
+          <Route path="/archive/:publication/:id" element={<><PeriodicalReaderPage /><LocationProbe /></>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("边区各地春耕准备就绪。")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "复制阅读链接" })).toBeTruthy();
+
+    const articleList = screen.getByRole("list", { name: "文章列表" });
+    fireEvent.click(within(articleList).getByRole("button", { name: /迎接新的胜利年/ }));
+    expect(await screen.findByText("一九四八年元旦社论正文。")).toBeTruthy();
+    expect(screen.getByTestId("reader-location").textContent).toBe("/archive/jczbrb/19480101?article=art-1");
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0 });
+    first.unmount();
+
+    render(
+      <MemoryRouter initialEntries={["/archive/jczbrb/19480101?article=does-not-exist"]}>
+        <Routes>
+          <Route path="/archive/:publication/:id" element={<PeriodicalReaderPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("一九四八年元旦社论正文。")).toBeTruthy();
+  });
+
+  it("keeps article text readable when an embedded image asset fails to load", async () => {
+    render(
+      <MemoryRouter initialEntries={["/archive/jczbrb/19480102"]}>
+        <Routes>
+          <Route path="/archive/:publication/:id" element={<PeriodicalReaderPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("带缺失配图的正文段落。")).toBeTruthy();
+    expect(screen.getByText("图注")).toBeTruthy();
+  });
+
+  it("routes mouse wheel events in the 2-column group-issue picker to the hovered column", async () => {
+    render(
+      <MemoryRouter initialEntries={["/archive/xqn_journal/v04-n05"]}>
+        <Routes>
+          <Route path="/archive/:publication/:id" element={<PeriodicalReaderPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByTestId("mock-pdf-viewer")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: /第四卷 · 第5号/ }));
+
+    const groupList = screen.getByRole("listbox", { name: "分组" });
+    const issueList = screen.getByRole("listbox", { name: "期次" });
+    for (const list of [groupList, issueList]) {
+      Object.defineProperty(list, "scrollHeight", { value: 600, configurable: true });
+      Object.defineProperty(list, "clientHeight", { value: 200, configurable: true });
+      list.scrollTop = 100;
+    }
+
+    fireEvent.wheel(within(groupList).getByRole("option", { name: "第四卷" }), { deltaY: 60 });
+    expect(groupList.scrollTop).toBe(160);
+    expect(issueList.scrollTop).toBe(100);
+
+    fireEvent.wheel(within(issueList).getByRole("option", { name: "第5号" }), { deltaY: 40 });
+    expect(groupList.scrollTop).toBe(160);
+    expect(issueList.scrollTop).toBe(140);
+  });
+
+  it("allows collapsing and re-expanding 本期篇目 on desktop", async () => {
+    render(
+      <MemoryRouter initialEntries={["/archive/jczbrb/19480101"]}>
+        <Routes>
+          <Route path="/archive/:publication/:id" element={<PeriodicalReaderPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("一九四八年元旦社论正文。")).toBeTruthy();
+    expect(screen.getByRole("list", { name: "文章列表" })).toBeTruthy();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "收起本期篇目" })[0]!);
+    expect(screen.queryByRole("list", { name: "文章列表" })).toBeNull();
+    expect(screen.getByRole("button", { name: /展开篇目/ })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /展开篇目/ }));
+    expect(screen.getByRole("list", { name: "文章列表" })).toBeTruthy();
+  });
+
+  it("collapses 本期篇目 by default on mobile and opens a dismissible bottom sheet that auto-closes on selection", async () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === "(max-width: 767px)",
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      render(
+        <MemoryRouter initialEntries={["/archive/jczbrb/19480101"]}>
+          <Routes>
+            <Route path="/archive/:publication/:id" element={<PeriodicalReaderPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      expect(await screen.findByText("一九四八年元旦社论正文。")).toBeTruthy();
+      expect(screen.queryByRole("list", { name: "文章列表" })).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "展开本期篇目" }));
+      const dialog = screen.getByRole("dialog", { name: "本期篇目" });
+      fireEvent.click(within(dialog).getByRole("button", { name: /边区生产消息简报/ }));
+
+      expect(await screen.findByText("边区各地春耕准备就绪。")).toBeTruthy();
+      expect(screen.queryByRole("dialog", { name: "本期篇目" })).toBeNull();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
   });
 });

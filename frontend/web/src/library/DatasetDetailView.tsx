@@ -48,8 +48,9 @@ function groupPeriodicalItems(items: readonly JojoDatasetItemSummary[]): Grouped
   const byGroup = new Map<string, JojoDatasetItemSummary[]>();
   for (const item of items) {
     const legacy6 = /^\d{6}$/.test(item.itemKey);
+    const dashedIssue = /^(\d{4})-(?:\d{1,3}|special-\d+)$/i.exec(item.itemKey);
     const groupLabel = item.groupLabel
-      || (legacy6 ? `${item.itemKey.slice(0, 4)}年` : item.publishedDate?.slice(0, 4))
+      || (legacy6 ? `${item.itemKey.slice(0, 4)}年` : dashedIssue ? `${dashedIssue[1]}年` : item.publishedDate ? `${item.publishedDate.slice(0, 4)}年` : "")
       || "全部期次";
     const list = byGroup.get(groupLabel) ?? [];
     list.push(item);
@@ -66,6 +67,15 @@ function formatIssueChipLabel(item: JojoDatasetItemSummary): string {
   if (/^\d{6}$/.test(item.itemKey)) {
     const seq = Number(item.itemKey.slice(4));
     return seq > 90 ? `增刊${seq % 90}` : `第${seq}期`;
+  }
+  const dashedIssue = /^\d{4}-(\d{1,3})$/.exec(item.itemKey);
+  if (dashedIssue) {
+    const seq = Number(dashedIssue[1]);
+    return seq > 90 ? `增刊${seq % 90}` : `第${seq}期`;
+  }
+  const specialIssue = /^\d{4}-special-(\d+)$/i.exec(item.itemKey);
+  if (specialIssue) {
+    return `增刊${Number(specialIssue[1])}`;
   }
   return item.title || item.itemKey;
 }
@@ -291,6 +301,7 @@ export function DatasetDetailView({
           coverObject={entry.coverObject}
           coverSha256={entry.coverSha256}
           fallbackImage={entry.fallbackImage}
+          disableBookCoverLookup={isPeriodical}
           lazy={false}
         />
         <div className="library-detail-info">
@@ -320,6 +331,9 @@ export function DatasetDetailView({
               >
                 {primaryReadLabel}
               </Link>
+            )}
+            {isPeriodical && detailLoading && !detail && (
+              <span className="library-detail-meta" role="status">正在载入期次…</span>
             )}
             {isPeriodical && detail && issueGroups.length > 0 && (
               <div ref={issuePickerRef} className="library-issue-picker">

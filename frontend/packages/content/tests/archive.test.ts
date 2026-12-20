@@ -16,11 +16,16 @@ describe("archive shared domain", () => {
     expect(archiveWebIssueUrl("rmrb", "19660701", 5)).toBe(
       "https://reader.jojokanbao.cn/archive/rmrb/19660701#page-5",
     );
+    expect(archiveWebIssueUrl("qiushi", "")).toBe(
+      "https://reader.jojokanbao.cn/archive/qiushi",
+    );
   });
 
   it("formats and validates newspaper and magazine issues", () => {
     expect(formatArchiveIssueLabel("19761009")).toBe("1976 年 10 月 9 日");
     expect(formatArchiveIssueLabel("197292")).toBe("1972 年增刊 2");
+    expect(formatArchiveIssueLabel("2025-01")).toBe("2025 年第 1 期");
+    expect(formatArchiveIssueLabel("2026-special-1")).toBe("2026 年增刊 1");
     expect(isArchiveIssueId("rmrb", "19761009")).toBe(true);
     expect(isArchiveIssueId("hq", "196419")).toBe(true);
     expect(isArchiveIssueId("hq", "19641009")).toBe(false);

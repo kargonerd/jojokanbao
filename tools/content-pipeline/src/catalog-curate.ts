@@ -73,6 +73,9 @@ export function applyCatalogCurationToEntry(
   const capabilities = curation.capabilities || entry.capabilities
     ? { ...entry.capabilities, ...curation.capabilities }
     : undefined;
+  const periodical = curation.periodical && entry.periodical
+    ? { ...entry.periodical, ...curation.periodical }
+    : (curation.periodical ?? entry.periodical);
   const aiEnabled = curation.aiEnabled ?? curation.capabilities?.ai ?? entry.aiEnabled;
   return {
     ...entry,
@@ -88,7 +91,7 @@ export function applyCatalogCurationToEntry(
     ...(curation.sortWeight !== undefined ? { sortWeight: curation.sortWeight } : {}),
     ...(tags ? { tags } : {}),
     ...(capabilities ? { capabilities } : {}),
-    ...(curation.periodical ? { periodical: curation.periodical } : {}),
+    ...(periodical ? { periodical } : {}),
     ...(aiEnabled !== undefined ? { aiEnabled } : {}),
   };
 }
@@ -104,6 +107,9 @@ export function applyCatalogCurationToIndex(
   const capabilities = curation.capabilities || index.capabilities
     ? { ...index.capabilities, ...curation.capabilities }
     : undefined;
+  const periodical = curation.periodical && index.periodical
+    ? { ...index.periodical, ...curation.periodical }
+    : (curation.periodical ?? index.periodical);
   const aiEnabled = curation.aiEnabled ?? curation.capabilities?.ai ?? index.aiEnabled;
   return {
     ...index,
@@ -119,7 +125,7 @@ export function applyCatalogCurationToIndex(
     ...(curation.sortWeight !== undefined ? { sortWeight: curation.sortWeight } : {}),
     ...(tags ? { tags } : {}),
     ...(capabilities ? { capabilities } : {}),
-    ...(curation.periodical ? { periodical: curation.periodical } : {}),
+    ...(periodical ? { periodical } : {}),
     ...(aiEnabled !== undefined ? { aiEnabled } : {}),
   };
 }

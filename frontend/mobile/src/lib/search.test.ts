@@ -33,6 +33,19 @@ it("uses explicit dataset IDs in place of the configured scope", async () => {
   expect(JSON.parse(fetch.mock.calls[0]?.[1].body)).toMatchObject({ datasetIds: ["hq"], types: ["magazine"] });
 });
 
+it("forwards catalog-discovered dynamic dataset IDs and types without filtering against legacy presets", async () => {
+  const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { results: [], total: 0 } }) });
+  vi.stubGlobal("fetch", fetch);
+
+  await searchArchive({ keyword: "政策", datasetIds: ["rmrb", "qiushi", "qiushi"], types: ["newspaper", "magazine"] });
+
+  expect(JSON.parse(fetch.mock.calls[0]?.[1].body)).toMatchObject({
+    query: "政策",
+    datasetIds: ["rmrb", "qiushi"],
+    types: ["newspaper", "magazine"],
+  });
+});
+
 it("preserves dateless magazine metadata and legacy newspaper results from the unified endpoint", async () => {
   vi.stubEnv("EXPO_PUBLIC_ARCHIVE_SEARCH_DATASETS", "rmrb,hq");
   const fetch = vi.fn().mockResolvedValue({

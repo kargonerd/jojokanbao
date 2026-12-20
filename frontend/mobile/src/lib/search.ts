@@ -22,6 +22,7 @@ interface SearchArchiveOptions {
   page?: number;
   size?: number;
   datasetIds?: readonly string[];
+  types?: readonly ("newspaper" | "magazine")[];
   // Inclusive bounds as `YYYY-MM-DD`, the format the unified endpoint expects.
   // Both must be present or both omitted.
   startDate?: string;
@@ -34,13 +35,16 @@ export async function searchArchive({
   page = 1,
   size = 10,
   datasetIds,
+  types,
   startDate,
   endDate,
   signal,
 }: SearchArchiveOptions): Promise<ArchiveSearchResponse> {
-  const publications = getArchiveSearchPublications(
-    datasetIds?.join(",") ?? process.env.EXPO_PUBLIC_ARCHIVE_SEARCH_DATASETS,
-  );
+  const scope = datasetIds?.length && types?.length
+    ? { datasetIds: [...new Set(datasetIds)], types: [...new Set(types)] }
+    : archiveSearchScope(getArchiveSearchPublications(
+      datasetIds?.join(",") ?? process.env.EXPO_PUBLIC_ARCHIVE_SEARCH_DATASETS,
+    ));
   const response = await fetch(CONTENT_SEARCH_API, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -48,7 +52,7 @@ export async function searchArchive({
       query: keyword.trim(),
       page,
       size,
-      ...archiveSearchScope(publications),
+      ...scope,
       ...(startDate && endDate ? { startDate, endDate } : {}),
     }),
     signal,

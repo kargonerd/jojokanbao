@@ -14,6 +14,7 @@ export function BookCover({
   coverObject,
   coverSha256,
   fallbackImage,
+  disableBookCoverLookup = false,
   lazy = true,
 }: {
   className?: string;
@@ -24,14 +25,16 @@ export function BookCover({
   coverObject?: string;
   coverSha256?: string;
   fallbackImage?: string;
+  disableBookCoverLookup?: boolean;
   lazy?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const directCache = cachedDatasetCoverUrl(coverObject);
   const cacheKey = coverObject ? `obj:${coverObject}` : `${datasetId}:${itemKey ?? ""}`;
   const initialCachedUrl = directCache || loadedCoverUrls.get(cacheKey) || (!coverObject && fallbackImage) || "";
+  const noCoverAvailable = !coverObject && !fallbackImage && disableBookCoverLookup;
   const [imageUrl, setImageUrl] = useState(initialCachedUrl);
-  const [loaded, setLoaded] = useState(() => Boolean(initialCachedUrl) || (!coverObject && Boolean(fallbackImage)) || loadedCoverUrls.has(cacheKey));
+  const [loaded, setLoaded] = useState(() => noCoverAvailable || Boolean(initialCachedUrl) || (!coverObject && Boolean(fallbackImage)) || loadedCoverUrls.has(cacheKey));
   const [inView, setInView] = useState(() => !lazy || Boolean(initialCachedUrl) || typeof IntersectionObserver === "undefined");
 
   useEffect(() => {
@@ -68,6 +71,10 @@ export function BookCover({
       }
     } else if (fallbackImage) {
       setImageUrl(fallbackImage);
+      setLoaded(true);
+      return;
+    } else if (disableBookCoverLookup) {
+      setImageUrl("");
       setLoaded(true);
       return;
     } else {
@@ -116,7 +123,7 @@ export function BookCover({
       active = false;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [cacheKey, coverObject, coverSha256, datasetId, fallbackImage, inView, itemKey]);
+  }, [cacheKey, coverObject, coverSha256, datasetId, disableBookCoverLookup, fallbackImage, inView, itemKey]);
 
   return (
     <div

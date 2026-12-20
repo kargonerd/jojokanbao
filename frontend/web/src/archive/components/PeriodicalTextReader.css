@@ -1,0 +1,133 @@
+.periodical-text-body p {
+  margin: 1.05em 0;
+  text-align: justify;
+  text-indent: 2em;
+}
+
+.periodical-text-body [data-indent="none"] {
+  text-indent: 0;
+}
+
+.periodical-text-body [data-align="left"] {
+  text-align: left;
+}
+
+.periodical-text-body [data-align="center"] {
+  text-align: center;
+  text-indent: 0;
+}
+
+.periodical-text-body [data-align="right"] {
+  text-align: right;
+  text-indent: 0;
+}
+
+.periodical-text-body h1,
+.periodical-text-body h2,
+.periodical-text-body h3,
+.periodical-text-body h4 {
+  margin: 1.6em 0 0.7em;
+  color: var(--color-red);
+  font-weight: 700;
+  line-height: 1.45;
+  text-indent: 0;
+}
+
+.periodical-text-body figure {
+  margin: 1.75rem auto;
+  text-align: center;
+}
+
+.periodical-text-body figure img {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  max-height: 75vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+.periodical-text-body figure[data-role="cover"] {
+  width: min(68%, 360px);
+  max-width: 100%;
+}
+
+.periodical-text-body figure[data-role="cover"] img {
+  border: 1px solid var(--color-rule);
+}
+
+.periodical-text-body figcaption,
+.periodical-text-body [data-role="caption"] {
+  margin-top: 0.6rem;
+  color: var(--color-muted);
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  line-height: 1.6;
+  text-align: center;
+  text-indent: 0;
+}
+
+.periodical-text-body blockquote {
+  margin: 1.4em 0;
+  padding: 0.55em 1.1em;
+  border-left: 2px solid var(--color-red);
+  background: color-mix(in srgb, var(--color-red) 4%, transparent);
+}
+
+.periodical-text-body blockquote p {
+  margin: 0.5em 0;
+}
+
+.periodical-text-body table {
+  width: 100%;
+  margin: 1.4em 0;
+  border-collapse: collapse;
+  font-size: 0.9em;
+}
+
+.periodical-text-body th,
+.periodical-text-body td {
+  padding: 0.45em 0.65em;
+  border: 1px solid var(--color-rule);
+  text-align: left;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+}
+
+.periodical-text-body ul,
+.periodical-text-body ol {
+  margin: 1em 0;
+  padding-left: 1.5em;
+}
+
+.periodical-text-body li {
+  margin: 0.35em 0;
+}
+
+.periodical-text-body hr {
+  margin: 1.75rem 0;
+  border: 0;
+  border-top: 1px solid var(--color-rule);
+}
+
+@keyframes periodical-toc-sheet-in {
+  from {
+    transform: translateY(16px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.periodical-toc-sheet {
+  animation: periodical-toc-sheet-in 160ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .periodical-toc-sheet {
+    animation: none;
+  }
+}

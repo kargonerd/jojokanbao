@@ -317,6 +317,65 @@ describe("SearchPage archive datasets", () => {
       expect(link.getAttribute("href")?.split("?")[0]).toBe("/library");
     },
   );
+
+  it("deep-links dynamic text magazine search hits by articleId and keeps same-issue results independently expandable", async () => {
+    vi.mocked(loadCatalog).mockResolvedValue({
+      ...searchCatalog,
+      datasets: [
+        ...searchCatalog.datasets,
+        {
+          datasetId: "qiushi",
+          type: "magazine",
+          title: "求是",
+          language: "zh-CN",
+          indexObject: "content/magazines/qiushi/index.jox",
+          capabilities: { pdf: false, text: true, search: true, ai: false },
+          periodical: { issueScheme: "group-issue", defaultItemKey: "2026-23" },
+        },
+      ],
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: {
+        data: {
+          total: 2,
+          results: [
+            {
+              type: "magazine",
+              datasetId: "qiushi",
+              itemId: "qiushi:2025-01",
+              title: "实施更加积极有为的宏观政策",
+              content: "第一篇文章正文。",
+              highlights: ["第一篇<mark>经济</mark>政策"],
+              metadata: { articleId: "article:4" },
+            },
+            {
+              type: "magazine",
+              datasetId: "qiushi",
+              itemId: "qiushi:2025-01",
+              title: "第二篇同期刊文章",
+              content: "第二篇文章正文。",
+              highlights: ["第二篇<mark>经济</mark>观察"],
+              metadata: { articleId: "article:5" },
+            },
+          ],
+        },
+      },
+    });
+    renderSearch("/search?keyword=经济", false);
+
+    const firstLink = await screen.findByRole("link", { name: /实施更加积极有为的宏观政策/ });
+    const firstHref = new URL(firstLink.getAttribute("href")!, "https://reader.test");
+    expect(firstHref.pathname).toBe("/archive/qiushi/2025-01");
+    expect(firstHref.searchParams.get("article")).toBe("article:4");
+    expect(firstHref.hash).toBe("");
+    expect(screen.getAllByText("2025 年第 1 期")).toHaveLength(2);
+
+    const expandButtons = screen.getAllByRole("button", { name: "显示全部" });
+    expect(expandButtons).toHaveLength(2);
+    fireEvent.click(expandButtons[0]!);
+    expect(screen.getAllByRole("button", { name: "收起" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "显示全部" })).toHaveLength(1);
+  });
 });
 
 describe("SearchPage results", () => {
