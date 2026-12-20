@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deployWithRetry, isRetryableDeployFailure, parseArgs } from './deploy-with-retry.mjs';
+import { buildChildEnv, deployWithRetry, isRetryableDeployFailure, parseArgs } from './deploy-with-retry.mjs';
 
 test('retries transient EdgeOne 522 and pre-deployment failures until success', async () => {
   const attempts = [];
@@ -135,4 +135,12 @@ test('parses CLI options and command arguments', () => {
     command: 'pnpm',
     args: ['dlx', 'edgeone@1.6.14', 'makers', 'deploy'],
   });
+});
+
+test('injects per-request fetch retry preload via NODE_OPTIONS without duplicating it', () => {
+  const env = buildChildEnv({ NODE_OPTIONS: '--max-old-space-size=4096' });
+  assert.equal(env.JOJO_EDGEONE_FETCH_RETRY, '1');
+  assert.match(env.NODE_OPTIONS, /^--max-old-space-size=4096 --import=file:\/\/.*edgeone-fetch-retry\.mjs$/);
+  const twice = buildChildEnv(env);
+  assert.equal(twice.NODE_OPTIONS, env.NODE_OPTIONS);
 });
