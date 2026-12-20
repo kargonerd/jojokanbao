@@ -32,6 +32,10 @@ vi.mock("../src/archive/archiveClient", () => ({
   },
 }));
 
+vi.mock("../src/archive/pages/ReaderPage", () => ({
+  ReaderPage: () => <h1>报刊阅读器</h1>,
+}));
+
 vi.mock("../src/rag/pages/ReaderPage", () => ({
   ReaderPage: () => <h1>书籍阅读器</h1>,
 }));
