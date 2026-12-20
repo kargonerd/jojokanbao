@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ANSI_PATTERN = /\u001b\[[0-9;]*[A-Za-z]/g;
 const IGNORED_REGION_CHECK_LINE = /^.*check and set region failed:.*$/gim;
@@ -63,9 +64,26 @@ export function parseArgs(argv) {
   };
 }
 
+export function buildChildEnv(baseEnv = process.env) {
+  const preloadPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'edgeone-fetch-retry.mjs');
+  const preloadFlag = `--import=${pathToFileURL(preloadPath).href}`;
+  const existingNodeOptions = baseEnv.NODE_OPTIONS ?? '';
+  const nextNodeOptions = existingNodeOptions.includes('edgeone-fetch-retry.mjs')
+    ? existingNodeOptions
+    : [existingNodeOptions, preloadFlag].filter(Boolean).join(' ');
+  return {
+    ...baseEnv,
+    JOJO_EDGEONE_FETCH_RETRY: '1',
+    NODE_OPTIONS: nextNodeOptions,
+  };
+}
+
 function runCommand(command, args) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(command, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: buildChildEnv(process.env),
+    });
     let output = '';
     child.stdout.on('data', (chunk) => {
       const text = chunk.toString('utf8');
