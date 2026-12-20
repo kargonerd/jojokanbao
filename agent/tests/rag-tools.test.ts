@@ -1,7 +1,7 @@
 import { gzipSync } from "node:zlib";
 import { CONTENT_SEARCH_API, transformJoxBytes } from "@jojo/content";
 import { describe, expect, it, vi } from "vitest";
-import { createRagTools, type RagScope } from "../src/rag-tools";
+import { createRagTools, createRagToolsAsync, type RagScope } from "../src/rag-tools";
 import { toolSourceReferences } from "../src/runtime";
 
 function jox(value: unknown, key: string): Uint8Array {
@@ -464,5 +464,65 @@ describe("RAG content tools", () => {
     });
     // Independent tool sessions also verify the catalog and canonical manifest path.
     expect(fetchFn).toHaveBeenCalledTimes(21);
+  });
+
+  it("partitions combined book and dynamically AI-enabled magazine selections in createRagToolsAsync", async () => {
+    const objects = new Map<string, Uint8Array>();
+    objects.set("https://cdn.test/catalog.jox", jox({
+      formatVersion: "jojo-catalog/1",
+      revision: 1,
+      updatedAt: "2026-11-30T00:00:00Z",
+      datasets: [
+        {
+          datasetId: "book-a",
+          type: "book",
+          title: "甲书",
+          language: "zh-CN",
+          indexObject: "content/books/book-a/index.jox",
+          aiEnabled: true,
+          publicationStatus: "published",
+        },
+        {
+          datasetId: "xqn",
+          type: "magazine",
+          title: "新青年",
+          language: "zh-CN",
+          indexObject: "content/newspapers/xqn/index.jox",
+          capabilities: { pdf: true, text: true, search: true, ai: true },
+          publicationStatus: "published",
+        },
+      ],
+    }, "catalog.jox"));
+    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === CONTENT_SEARCH_API) {
+        return Response.json({
+          data: {
+            total: 1,
+            results: [{
+              type: "magazine",
+              datasetId: "xqn",
+              itemId: "xqn:191501",
+              documentId: "xqn-1",
+              title: "敬告青年",
+              content: "青年如初春",
+              metadata: { page: 1 },
+            }],
+          },
+        });
+      }
+      const bytes = objects.get(url);
+      return bytes ? new Response(bytes.slice().buffer) : new Response(null, { status: 404 });
+    });
+
+    const tools = await createRagToolsAsync({
+      contentCdnBase: "https://cdn.test/",
+      scope: { contentType: "all", datasetIds: ["book-a", "xqn"] },
+      fetchFn: fetchFn as typeof fetch,
+    });
+    expect(tools.some((tool) => tool.name === "search_content")).toBe(true);
+    expect(tools.some((tool) => tool.name === "search_periodicals")).toBe(true);
+    const searched = await tools.find((tool) => tool.name === "search_periodicals")!.execute("s", { query: "青年" }, undefined);
+    expect(searched.details).toMatchObject({ total: 1, hits: [{ datasetId: "xqn", datasetTitle: "新青年", type: "magazine" }] });
   });
 });
