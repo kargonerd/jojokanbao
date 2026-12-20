@@ -1,0 +1,412 @@
+{
+  "formatVersion": "jojo-catalog-curation/1",
+  "datasets": {
+    "rmrb": {
+      "type": "newspaper",
+      "title": "人民日报",
+      "publisher": "人民日报社",
+      "yearsLabel": "1946 — 至今",
+      "yearRange": [1946, null],
+      "sortWeight": 100,
+      "description": "中国共产党中央委员会机关报（前身为晋察冀日报与晋冀鲁豫人民日报），完整记录新中国成立以来党史、时政方针、社论评论与社会变迁。",
+      "tags": {
+        "types": ["报纸"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": true,
+        "ebook": false,
+        "search": true,
+        "ai": true
+      },
+      "periodical": {
+        "issueScheme": "calendar-date",
+        "defaultItemKey": "19760910",
+        "resolutionControl": true,
+        "enableTextLayer": true
+      }
+    },
+    "ckxx": {
+      "type": "newspaper",
+      "title": "参考消息",
+      "publisher": "新华通讯社",
+      "yearsLabel": "1957 — 1998",
+      "yearRange": [1957, 1998],
+      "sortWeight": 94,
+      "description": "新华社主办的国际时事参考报刊，选译各国通讯社与报刊报道，系统呈现冷战格局、亚非拉民族解放运动与全球政治经济动态。",
+      "tags": {
+        "types": ["报纸"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": false,
+        "ebook": false,
+        "search": false,
+        "ai": false
+      },
+      "periodical": {
+        "issueScheme": "calendar-date",
+        "defaultItemKey": "19760910"
+      }
+    },
+    "whb": {
+      "type": "newspaper",
+      "title": "文汇报",
+      "publisher": "文汇报社",
+      "yearsLabel": "1938 — 1999",
+      "yearRange": [1938, 1999],
+      "sortWeight": 92,
+      "description": "创刊于1938年的综合性大型日报，历经抗战、解放战争与新中国成立后文化知识界与社会变迁，兼具历史厚度与报业文献价值。",
+      "tags": {
+        "types": ["报纸"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": false,
+        "ebook": false,
+        "search": false,
+        "ai": false
+      },
+      "periodical": {
+        "issueScheme": "calendar-date",
+        "defaultItemKey": "19760910"
+      }
+    },
+    "jfjb": {
+      "type": "newspaper",
+      "title": "解放军报",
+      "publisher": "解放军报社",
+      "yearsLabel": "1956 — 2014",
+      "yearRange": [1956, 2014],
+      "sortWeight": 91,
+      "description": "中国人民解放军机关报，系统记录国防建设、军队政治工作与重大历史事件报道。",
+      "tags": {
+        "types": ["报纸"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": false,
+        "ebook": false,
+        "search": false,
+        "ai": false
+      },
+      "periodical": {
+        "issueScheme": "calendar-date",
+        "defaultItemKey": "19760910"
+      }
+    },
+    "hq": {
+      "type": "magazine",
+      "title": "红旗",
+      "publisher": "中共中央主办",
+      "yearsLabel": "1958 — 1988",
+      "yearRange": [1958, 1988],
+      "sortWeight": 95,
+      "description": "中国共产党中央委员会主办的政治理论半月刊与月刊，集中刊载重大理论文章、社论、经济建设政策研究与历史文献。",
+      "tags": {
+        "types": ["期刊"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": false,
+        "ebook": false,
+        "search": true,
+        "ai": false
+      },
+      "periodical": {
+        "issueScheme": "group-issue",
+        "defaultItemKey": "196419"
+      }
+    },
+    "rmhb": {
+      "type": "magazine",
+      "title": "人民画报",
+      "publisher": "人民画报社",
+      "yearsLabel": "1950 — 1976",
+      "yearRange": [1950, 1976],
+      "sortWeight": 91,
+      "description": "新中国成立后创办的国家级大型摄影画报，以丰富纪实影像直观记录工业化建设、土地改革、文化体育与百姓生活风貌。",
+      "tags": {
+        "types": ["期刊"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": false,
+        "ebook": false,
+        "search": false,
+        "ai": false
+      },
+      "periodical": {
+        "issueScheme": "group-issue",
+        "defaultItemKey": "197292"
+      }
+    },
+    "sjzs": {
+      "type": "magazine",
+      "title": "世界知识",
+      "publisher": "胡愈之等创刊 · 世界知识出版社",
+      "yearsLabel": "1934 — 2025",
+      "yearRange": [1934, 2025],
+      "sortWeight": 93,
+      "description": "1934年创刊的综合性国际问题半月刊，聚焦国际政治风云、外交政策评论、外国社会观察与现代史专题资料。",
+      "tags": {
+        "types": ["期刊"]
+      },
+      "capabilities": {
+        "pdf": true,
+        "text": false,
+        "ebook": false,
+        "search": false,
+        "ai": false
+      },
+      "periodical": {
+        "issueScheme": "group-issue",
+        "defaultItemKey": "196513",
+        "enableTextLayer": true
+      }
+    },
+    "1844-nian-jing-ji-xue-zhe-xue-shou-gao": {
+      "tags": { "themes": ["马列毛经典", "哲学", "政治经济学"] }
+    },
+    "1848-nian-zhi-1850-nian-de-fa-lan-xi-jie-ji-dou-zheng": {
+      "tags": { "themes": ["马列毛经典"] }
+    },
+    "bian-zheng-wei-wu-zhu-yi-li-shi-wei-wu-zhu-yi": {
+      "tags": { "themes": ["哲学"] }
+    },
+    "chen-yong-gui-chuan": {
+      "tags": { "themes": ["人物传记"] }
+    },
+    "da-zhong-zhe-xue": {
+      "tags": { "themes": ["哲学"] }
+    },
+    "de-yi-zhi-yi-shi-xing-tai-jie-xuan-ben": {
+      "tags": { "themes": ["马列毛经典", "哲学"] }
+    },
+    "di-qiu-de-hong-piao-dai": {
+      "tags": { "themes": ["文学"] }
+    },
+    "di-guo-zhu-yi-shi-zi-ben-zhu-yi-de-zui-gao-jie-duan": {
+      "tags": { "themes": ["马列毛经典", "政治经济学"] }
+    },
+    "fa-lan-xi-nei-zhan": {
+      "tags": { "themes": ["马列毛经典"] }
+    },
+    "fan-du-lin-lun": {
+      "tags": { "themes": ["马列毛经典", "哲学"] }
+    },
+    "ge-da-gang-ling-pi-pan": {
+      "tags": { "themes": ["马列毛经典"] }
+    },
+    "ge-ming-zao-fan-nian-dai-shang-hai-wen-ge-yun-dong-shi-gao": {
+      "tags": { "themes": ["党史文献"] }
+    },
+    "gong-zi-jia-ge-he-li-run": {
+      "tags": { "themes": ["马列毛经典", "政治经济学"] }
+    },
+    "gong-chan-dang-xuan-yan-ji-nian-ban": {
+      "tags": { "themes": ["马列毛经典"] }
+    },
+    "gong-chan-zhu-yi-yun-dong-zhong-de-zuo-pai-you-zhi-bing": {
+      "tags": { "themes": ["马列毛经典"] }
+    },
+    "gong-he-guo-de-li-cheng": {
+      "tags": { "themes": ["党史文献"] }
+    },
+    "gu-yong-lao-dong-yu-zi-ben": {
+      "tags": { "themes": ["马列毛经典", "政治经济学"] }
+    },
+    "guan-yu-guo-ji-gong-chan-zhu-yi-yun-dong-zong-lu-xian-de-lun-zhan": {
+      "tags": { "themes": ["党史文献"] }
+    },
+    "guo-jia-yu-ge-ming": {
+      "tags": { "themes": ["马列毛经典"] }
+    },
+    "hong-xing-zhao-yao-zhong-guo": {
+      "tags": { "themes": ["人物传记"] }
+    },
+    "jia-ting-si-you-zhi-he-guo-jia-de-qi-yuan": {
+      "tags": { "themes": ["马列毛经典"] }
+    },
+    "ju-ren-de-bei-ying": {
+      "tags": { "themes": ["人物传记"] }
+    },
+    "lan-tai-gao-cun": {
+      "tags": { "themes": ["党史文献"] }
+    },
+    "lian-gong-bu-dang-shi-jian-ming-jiao-cheng": {
+      "tags": { "themes": ["党史文献"] }
+    },
+    "lie-ning-lun-xin-jing-ji-zheng-ce": {
+      "tags": { "themes": ["马列毛经典", "政治经济学"] }
+    },
+    "lie-ning-xuan-ji": {
+      "tags": { "themes": ["马列毛经典"] }
+    },
+    "lu-xun-quan-ji": {
+      "tags": { "themes": ["文学"] }
+    },
+    "lu-de-wei-xi-fei-er-ba-ha-he-de-guo-gu-dian-zhe-xue-de-zhong-jie": {
+      "tags": { "themes": ["马列毛经典", "哲学"] }
+    },
+    "lu-yi-bo-na-ba-de-wu-yue-shi-ba-ri": {
+      "tags": { "themes": ["马列毛经典"] }
+    },
+    "lun-ge-ren-zai-li-shi-shang-de-zuo-yong-wen-ti": {
+      "tags": { "themes": ["哲学"] }
+    },
+    "lun-guo-jia": {
+      "tags": { "themes": ["马列毛经典"] }
+    },
+    "lun-ma-ke-si-en-ge-si-ji-ma-ke-si-zhu-yi": {
+      "tags": { "themes": ["马列毛经典"] }
+    },
+    "ma-ke-si-en-ge-si-quan-ji": {
+      "tags": { "themes": ["马列毛经典"] }
+    },
+    "ma-ke-si-en-ge-si-wen-ji": {
+      "tags": { "themes": ["马列毛经典"] }
+    },
+    "ma-ke-si-en-ge-si-xuan-ji": {
+      "tags": { "themes": ["马列毛经典"] }
+    },
+    "ma-ke-si-zhu-yi-de-san-ge-lai-yuan-he-san-ge-zu-cheng-bu-fen": {
+      "tags": { "themes": ["马列毛经典"] }
+    },
+    "man-chang-de-ge-ming": {
+      "tags": { "themes": ["党史文献"] }
+    },
+    "mao-ze-dong-chuan": {
+      "tags": { "themes": ["人物传记"] }
+    },
+    "mao-ze-dong-du-she-hui-zhu-yi-zheng-zhi-jing-ji-xue-pi-zhu-he-tan-hua": {
+      "tags": { "themes": ["马列毛经典", "政治经济学"] }
+    },
+    "mao-ze-dong-nian-pu": {
+      "tags": { "themes": ["人物传记", "党史文献"] }
+    },
+    "mao-ze-dong-shi-ci-quan-bian-jian-shang": {
+      "tags": { "themes": ["文学"] }
+    },
+    "mao-ze-dong-shi-ci-xin-shang-da-zi-ben": {
+      "tags": { "themes": ["文学"] }
+    },
+    "mao-ze-dong-si-xiang-wan-sui-1-1913-1943-xuan-ji-1-5-he-bing-ban": {
+      "tags": { "themes": ["马列毛经典"] }
+    },
+    "mao-ze-dong-wen-ji": {
+      "tags": { "themes": ["马列毛经典"] }
+    },
+    "mao-ze-dong-xuan-ji": {
+      "type": "book-series",
+      "title": "毛泽东选集",
+      "authors": ["毛泽东"],
+      "publisher": "人民出版社",
+      "yearsLabel": "1925 — 1957",
+      "yearRange": [1925, 1957],
+      "sortWeight": 99,
+      "tags": {
+        "types": ["图书"],
+        "themes": ["马列毛经典"]
+      }
+    },
+    "mao-ze-dong-zi-zhuan-dian-cang-ban": {
+      "tags": { "themes": ["人物传记"] }
+    },
+    "mao-ze-dong-zi-shu": {
+      "type": "book",
+      "title": "毛泽东自述",
+      "authors": ["毛泽东", "埃德加·斯诺"],
+      "yearsLabel": "1936",
+      "yearRange": [1936, 1936],
+      "sortWeight": 88,
+      "tags": {
+        "types": ["图书"],
+        "themes": ["人物传记"]
+      }
+    },
+    "mao-zhu-xi-dui-ma-ke-si-zhu-yi-zhe-xue-de-zhu-yao-gong-xian": {
+      "tags": { "themes": ["哲学"] }
+    },
+    "qi-ben-yu-hui-yi-lu": {
+      "tags": { "themes": ["人物传记"] }
+    },
+    "qing-hua-kuai-da-fu": {
+      "tags": { "themes": ["人物传记"] }
+    },
+    "she-hui-min-zhu-dang-zai-min-zhu-ge-ming-zhong-de-liang-zhong-ce-l-e": {
+      "tags": { "themes": ["马列毛经典"] }
+    },
+    "she-hui-zhu-yi-cong-kong-xiang-dao-ke-xue-de-fa-zhan": {
+      "tags": { "themes": ["马列毛经典", "哲学"] }
+    },
+    "she-hui-zhu-yi-zheng-zhi-jing-ji-xue-1976-wei-ding-gao-di-er-ban": {
+      "tags": { "themes": ["政治经济学"] }
+    },
+    "shui-shi-zui-ke-ai-de-ren": {
+      "tags": { "themes": ["文学"] }
+    },
+    "shen-me-shi-wei-wu-lun-shen-me-shi-wei-xin-lun": {
+      "tags": { "themes": ["哲学"] }
+    },
+    "shen-sheng-jia-zu": {
+      "tags": { "themes": ["马列毛经典", "哲学"] }
+    },
+    "sheng-yu-jia-zhi-li-lun-zi-ben-lun-di-si-juan": {
+      "tags": { "themes": ["马列毛经典", "政治经济学"] }
+    },
+    "shi-nian-fei-meng-huang-jin-hai-hui-yi-lu-xiu-ding-ban": {
+      "tags": { "themes": ["人物传记"] }
+    },
+    "shi-nian-lun-zhan": {
+      "tags": { "themes": ["党史文献"] }
+    },
+    "shi-jian-lun": {
+      "tags": { "themes": ["马列毛经典", "哲学"] }
+    },
+    "su-lian-she-hui-zhu-yi-jing-ji-wen-ti": {
+      "tags": { "themes": ["政治经济学"] }
+    },
+    "wei-wu-zhu-yi-he-jing-yan-pi-pan-zhu-yi": {
+      "tags": { "themes": ["马列毛经典", "哲学"] }
+    },
+    "xi-fang-zhe-xue-jian-shi": {
+      "tags": { "themes": ["哲学"] }
+    },
+    "xin-qing-nian-yuan-ban": {
+      "yearsLabel": "1915 — 1926",
+      "yearRange": [1915, 1926],
+      "tags": { "themes": ["党史文献", "文学"] }
+    },
+    "ying-guo-gong-ren-jie-ji-zhuang-kuang": {
+      "tags": { "themes": ["马列毛经典", "政治经济学"] }
+    },
+    "zen-me-ban": {
+      "tags": { "themes": ["马列毛经典"] }
+    },
+    "zhang-chun-qiao-yu-zhong-jia-shu": {
+      "tags": { "themes": ["人物传记"] }
+    },
+    "zhe-xue-de-pin-kun": {
+      "tags": { "themes": ["马列毛经典", "哲学", "政治经济学"] }
+    },
+    "zhe-xue-yu-sheng-huo": {
+      "tags": { "themes": ["哲学"] }
+    },
+    "zheng-zhi-jing-ji-xue-gai-lun": {
+      "tags": { "themes": ["政治经济学"] }
+    },
+    "zheng-zhi-jing-ji-xue-pi-pan": {
+      "tags": { "themes": ["马列毛经典", "政治经济学"] }
+    },
+    "zhou-en-lai-xuan-ji-shang-xia-juan": {
+      "tags": { "themes": ["党史文献"] }
+    },
+    "zi-ben-lun-ji-nian-ban": {
+      "tags": { "themes": ["马列毛经典", "政治经济学"] }
+    },
+    "zi-ran-bian-zheng-fa": {
+      "tags": { "themes": ["马列毛经典", "哲学"] }
+    }
+  }
+}
