@@ -16,6 +16,7 @@ import type { LoadedItem } from "../../rag/content";
 import { archiveClient } from "../archiveClient";
 import { isKnownPublicationName, resolvePublicationConfig } from "../publications";
 import { archiveIssuePath } from "../../routes";
+import { buildNewspaperDateShortcuts } from "../../library/libraryApi";
 import { recentIssuePage, useRecentReadingStore } from "../../library/recentReadingStore";
 import { ReadingLoadingState } from "../../reading/ReadingLoadingState";
 import { ReadingModeSwitcher } from "../../reading/ReadingModeSwitcher";
@@ -365,6 +366,14 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
   const alignedInitialPageRef = useRef<string | null>(null);
   const renderedPagesRef = useRef(new Set<number>());
   const outlineHighlightTokenRef = useRef(0);
+
+  const activeNewspaperCalendar = pickerKind === "date"
+    ? (issueOptions.pdfCalendar ?? issueOptions.textCalendar ?? null)
+    : null;
+  const newspaperDateShortcuts = useMemo(
+    () => buildNewspaperDateShortcuts(activeNewspaperCalendar),
+    [activeNewspaperCalendar],
+  );
 
   const calPdfAvailable = pickerKind === "date" && issueOptions.pdfCalendar && routeId
     ? isAdaptiveCalendarDateAvailable(issueOptions.pdfCalendar, routeId)
@@ -1241,6 +1250,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
               value={date}
               onChange={(ds) => navigate(archiveIssuePath(name, ds), { replace: true })}
               disabledDate={disabledDate}
+              shortcuts={newspaperDateShortcuts}
               unavailableLabel="暂无该期"
               className="min-w-0 flex-1 sm:flex-none"
             />
