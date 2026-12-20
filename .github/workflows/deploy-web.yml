@@ -133,7 +133,8 @@ jobs:
         # Upload the verified Build Output, not raw sources which would be pruned again.
         run: |
           test -n "$EDGEONE_API_TOKEN" || (echo "EDGEONE_API_TOKEN is not configured" >&2 && exit 1)
-          node "$GITHUB_WORKSPACE/infrastructure/edgeone/deploy-with-retry.mjs" -- \
+          node "$GITHUB_WORKSPACE/infrastructure/edgeone/deploy-with-retry.mjs" \
+            --allow-deploy-success-warning -- \
             pnpm dlx edgeone@1.6.14 makers deploy ./.edgeone/ \
               --name "$EDGEONE_PROJECT_NAME" \
               --token "$EDGEONE_API_TOKEN" \
