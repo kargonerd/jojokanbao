@@ -123,6 +123,8 @@
 }
 
 .periodical-toc-sheet {
+  max-height: 78vh;
+  max-height: 78dvh;
   animation: periodical-toc-sheet-in 160ms ease-out both;
 }
 

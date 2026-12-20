@@ -341,7 +341,7 @@ export function PeriodicalTextReader({
             role="dialog"
             aria-modal="true"
             aria-label="本期篇目"
-            className="periodical-toc-sheet relative flex max-h-[78dvh] w-full flex-col border-t-2 border-red bg-paper shadow-[0_-10px_30px_rgba(32,32,28,0.18)]"
+            className="periodical-toc-sheet relative flex w-full flex-col border-t-2 border-red bg-paper shadow-[0_-10px_30px_rgba(32,32,28,0.18)]"
           >
             <div className="flex items-center justify-between gap-3 border-b border-rule px-5 py-3.5">
               <div className="min-w-0">
