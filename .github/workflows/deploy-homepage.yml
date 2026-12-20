@@ -73,29 +73,16 @@ jobs:
       - name: Deploy to EdgeOne Makers
         shell: bash
         run: |
-          set +e
-          deploy_output="$(
+          retry_flags=()
+          if [ "$EDGEONE_DEPLOY_ENV" = "production" ]; then
+            retry_flags+=(--allow-deploy-success-warning)
+          fi
+          node infrastructure/edgeone/deploy-with-retry.mjs "${retry_flags[@]}" -- \
             pnpm dlx edgeone@1.6.14 makers deploy "$EDGEONE_UPLOAD_FROM_PATH" \
               --name "$EDGEONE_PROJECT_NAME" \
               --token "$EDGEONE_API_TOKEN" \
               --env "$EDGEONE_DEPLOY_ENV" \
-              --area global 2>&1
-          )"
-          deploy_status=$?
-          set -e
-
-          printf '%s\n' "$deploy_output"
-
-          if [ "$deploy_status" -eq 0 ]; then
-            exit 0
-          fi
-
-          if [ "$EDGEONE_DEPLOY_ENV" = "production" ] && grep -q "Deploy Success" <<< "$deploy_output"; then
-            echo "::warning::EdgeOne completed the deployment but its follow-up status query failed; verifying the published revision instead."
-            exit 0
-          fi
-
-          exit "$deploy_status"
+              --area global
 
       - name: Verify production revision
         if: env.EDGEONE_DEPLOY_ENV == 'production'
