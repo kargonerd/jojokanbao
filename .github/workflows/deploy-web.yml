@@ -118,7 +118,7 @@ jobs:
           find .edgeone/web-deploy/.edgeone -name "*.map" -delete
 
       - name: Test reader runtime deployment check
-        run: node --test infrastructure/edgeone/check-reader-runtime.test.mjs infrastructure/edgeone/deploy-with-retry.test.mjs
+        run: node --test infrastructure/edgeone/check-reader-runtime.test.mjs infrastructure/edgeone/deploy-with-retry.test.mjs infrastructure/edgeone/edgeone-fetch-retry.test.mjs
 
       - name: Check deployed reader database contract
         if: github.event_name != 'pull_request'
