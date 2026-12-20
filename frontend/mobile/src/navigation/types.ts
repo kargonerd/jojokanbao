@@ -1,4 +1,3 @@
-import type { ArchivePublicationName } from "@jojo/content";
 import type { NavigatorScreenParams } from "@react-navigation/native";
 import type { MobileBook } from "../lib/books";
 
@@ -12,7 +11,8 @@ export type RootStackParamList = {
   Notifications: undefined;
   Bookshelf: undefined;
   Reader: {
-    publication: ArchivePublicationName;
+    publication: string;
+    publicationTitle?: string;
     issueId: string;
     page?: number;
     searchQuery?: string;

@@ -19,6 +19,8 @@ vi.mock("@expo/vector-icons/Ionicons", () => ({ default: "i" }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "main" }));
 vi.mock("../components/ScreenHeader", () => ({ ScreenHeader: () => null }));
 vi.mock("../components/BookCoverCard", () => ({ BookCoverCard: "cover" }));
+vi.mock("../components/PeriodicalCoverCard", () => ({ PeriodicalCoverCard: "article" }));
+vi.mock("../lib/periodicals", () => ({ PERIODICAL_BOOKSHELF_ITEM_ID: "periodical", loadMobilePeriodicals: async () => [] }));
 vi.mock("../account/auth", () => ({ useMobileAuthStore: (select: (state: unknown) => unknown) => select({ user: { id: "reader" } }) }));
 vi.mock("../account/useBookshelf", () => ({ useBookshelf: () => ({ entries: mocks.entries, loading: mocks.loading, error: "", busyKey: "", toggle: mocks.toggle, reload: vi.fn() }) }));
 vi.mock("../lib/books", () => ({ loadMobileBooks: async () => [{ datasetId: "books", type: "book", title: "一本书", indexObject: "index.jox" }] }));

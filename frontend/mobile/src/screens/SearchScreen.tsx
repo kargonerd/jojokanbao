@@ -27,6 +27,7 @@ import { IS_EINK_RELEASE } from "../config/appVariant";
 import { impactHaptic } from "../lib/haptics";
 import { REMOVE_CLIPPED_SUBVIEWS } from "../lib/nativePerformance";
 import { loadMobileBooks, type MobileBook } from "../lib/books";
+import { loadMobilePeriodicals, type MobilePeriodical } from "../lib/periodicals";
 import { searchArchive, searchBooks, type ArchiveSearchResult, type BookSearchResult } from "../lib/search";
 import type { RootStackParamList } from "../navigation/types";
 import { useMobileStore } from "../store/mobileStore";
@@ -74,16 +75,38 @@ interface PageBatch {
 
 // Results carry their own dataset id, so a periodical added to the content
 // index renders under its real name without another client change.
-function publicationOf(datasetId: string) {
-  return ARCHIVE_PUBLICATION_NAMES.includes(datasetId as ArchivePublicationName)
-    ? ARCHIVE_PUBLICATION_BY_ID[datasetId as ArchivePublicationName]
-    : ARCHIVE_PUBLICATION_BY_ID.rmrb;
+function publicationOf(datasetId: string, periodicals?: readonly MobilePeriodical[]) {
+  const dynamicMatch = periodicals?.find((item) => item.datasetId === datasetId || item.id === datasetId);
+  if (dynamicMatch) {
+    return {
+      id: dynamicMatch.datasetId,
+      title: dynamicMatch.title,
+      type: dynamicMatch.type,
+      isLegacy: ARCHIVE_PUBLICATION_NAMES.includes(datasetId as ArchivePublicationName),
+    };
+  }
+  if (ARCHIVE_PUBLICATION_NAMES.includes(datasetId as ArchivePublicationName)) {
+    const known = ARCHIVE_PUBLICATION_BY_ID[datasetId as ArchivePublicationName];
+    return {
+      id: datasetId,
+      title: known.title,
+      type: known.type,
+      isLegacy: true,
+    };
+  }
+  return {
+    id: datasetId || "rmrb",
+    title: datasetId || ARCHIVE_PUBLICATION_BY_ID.rmrb.title,
+    type: "newspaper" as const,
+    isLegacy: false,
+  };
 }
 
 const SearchResultRow = memo(function SearchResultRow({
   item,
   index,
   theme,
+  periodicals,
   expanded,
   onToggleExpanded,
   onOpenIssue,
@@ -91,19 +114,24 @@ const SearchResultRow = memo(function SearchResultRow({
   item: ArchiveSearchResult;
   index: number;
   theme: MobileTheme;
+  periodicals?: readonly MobilePeriodical[];
   expanded: boolean;
   onToggleExpanded: () => void;
-  onOpenIssue: (publication: ArchivePublicationName, issueId: string) => void;
+  onOpenIssue: (publication: string, issueId: string, publicationTitle?: string) => void;
 }) {
-  const publication = publicationOf(item.datasetId);
+  const publication = publicationOf(item.datasetId, periodicals);
   const magazine = item.type === "magazine" || publication.type === "magazine";
-  const issueId = magazine
-    ? archiveMagazineIssueId(publication.id, item.itemId)
-    : item.date.replaceAll("-", "");
+  const issueId = magazine && publication.isLegacy
+    ? archiveMagazineIssueId(publication.id as ArchivePublicationName, item.itemId)
+    : magazine
+      ? (item.itemId.includes(":") ? item.itemId.slice(item.itemId.indexOf(":") + 1) : item.itemId)
+      : item.date.replaceAll("-", "");
   const issueLabel = magazine
     ? item.itemTitle || (issueId ? formatArchiveIssueLabel(issueId) : "")
     : item.date;
-  const onPress = issueId ? () => onOpenIssue(publication.id, issueId) : undefined;
+  const onPress = issueId
+    ? () => onOpenIssue(publication.id, issueId, publication.isLegacy ? undefined : publication.title)
+    : undefined;
 
   return (
     <View style={[styles.result, { borderBottomColor: theme.rule }]}>
@@ -191,6 +219,7 @@ export function SearchScreen() {
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [dateRange, setDateRange] = useState<SearchDateRange>(EMPTY_SEARCH_DATE_RANGE);
   const [results, setResults] = useState<ArchiveSearchResult[]>([]);
+  const [periodicals, setPeriodicals] = useState<MobilePeriodical[]>([]);
   const [bookResults, setBookResults] = useState<BookSearchResult[]>([]);
   const [visibleBooks, setVisibleBooks] = useState<MobileBook[]>([]);
   const [booksReady, setBooksReady] = useState(false);
@@ -212,6 +241,14 @@ export function SearchScreen() {
   dateRangeRef.current = dateRange;
   const booksRef = useRef(visibleBooks);
   booksRef.current = visibleBooks;
+
+  useEffect(() => {
+    let active = true;
+    void loadMobilePeriodicals()
+      .then((items) => { if (active) setPeriodicals(items); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
 
   // Book search needs the delivery catalog for its source filter and for
   // resolving each result's canonical dataset; it stays lazy until needed.
@@ -461,6 +498,7 @@ export function SearchScreen() {
               item={item}
               index={(page - 1) * PAGE_SIZE + index}
               theme={theme}
+              periodicals={periodicals}
               expanded={expandedResults.has(index)}
               onToggleExpanded={() => setExpandedResults((previous) => {
                 const next = new Set(previous);
@@ -468,8 +506,9 @@ export function SearchScreen() {
                 else next.add(index);
                 return next;
               })}
-              onOpenIssue={(publication, issueId) => navigation.navigate("Reader", {
+              onOpenIssue={(publication, issueId, publicationTitle) => navigation.navigate("Reader", {
                 publication,
+                ...(publicationTitle ? { publicationTitle } : {}),
                 issueId,
                 page: item.page || undefined,
                 searchQuery: submittedQuery,

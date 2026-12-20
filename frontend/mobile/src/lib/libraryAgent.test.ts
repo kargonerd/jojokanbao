@@ -37,7 +37,7 @@ describe("mobile library agent", () => {
     });
     expect(mobileAgentToolActivity("read_fragment").phase).toBe("reading");
     expect(mobileAgentToolActivity("search_content", undefined, true).message).toContain("调整检索方式");
-    expect(mobileAgentToolActivity("search_periodicals", { query: "黄河" }).message).toContain("正在人民日报中检索原文");
+    expect(mobileAgentToolActivity("search_periodicals", { query: "黄河" }).message).toContain("正在报刊中检索原文");
     expect(mobileAgentToolActivity("read_periodical_article").phase).toBe("reading");
   });
 

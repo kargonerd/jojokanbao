@@ -1,4 +1,4 @@
-import { ARCHIVE_PUBLICATION_NAMES, type ArchivePublicationName } from "./archive";
+import { isValidDatasetId, isValidIssueKey } from "./archive";
 
 interface ReadingEntry {
   title: string;
@@ -8,7 +8,7 @@ interface ReadingEntry {
 }
 export type ReadingRecord = ReadingEntry & (
   | { kind: "book"; datasetId: string; itemKey: string; chapterId?: string; chapterProgress?: number }
-  | { kind: "periodical"; publication: ArchivePublicationName; issueId: string; currentPage: number; totalPages: number }
+  | { kind: "periodical"; publication: string; issueId: string; currentPage: number; totalPages: number }
 );
 export interface ReadingHistoryData { records: ReadingRecord[]; clearedAt: number }
 export interface ReadingHistoryState extends ReadingHistoryData {
@@ -32,8 +32,9 @@ export function isReadingRecord(value: unknown): value is ReadingRecord {
   if (r.kind === "book") return text(r.datasetId) && text(r.itemKey)
     && (r.chapterId === undefined || text(r.chapterId))
     && (r.chapterProgress === undefined || number(r.chapterProgress, 0, 1));
-  return r.kind === "periodical" && ARCHIVE_PUBLICATION_NAMES.includes(r.publication as ArchivePublicationName)
-    && typeof r.issueId === "string" && /^\d{6}(\d{2})?$/.test(r.issueId)
+  return r.kind === "periodical"
+    && typeof r.publication === "string" && isValidDatasetId(r.publication)
+    && typeof r.issueId === "string" && isValidIssueKey(r.issueId)
     && number(r.currentPage, 1, 100000) && Number.isInteger(r.currentPage)
     && number(r.totalPages, 0, 100000) && Number.isInteger(r.totalPages);
 }
