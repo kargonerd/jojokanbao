@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArchiveSearchResult } from "../lib/search";
 import { SearchScreen } from "./SearchScreen";
 
-const mocks = vi.hoisted(() => ({ search: vi.fn(), searchBooks: vi.fn(), loadBooks: vi.fn(), navigate: vi.fn(), eInk: false }));
+const mocks = vi.hoisted(() => ({ search: vi.fn(), searchBooks: vi.fn(), loadBooks: vi.fn(), loadPeriodicals: vi.fn(), navigate: vi.fn(), eInk: false }));
 vi.mock("react-native", () => ({
   ActivityIndicator: "progress", Pressable: "button", Text: "span", TextInput: "input", View: "div",
   FlatList: ({ data, renderItem, ListHeaderComponent, ListFooterComponent, ListEmptyComponent, onEndReached }: {
@@ -39,7 +39,7 @@ vi.mock("../config/appVariant", () => ({ get IS_EINK_RELEASE() { return mocks.eI
 vi.mock("../lib/haptics", () => ({ impactHaptic: vi.fn() }));
 vi.mock("../lib/search", () => ({ searchArchive: mocks.search, searchBooks: mocks.searchBooks }));
 vi.mock("../lib/books", () => ({ loadMobileBooks: mocks.loadBooks }));
-vi.mock("../lib/periodicals", () => ({ loadMobilePeriodicals: async () => [] }));
+vi.mock("../lib/periodicals", () => ({ loadMobilePeriodicals: mocks.loadPeriodicals }));
 vi.mock("../store/mobileStore", () => ({ useMobileStore: (select: (state: { hapticsEnabled: boolean; librarySources: string[] }) => unknown) => select({ hapticsEnabled: false, librarySources: [] }) }));
 
 const article: ArchiveSearchResult = { title: "测试文章", content: "第一段正文。\n第二段正文。\n第三段正文。\n完整文章的结尾。", date: "1965-01-01", page: 2, datasetId: "rmrb", documentId: "doc-1", itemId: "", type: "newspaper", itemTitle: "" };
@@ -66,6 +66,7 @@ beforeEach(async () => {
   mocks.search.mockResolvedValue({ results: firstPage(), total: 20 });
   mocks.searchBooks.mockResolvedValue({ results: [], total: 0 });
   mocks.loadBooks.mockResolvedValue([]);
+  mocks.loadPeriodicals.mockResolvedValue([]);
   await act(async () => { view = create(<SearchScreen />); });
 });
 afterEach(async () => { await act(async () => view.unmount()); vi.unstubAllGlobals(); });
@@ -184,6 +185,48 @@ describe("magazine search results", () => {
     expect(content(magazine.content)).toBeDefined();
     expect(button("查看原版 PDF")).toBeUndefined();
     expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+
+  it("includes dynamic searchable text-only magazines and labels their open action 阅读原文", async () => {
+    mocks.loadPeriodicals.mockResolvedValue([
+      {
+        datasetId: "qiushi",
+        type: "magazine",
+        title: "求是",
+        language: "zh-CN",
+        indexObject: "content/magazines/qiushi/index.jox",
+        capabilities: { pdf: false, text: true, search: true },
+        periodical: { issueScheme: "group-issue", defaultItemKey: "2026-23" },
+      },
+    ]);
+    await act(async () => view.unmount());
+    await act(async () => { view = create(<SearchScreen />); });
+
+    mocks.search.mockResolvedValue({
+      results: [{
+        ...magazine,
+        datasetId: "qiushi",
+        itemId: "qiushi:2025-01",
+        title: "求是社论",
+        itemTitle: "",
+        page: 0,
+      }],
+      total: 1,
+    });
+    await search("政策");
+
+    expect(mocks.search).toHaveBeenLastCalledWith(expect.objectContaining({
+      datasetIds: ["qiushi"],
+      types: ["magazine"],
+    }));
+    expect(content("2025 年第 1 期")).toBeDefined();
+    expect(button("查看原版 PDF")).toBeUndefined();
+    await act(async () => button("阅读原文").props.onPress());
+    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith("Reader", expect.objectContaining({
+      publication: "qiushi",
+      publicationTitle: "求是",
+      issueId: "2025-01",
+    }));
   });
 });
 

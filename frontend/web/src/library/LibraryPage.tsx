@@ -437,6 +437,7 @@ export function LibraryPage({ periodicals = [] }: { periodicals?: readonly Perio
                           coverObject={item.coverObject}
                           coverSha256={item.coverSha256}
                           fallbackImage={item.fallbackImage}
+                          disableBookCoverLookup={isPeriodical}
                         />
                         <strong>{item.title}</strong>
                         {metaLine ? <small className="library-card-meta">{metaLine}</small> : null}

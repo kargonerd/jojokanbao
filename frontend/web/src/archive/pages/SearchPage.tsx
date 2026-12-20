@@ -66,6 +66,7 @@ interface SearchResult {
   source: string;
   itemTitle: string;
   chapterId: string;
+  articleId: string;
 }
 
 interface UnifiedSearchResult {
@@ -287,6 +288,7 @@ function normalizeUnifiedResult(result: UnifiedSearchResult): SearchResult {
     source: String(result.source ?? ""),
     itemTitle: String(metadata.itemTitle ?? ""),
     chapterId: String(metadata.chapterId ?? ""),
+    articleId: String(metadata.articleId ?? ""),
   };
 }
 
@@ -346,15 +348,18 @@ function unifiedResultPath(result: SearchResult, bookDatasets: readonly SearchDa
         : (result.itemId.includes(":") ? result.itemId.slice(result.itemId.indexOf(":") + 1) : result.itemId))
       : (result.itemId.includes(":") ? result.itemId.slice(result.itemId.indexOf(":") + 1) : (result.itemId || result.date)).replace(/\D/g, "");
     if (issueId) {
+      const articleQuery = result.articleId && result.page <= 0
+        ? `?article=${encodeURIComponent(result.articleId)}`
+        : "";
       const pageHash = result.page > 0 ? `#page-${result.page}` : "";
-      return `${archiveIssuePath(result.datasetId, issueId)}${pageHash}`;
+      return `${archiveIssuePath(result.datasetId, issueId)}${articleQuery}${pageHash}`;
     }
   }
   return "/library";
 }
 
 function resultKey(result: SearchResult): string {
-  if (result.itemId) return `${result.type}:${result.itemId}`;
+  if (result.itemId) return `${result.type}:${result.itemId}${result.articleId ? `:${result.articleId}` : ""}`;
   return `${result.type}:${result.datasetId}:${result.date}:${result.page}:${result.title}`;
 }
 
@@ -375,8 +380,9 @@ function resultIssueLabel(result: SearchResult): string {
   if (result.type === "book") return "";
   if (result.type !== "magazine") return result.date;
   if (result.itemTitle) return result.itemTitle;
-  if (!ARCHIVE_PUBLICATION_NAMES.includes(result.datasetId as ArchivePublicationName)) return "";
-  const issueId = archiveMagazineIssueId(result.datasetId as ArchivePublicationName, result.itemId);
+  const issueId = ARCHIVE_PUBLICATION_NAMES.includes(result.datasetId as ArchivePublicationName)
+    ? archiveMagazineIssueId(result.datasetId as ArchivePublicationName, result.itemId)
+    : (result.itemId.includes(":") ? result.itemId.slice(result.itemId.indexOf(":") + 1) : result.itemId);
   return issueId ? formatArchiveIssueLabel(issueId) : "";
 }
 

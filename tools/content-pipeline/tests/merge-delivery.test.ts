@@ -140,4 +140,69 @@ describe("delivery metadata merge", () => {
     );
     expect(catalog.datasets.map((item) => item.datasetId)).toEqual(["mao-ze-dong-nian-pu"]);
   });
+
+  it("preserves periodical cover, description, publisher, capabilities, and periodical config from remote metadata", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "jojo-merge-periodical-"));
+    const remote = path.join(root, "remote");
+    const local = path.join(root, "local");
+    const output = path.join(root, "output");
+    await put(remote, "catalog.jox", {
+      formatVersion: "jojo-catalog/1",
+      revision: 2,
+      updatedAt: "old",
+      datasets: [
+        {
+          datasetId: "qiushi",
+          type: "magazine",
+          title: "求是",
+          description: "政治理论半月刊",
+          publisher: "中共中央机关刊",
+          language: "zh-CN",
+          coverObject: "content/magazines/qiushi/cover.jpg.jox",
+          coverSha256: "cover-sha",
+          capabilities: { pdf: false, text: true, ebook: false, search: false, ai: false },
+          periodical: { issueScheme: "group-issue", defaultItemKey: "2026-23" },
+          indexObject: "content/magazines/qiushi/index.jox",
+        },
+      ],
+    } satisfies JojoCatalog);
+    await put(local, "catalog.jox", {
+      formatVersion: "jojo-catalog/1",
+      revision: 1,
+      updatedAt: "new",
+      datasets: [
+        {
+          datasetId: "qiushi",
+          type: "magazine",
+          title: "求是",
+          language: "zh-CN",
+          indexObject: "content/magazines/qiushi/index.jox",
+        },
+      ],
+    } satisfies JojoCatalog);
+    await put(local, "content/magazines/qiushi/index.jox", {
+      formatVersion: "jojo-delivery-index/1",
+      revision: 1,
+      datasetId: "qiushi",
+      type: "magazine",
+      title: "求是",
+      language: "zh-CN",
+      items: [],
+    } satisfies JojoDatasetIndex);
+
+    await mergeDeliveryMetadata({ localRoot: local, remoteRoot: remote, outputRoot: output, updatedAt: "now" });
+    const catalog = await gunzipJoxJson<JojoCatalog>(
+      new Uint8Array(await readFile(path.join(output, "catalog.jox"))),
+      "catalog.jox",
+    );
+    expect(catalog.datasets[0]).toMatchObject({
+      datasetId: "qiushi",
+      description: "政治理论半月刊",
+      publisher: "中共中央机关刊",
+      coverObject: "content/magazines/qiushi/cover.jpg.jox",
+      coverSha256: "cover-sha",
+      capabilities: { pdf: false, text: true, ebook: false, search: false, ai: false },
+      periodical: { issueScheme: "group-issue", defaultItemKey: "2026-23" },
+    });
+  });
 });

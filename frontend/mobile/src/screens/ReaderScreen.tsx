@@ -110,6 +110,25 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
       }
       const message = JSON.parse(event.nativeEvent.data) as ReaderMessage;
       syncUrl(message.url);
+      if (message.type === "ready") {
+        const parsed = message.url ? parseArchiveReaderUrl(message.url) : null;
+        const source = parsed
+          ? { publication: parsed.publication, issueId: parsed.issueId }
+          : { publication, issueId };
+        if (source.publication && source.issueId) {
+          attemptFor(source.publication, source.issueId).loaded();
+          readingProgress.schedule({
+            ...source,
+            title: resolvePublicationTitle(
+              source.publication,
+              source.publication === route.params.publication ? route.params.publicationTitle : undefined,
+            ),
+            subtitle: formatArchiveIssueLabel(source.issueId),
+            currentPage: 1,
+            totalPages: 0,
+          });
+        }
+      }
       if (message.type === "page") {
         if (Number.isFinite(message.current)) setCurrentPage(Math.max(1, message.current));
         if (Number.isFinite(message.total)) setTotalPages(Math.max(0, message.total));
@@ -222,7 +241,7 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
         {loading ? (
           <View pointerEvents="none" style={[styles.loading, { backgroundColor: theme.paper }]}>
             {IS_EINK_RELEASE ? null : <ActivityIndicator color={theme.red} />}
-            <Text style={[styles.loadingText, { color: theme.muted, fontFamily: theme.sans }]}>正在加载 PDF 文档</Text>
+            <Text style={[styles.loadingText, { color: theme.muted, fontFamily: theme.sans }]}>正在加载报刊内容</Text>
           </View>
         ) : null}
       </View>

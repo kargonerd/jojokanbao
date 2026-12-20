@@ -5,6 +5,7 @@ import {
   formatArchiveIssueLabel,
   isLibrarySourceEnabled,
   searchResultTitle,
+  supportsJojoDatasetSearch,
   toSearchApiDate,
   type ArchivePublicationName,
 } from "@jojo/content";
@@ -120,6 +121,9 @@ const SearchResultRow = memo(function SearchResultRow({
   onOpenIssue: (publication: string, issueId: string, publicationTitle?: string) => void;
 }) {
   const publication = publicationOf(item.datasetId, periodicals);
+  const dynamicMeta = periodicals?.find((entry) => entry.datasetId === item.datasetId || entry.id === item.datasetId);
+  const hasPdf = dynamicMeta?.capabilities?.pdf !== false;
+  const openActionLabel = hasPdf ? "查看原版 PDF" : "阅读原文";
   const magazine = item.type === "magazine" || publication.type === "magazine";
   const issueId = magazine && publication.isLegacy
     ? archiveMagazineIssueId(publication.id as ArchivePublicationName, item.itemId)
@@ -139,7 +143,7 @@ const SearchResultRow = memo(function SearchResultRow({
         {String(index + 1).padStart(2, "0")}
       </Text>
       <View style={styles.resultCopy}>
-        <Pressable accessibilityRole="button" accessibilityLabel={`查看原版 PDF：${item.title || "未命名文章"}`} disabled={!onPress} onPress={onPress}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`${openActionLabel}：${item.title || "未命名文章"}`} disabled={!onPress} onPress={onPress}>
           <Text style={[styles.resultTitle, { color: theme.ink, fontFamily: theme.serif }]}>{item.title || "未命名文章"}</Text>
         </Pressable>
         <View style={styles.tags}>
@@ -151,7 +155,7 @@ const SearchResultRow = memo(function SearchResultRow({
           selectable={expanded}
           style={[styles.resultText, { color: expanded ? theme.ink : theme.muted, fontFamily: theme.serif }]}
           numberOfLines={expanded ? undefined : 3}
-        >{item.content.trim() ? item.content : onPress ? "暂无文字内容，可查看原版 PDF。" : "暂无文字内容。"}</Text>
+        >{item.content.trim() ? item.content : onPress ? (hasPdf ? "暂无文字内容，可查看原版 PDF。" : "暂无文字摘录，可打开原文阅读。") : "暂无文字内容。"}</Text>
         <View style={styles.resultActions}>
           {item.content.trim() ? (
             <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={onToggleExpanded} style={styles.resultAction}>
@@ -160,7 +164,7 @@ const SearchResultRow = memo(function SearchResultRow({
           ) : null}
           {onPress ? (
             <Pressable accessibilityRole="button" onPress={onPress} style={styles.resultAction}>
-              <Text style={[styles.resultActionText, { color: theme.red, fontFamily: theme.sans }]}>查看原版 PDF</Text>
+              <Text style={[styles.resultActionText, { color: theme.red, fontFamily: theme.sans }]}>{openActionLabel}</Text>
             </Pressable>
           ) : null}
         </View>
@@ -241,6 +245,8 @@ export function SearchScreen() {
   dateRangeRef.current = dateRange;
   const booksRef = useRef(visibleBooks);
   booksRef.current = visibleBooks;
+  const periodicalsRef = useRef(periodicals);
+  periodicalsRef.current = periodicals;
 
   useEffect(() => {
     let active = true;
@@ -269,11 +275,18 @@ export function SearchScreen() {
 
   async function fetchPeriodicalPage(keyword: string, nextPage: number, signal: AbortSignal): Promise<PageBatch> {
     const { startDate, endDate } = dateRangeRef.current;
+    const searchable = periodicalsRef.current.filter((entry) => supportsJojoDatasetSearch(entry));
     const response = await searchArchive({
       keyword,
       page: nextPage,
       size: PAGE_SIZE,
       signal,
+      ...(searchable.length > 0
+        ? {
+          datasetIds: searchable.map((entry) => entry.datasetId),
+          types: [...new Set(searchable.map((entry) => entry.type))],
+        }
+        : {}),
       ...(startDate && endDate ? { startDate: toSearchApiDate(startDate), endDate: toSearchApiDate(endDate) } : {}),
     });
     return { batch: response.results, total: response.total, reachedEnd: response.results.length < PAGE_SIZE };

@@ -68,6 +68,9 @@ export function archiveWebIssueUrl(
   origin = ARCHIVE_WEB_ORIGIN,
 ): string {
   const base = origin.replace(/\/$/, "");
+  if (!issueId) {
+    return `${base}/archive/${encodeURIComponent(publication)}`;
+  }
   const hash = page && page > 0 ? `#page-${Math.floor(page)}` : "";
   return `${base}/archive/${encodeURIComponent(publication)}/${encodeURIComponent(issueId)}${hash}`;
 }
@@ -88,6 +91,15 @@ export function formatArchiveIssueLabel(
   if (/^\d{6}$/.test(issueId)) {
     const sequence = Number(issueId.slice(4));
     return `${issueId.slice(0, 4)} 年${sequence > 90 ? `增刊 ${sequence % 90}` : `第 ${sequence} 期`}`;
+  }
+  const dashedIssue = /^(\d{4})-(\d{1,3})$/.exec(issueId);
+  if (dashedIssue) {
+    const sequence = Number(dashedIssue[2]);
+    return `${dashedIssue[1]} 年${sequence > 90 ? `增刊 ${sequence % 90}` : `第 ${sequence} 期`}`;
+  }
+  const specialIssue = /^(\d{4})-special-(\d+)$/i.exec(issueId);
+  if (specialIssue) {
+    return `${specialIssue[1]} 年增刊 ${Number(specialIssue[2])}`;
   }
   return item?.title || issueId;
 }

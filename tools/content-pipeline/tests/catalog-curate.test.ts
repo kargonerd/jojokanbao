@@ -40,6 +40,7 @@ describe("catalog curation registry", () => {
           title: "世界知识",
           language: "zh-CN",
           indexObject: "content/newspapers/sjzs/index.jox",
+          periodical: { issueScheme: "group-issue", defaultItemKey: "196513" },
         },
         {
           datasetId: "xin-qing-nian-zheng-li-ben",
@@ -88,6 +89,7 @@ describe("catalog curation registry", () => {
             labels: ["国际问题"],
           },
           capabilities: { pdf: true, text: false, search: false, ai: false },
+          periodical: { issueScheme: "group-issue", enableTextLayer: true },
         },
       },
     }));
@@ -122,6 +124,11 @@ describe("catalog curation registry", () => {
       types: ["期刊"],
       labels: ["国际问题"],
     });
+    expect(catalog.datasets[1]?.periodical).toEqual({
+      issueScheme: "group-issue",
+      defaultItemKey: "196513",
+      enableTextLayer: true,
+    });
 
     const index = await gunzipJoxJson<JojoDatasetIndex>(
       new Uint8Array(await readFile(path.join(delivery, "content/books/xin-qing-nian-zheng-li-ben/index.jox"))),
@@ -142,6 +149,7 @@ describe("catalog curation registry", () => {
     expect(datasets.rmrb?.yearsLabel).toBe(ARCHIVE_PUBLICATION_BY_ID.rmrb.years);
     expect(datasets.rmrb?.description).toContain("中国共产党中央委员会机关报");
     expect(datasets.hq?.capabilities?.search).toBe(true);
+    expect(datasets.qiushi?.capabilities).toMatchObject({ pdf: false, text: true });
     expect(datasets["1844-nian-jing-ji-xue-zhe-xue-shou-gao"]?.tags?.themes).toEqual([
       "马列毛经典",
       "哲学",

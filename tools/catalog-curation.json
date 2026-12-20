@@ -165,6 +165,29 @@
         "enableTextLayer": true
       }
     },
+    "qiushi": {
+      "type": "magazine",
+      "title": "求是",
+      "publisher": "中国共产党中央委员会主办 · 求是杂志社",
+      "yearsLabel": "1988 — 2026",
+      "yearRange": [1988, 2026],
+      "sortWeight": 94,
+      "description": "中国共产党中央委员会机关刊物，1988年创刊（承接《红旗》），集中刊载党中央重要文献、政治理论文章、社论评论与经济社会发展专题研究。",
+      "tags": {
+        "types": ["期刊"],
+        "themes": ["党史文献"]
+      },
+      "capabilities": {
+        "pdf": false,
+        "text": true,
+        "ebook": false,
+        "search": true,
+        "ai": false
+      },
+      "periodical": {
+        "issueScheme": "group-issue"
+      }
+    },
     "1844-nian-jing-ji-xue-zhe-xue-shou-gao": {
       "tags": { "themes": ["马列毛经典", "哲学", "政治经济学"] }
     },

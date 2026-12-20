@@ -23,7 +23,15 @@ export function readerBootstrapScript(appearance: ReaderAppearance): string {
       try { window.ReactNativeWebView?.postMessage(JSON.stringify(payload)); } catch (_) {}
     };
     let lastPage = '';
+    let lastReadyUrl = '';
     let pageObserver;
+
+    const publishReaderReady = () => {
+      if (!document.querySelector('[data-periodical-text-reader], [data-periodical-ebook-reader]')) return;
+      if (lastReadyUrl === location.href) return;
+      lastReadyUrl = location.href;
+      post({ type: 'ready', url: location.href });
+    };
 
     const applyAppearance = () => {
       ${readerAppearanceScript(appearance)}
@@ -81,6 +89,7 @@ export function readerBootstrapScript(appearance: ReaderAppearance): string {
       if (!installStyle()) return false;
       hideWebHeader();
       attachPageObserver();
+      publishReaderReady();
       return true;
     };
 

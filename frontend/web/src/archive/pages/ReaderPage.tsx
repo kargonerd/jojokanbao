@@ -248,6 +248,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
   const [searchResult, setSearchResult] = useState<PdfSearchResult | null>(null);
   const searchActive = Boolean(searchText);
   const requestedSearchPage = Number(searchParams.get("searchPage"));
+  const requestedArticleId = (searchParams.get("article") || "").trim();
   const rawRequestedMode = searchParams.get("mode");
   const requestedMode: JojoItemReadingMode | null =
     rawRequestedMode === "ebook" || rawRequestedMode === "pdf" || rawRequestedMode === "text"
@@ -348,7 +349,17 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
   const [pickerGroup, setPickerGroup] = useState("");
   const [modeOverride, setModeOverride] = useState<{ issueKey: string; mode: JojoItemReadingMode } | null>(null);
   const [ebookStatus, setEbookStatus] = useState<{ key: string; ready: boolean; error: string }>({ key: "", ready: false, error: "" });
-  const [selectedArticleId, setSelectedArticleId] = useState("");
+  const [selectedArticleId, setSelectedArticleId] = useState(requestedArticleId);
+  const [isMobileViewport, setIsMobileViewport] = useState(() => (
+    typeof window !== "undefined"
+    && typeof window.matchMedia === "function"
+    && window.matchMedia("(max-width: 767px)").matches
+  ));
+  const [textTocOpen, setTextTocOpen] = useState(() => !(
+    typeof window !== "undefined"
+    && typeof window.matchMedia === "function"
+    && window.matchMedia("(max-width: 767px)").matches
+  ));
   const currentUserId = useAccountSessionStore((state) => state.userId);
   const [jumpToPageNum, setJumpToPageNum] = useState(1);
   const [currentPage, setCurrentPage] = useState(() => Math.max(1, savedIssuePage ?? 1));
@@ -361,6 +372,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
   const settingsRef = useRef<HTMLDivElement>(null);
   const seqDropdownRef = useRef<HTMLDivElement>(null);
   const seqDropdownPanelRef = useRef<HTMLDivElement>(null);
+  const groupListboxRef = useRef<HTMLDivElement>(null);
   const seqListboxRef = useRef<HTMLDivElement>(null);
   const shareResetTimer = useRef<number | null>(null);
   const alignedInitialPageRef = useRef<string | null>(null);
@@ -389,7 +401,8 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
         && (issueOptions.datasetEntry?.capabilities?.text || issueOptions.datasetEntry?.capabilities?.ebook))
     ),
   );
-  const archivePdf = useArchivePdf(name, pdfKnownAbsent ? "" : routeId);
+  const deferDynamicPdfLookup = awaitingDynamicOptions && !requestedMode;
+  const archivePdf = useArchivePdf(name, (pdfKnownAbsent || deferDynamicPdfLookup) ? "" : routeId);
   const noPdfErrorFromServer = archivePdf.error === "该期报刊暂无 PDF";
   const issueReadingKey = `${name}:${routeId}`;
   const preferredMode = modeOverride?.issueKey === issueReadingKey ? modeOverride.mode : null;
@@ -409,6 +422,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
       || ebookExpectedFromOptions
       || noPdfErrorFromServer
       || pdfKnownAbsent
+      || !isKnownPublicationName(name)
       || Boolean(issueOptions.datasetEntry)
     ),
   );
@@ -480,7 +494,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
   const { document: pdfDoc, loading: pdfLoading, error: pdfError, numPages } = usePdfDocument({
     url: pdfUrl, protectedPdf: true, joxObjectKey,
   });
-  const loading = activeMode === "pdf" ? (archivePdf.loading || pdfLoading) : false;
+  const loading = activeMode === "pdf" ? (deferDynamicPdfLookup || archivePdf.loading || pdfLoading) : false;
   const resolvedPdfError = (hasTextMode || hasEbookMode || textIssue.loading) && noPdfErrorFromServer
     ? null
     : (archivePdf.error || pdfError);
@@ -503,8 +517,34 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
   };
 
   useEffect(() => {
-    setSelectedArticleId("");
-  }, [name, routeId]);
+    setSelectedArticleId(requestedArticleId);
+  }, [name, routeId, requestedArticleId]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(max-width: 767px)");
+    const handleChange = () => {
+      const mobile = media.matches;
+      setIsMobileViewport(mobile);
+      setTextTocOpen(!mobile);
+    };
+    media.addEventListener?.("change", handleChange);
+    return () => media.removeEventListener?.("change", handleChange);
+  }, []);
+
+  useEffect(() => {
+    if (isMobileViewport) {
+      setTextTocOpen(false);
+    }
+  }, [isMobileViewport, name, routeId]);
+
+  const handleSelectTextArticle = useCallback((articleId: string) => {
+    setSelectedArticleId(articleId);
+    const nextParams = new URLSearchParams(searchParams);
+    if (articleId) nextParams.set("article", articleId);
+    else nextParams.delete("article");
+    setSearchParams(nextParams, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   useEffect(() => {
     setSearchResult(null);
@@ -631,7 +671,11 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
       ? Boolean(routeId && ebookLoadedItem && ebookStatus.key === issueReadingKey && ebookStatus.ready)
       : Boolean(routeId && textIssue.manifest && !textIssue.loading);
   useReadingAnalytics("periodical", `${name}:${routeId}`, analyticsReady, Boolean(error));
-  const initialLoadingText = loading ? "正在加载 PDF 文档" : `正在加载第 ${initialPage} 页`;
+  const initialLoadingText = deferDynamicPdfLookup
+    ? "正在加载报刊内容"
+    : loading
+      ? "正在加载 PDF 文档"
+      : `正在加载第 ${initialPage} 页`;
 
   // Every page has a stable slot, so deep links can scroll before the canvas renders.
   useEffect(() => {
@@ -873,30 +917,48 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
     if (!seqDropdownOpen) return;
 
     window.requestAnimationFrame(() => {
-      const listbox = seqListboxRef.current;
-      const selectedOption = listbox?.querySelector<HTMLElement>(`[data-seq-option="${seq}"]`);
-      if (!listbox || !selectedOption) return;
+      const centerOption = (listbox: HTMLDivElement | null, selectedOption: HTMLElement | null | undefined) => {
+        if (!listbox || !selectedOption) return;
+        const centeredTop = selectedOption.offsetTop - (listbox.clientHeight - selectedOption.clientHeight) / 2;
+        const maxScrollTop = Math.max(0, listbox.scrollHeight - listbox.clientHeight);
+        listbox.scrollTop = Math.min(maxScrollTop, Math.max(0, centeredTop));
+      };
 
-      const centeredTop = selectedOption.offsetTop - (listbox.clientHeight - selectedOption.clientHeight) / 2;
-      const maxScrollTop = Math.max(0, listbox.scrollHeight - listbox.clientHeight);
-      listbox.scrollTop = Math.min(maxScrollTop, Math.max(0, centeredTop));
+      const listbox = seqListboxRef.current;
+      if (pickerKind === "group-issue") {
+        const groupListbox = groupListboxRef.current;
+        const selectedGroup = groupListbox?.querySelector<HTMLElement>('[aria-selected="true"]');
+        const selectedIssue = listbox?.querySelector<HTMLElement>('[aria-selected="true"]');
+        centerOption(groupListbox, selectedGroup);
+        centerOption(listbox, selectedIssue);
+      } else {
+        const selectedOption = listbox?.querySelector<HTMLElement>(`[data-seq-option="${seq}"]`);
+        centerOption(listbox, selectedOption);
+      }
     });
-  }, [seqDropdownOpen, seq]);
+  }, [seqDropdownOpen, pickerKind, seq, rawId]);
 
   useEffect(() => {
     if (!seqDropdownOpen) return;
     const panel = seqDropdownPanelRef.current;
-    const listbox = seqListboxRef.current;
-    if (!panel || !listbox) return;
+    if (!panel) return;
 
     const handleWheel = (event: WheelEvent) => {
+      const groupListbox = groupListboxRef.current;
+      const issueListbox = seqListboxRef.current;
+      const targetNode = event.target as Node | null;
+      const activeListbox = (groupListbox && targetNode && groupListbox.contains(targetNode))
+        ? groupListbox
+        : issueListbox;
+      if (!activeListbox) return;
+
       event.preventDefault();
       event.stopPropagation();
       if (!event.deltaY) return;
 
-      const multiplier = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? listbox.clientHeight : 1;
-      const maxScrollTop = Math.max(0, listbox.scrollHeight - listbox.clientHeight);
-      listbox.scrollTop = Math.min(maxScrollTop, Math.max(0, listbox.scrollTop + event.deltaY * multiplier));
+      const multiplier = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? activeListbox.clientHeight : 1;
+      const maxScrollTop = Math.max(0, activeListbox.scrollHeight - activeListbox.clientHeight);
+      activeListbox.scrollTop = Math.min(maxScrollTop, Math.max(0, activeListbox.scrollTop + event.deltaY * multiplier));
     };
 
     panel.addEventListener("wheel", handleWheel, { passive: false });
@@ -1118,7 +1180,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
                 }`}
               >
                 {issueGroups.length > 1 && (
-                  <div className="max-h-64 overflow-y-auto overscroll-y-contain border-r border-rule py-1" role="listbox" aria-label="分组">
+                  <div ref={groupListboxRef} className="max-h-64 overflow-y-auto overscroll-y-contain border-r border-rule py-1" role="listbox" aria-label="分组">
                     {issueGroups.map((group) => {
                       const active = group.groupLabel === activePickerGroup;
                       return (
@@ -1265,7 +1327,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
             {currentPage} / {numPages}
           </span>
         )}
-        {availableModes.length > 1 || (activeMode === "pdf" && toolbarActions) ? (
+        {availableModes.length > 1 || (activeMode === "pdf" && toolbarActions) || (activeMode === "text" && Boolean(routeId)) ? (
           <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5 sm:gap-2">
             <ReadingModeSwitcher
               modes={availableModes}
@@ -1273,6 +1335,37 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
               onChange={switchReadingMode}
             />
             {activeMode === "pdf" ? toolbarActions : null}
+            {activeMode === "text" && routeId ? (
+              <>
+                {textIssue.articles.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setTextTocOpen((open) => !open)}
+                    className={`inline-flex h-8 items-center gap-1.5 border px-2 text-xs font-bold transition-colors sm:px-2.5 sm:text-sm ${
+                      textTocOpen
+                        ? "border-red bg-red text-paper"
+                        : "border-rule-dark bg-paper text-ink hover:border-red hover:text-red"
+                    }`}
+                    aria-label={textTocOpen ? "收起本期篇目" : "展开本期篇目"}
+                    aria-expanded={textTocOpen}
+                    title={textTocOpen ? "收起本期篇目" : "展开本期篇目"}
+                  >
+                    <OutlineIcon />
+                    <span>篇目</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleShare}
+                  className="inline-flex h-8 items-center gap-1.5 border border-rule-dark bg-paper px-1.5 text-sm font-bold text-ink transition-colors hover:border-red hover:text-red sm:px-2.5"
+                  aria-label={shareCopied ? "已复制阅读链接" : "复制阅读链接"}
+                  title={shareCopied ? "已复制阅读链接" : "复制阅读链接"}
+                >
+                  <ShareIcon />
+                  <span className="hidden sm:inline">{shareCopied ? "已复制" : "分享"}</span>
+                </button>
+              </>
+            ) : null}
           </div>
         ) : null}
       </Toolbar>
@@ -1308,7 +1401,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
           ) : null}
         </div>
       ) : (
-      <div className="px-4 py-4">
+      <div className={activeMode === "text" ? "md:px-4 md:py-4" : "px-4 py-4"}>
         {routeError && <EmptyState title="阅读链接无效" description={routeError} />}
         {!routeError && activeMode === "pdf" && showInitialLoading && <ReadingLoadingState kind="periodical" status={initialLoadingText} fullscreen />}
         {!routeError && activeMode === "pdf" && error && (
@@ -1346,8 +1439,11 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
             loading={textIssue.loading}
             error={textIssue.error}
             selectedArticleId={selectedArticleId}
-            onSelectArticle={setSelectedArticleId}
+            onSelectArticle={handleSelectTextArticle}
             loadArticle={textIssue.loadArticle}
+            tocOpen={textTocOpen}
+            onTocOpenChange={setTextTocOpen}
+            isMobileViewport={isMobileViewport}
           />
         )}
       </div>

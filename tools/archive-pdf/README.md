@@ -37,6 +37,11 @@ pnpm backfill:archive-pdf
 - `import_newspaper.py` and `jox_protect.mjs` stage, publish, and verify bulk
   local newspaper PDF archives (`<year>/<YYYY-MM-DD>.pdf`) to both Hugging Face
   Canonical and B2 Delivery (including `catalog.jox` registration).
+- `import_magazine_text.py` stages and verifies text+image magazine archives
+  (`<year>/json/<YYYY>-<NN>.json` + `<year>/json/images/*`) into both JOJO v1
+  Canonical (`canonical/magazines/<id>/`) and Delivery (`delivery/content/magazines/<id>/`
+  + `catalog.jox`), converting article HTML into `jojo-semantic-html/1` with
+  protected Jox article fragments and image assets.
 
 ## Magazine backfill
 
@@ -83,6 +88,43 @@ python tools/archive-pdf/canonicalize_magazines.py prepare --publication hq
 
 # 2. Commit one year per batch, then dataset.json last; resumable.
 python tools/archive-pdf/canonicalize_magazines.py upload --publication hq
+```
+
+## Text+image magazine import
+
+`import_magazine_text.py` converts local `<year>/json/<YYYY>-<NN>.json` magazine
+datasets (with `<year>/json/images/*`) into JOJO v1 Canonical and Jox Delivery
+trees without requiring PDFs. Each article is sanitized into
+`jojo-semantic-html/1`, images are converted to `<figure data-asset-id="...">`
+with optional `<figcaption>` and protected `.jox` assets, and empty 0-article
+issues are skipped and reported.
+
+```bash
+# 1. Stage Canonical + Delivery locally (no remote is modified).
+#    Pass a clean dateless brand cover via --cover when available.
+python tools/archive-pdf/import_magazine_text.py stage \
+  --source /path/to/qiusi \
+  --work /tmp/jojo-qiushi-stage \
+  --dataset-id qiushi \
+  --title 求是 \
+  --publisher 中共中央机关刊 \
+  --cover /path/to/qiushi-brand-cover.jpg
+
+# 2. Verify every staged issue manifest, article fragment, and image asset.
+python tools/archive-pdf/import_magazine_text.py verify \
+  --work /tmp/jojo-qiushi-stage \
+  --dataset-id qiushi
+
+# 3. Publish Canonical to Hugging Face and Delivery to B2, then verify public CDN.
+python tools/archive-pdf/import_magazine_text.py publish-hf \
+  --work /tmp/jojo-qiushi-stage \
+  --dataset-id qiushi
+python tools/archive-pdf/import_magazine_text.py publish-b2 \
+  --work /tmp/jojo-qiushi-stage \
+  --dataset-id qiushi
+python tools/archive-pdf/import_magazine_text.py verify-cdn \
+  --work /tmp/jojo-qiushi-stage \
+  --dataset-id qiushi
 ```
 
 ## Local PDF import

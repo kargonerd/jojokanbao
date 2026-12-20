@@ -191,15 +191,21 @@ export function useArchiveTextIssue(
 
     const promise = (async () => {
       const fragment = await loadArchiveArticleFragment(archiveClient, manifestObject, manifest, descriptor);
-      const assetUrls: Record<string, string> = {};
-      for (const assetId of fragment.assetRefs ?? []) {
-        const asset = (manifest.assets ?? []).find((entry) => entry.id === assetId);
-        if (!asset) continue;
-        const bytes = await loadDeliveryAssetBytes(archiveClient, manifestObject, asset);
-        const blobUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: asset.mediaType }));
-        createdUrlsRef.current.push(blobUrl);
-        assetUrls[assetId] = blobUrl;
-      }
+      const pairs = await Promise.all(
+        (fragment.assetRefs ?? []).map(async (assetId): Promise<readonly [string, string] | undefined> => {
+          const asset = (manifest.assets ?? []).find((entry) => entry.id === assetId);
+          if (!asset) return undefined;
+          try {
+            const bytes = await loadDeliveryAssetBytes(archiveClient, manifestObject, asset);
+            const blobUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: asset.mediaType }));
+            createdUrlsRef.current.push(blobUrl);
+            return [assetId, blobUrl] as const;
+          } catch {
+            return undefined;
+          }
+        }),
+      );
+      const assetUrls = Object.fromEntries(pairs.filter((pair): pair is readonly [string, string] => Boolean(pair)));
       return { descriptor, fragment, assetUrls };
     })();
 

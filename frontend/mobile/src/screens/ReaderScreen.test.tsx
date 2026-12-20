@@ -105,3 +105,19 @@ it("preserves the complete long article title from native search in the embedded
   expect(url.searchParams.has("quote")).toBe(false);
   expect(url.hash).toBe("#page-2");
 });
+
+it("records reading history on ready messages from text-only periodical readers", async () => {
+  await renderReader({ publication: "qiushi", issueId: "2025-01", publicationTitle: "求是" });
+  await act(async () => webview().props.onMessage({
+    nativeEvent: {
+      data: JSON.stringify({ type: "ready", url: "https://reader.jojokanbao.cn/archive/qiushi/2025-01" }),
+    },
+  }));
+  await act(async () => { vi.advanceTimersByTime(650); });
+  expect(mocks.state.rememberIssue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    publication: "qiushi",
+    issueId: "2025-01",
+    title: "求是",
+    subtitle: "2025 年第 1 期",
+  }));
+});

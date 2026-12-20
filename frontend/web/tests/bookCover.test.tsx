@@ -86,4 +86,19 @@ describe("BookCover", () => {
       Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: originalCreateObjectUrl });
     }
   });
+
+  it("renders the typographic cover immediately for periodicals without coverObject or fallbackImage", () => {
+    const view = render(
+      <BookCover
+        title="求是"
+        tone="red"
+        datasetId="qiushi"
+        disableBookCoverLookup
+      />,
+    );
+    expect(screen.getByText("求是")).toBeTruthy();
+    expect(view.container.querySelector(".book-cover")?.className).not.toContain("is-loading");
+    expect(contentMocks.loadBookCoverUrl).not.toHaveBeenCalled();
+    expect(contentMocks.fetchDecodedBytes).not.toHaveBeenCalled();
+  });
 });

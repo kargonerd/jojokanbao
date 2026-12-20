@@ -162,4 +162,35 @@ describe("Archive Delivery PDFs", () => {
     expect(fragment.title).toBe("狂人日记");
     expect(fragment.body.value).toContain("很好的月光");
   });
+
+  it("derives fallback groupLabel and issueLabel for YYYY-NN and YYYY-special-N item keys", async () => {
+    const indexKey = "content/magazines/qiushi/index.jox";
+    const objects: Record<string, unknown> = {
+      "catalog.jox": {
+        formatVersion: "jojo-catalog/1",
+        datasets: [{ datasetId: "qiushi", type: "magazine", title: "求是", indexObject: indexKey }],
+      },
+      [indexKey]: {
+        formatVersion: "jojo-delivery-index/1",
+        datasetId: "qiushi",
+        type: "magazine",
+        items: [
+          { itemKey: "2025-01", manifestObject: "items/2025/2025-01/manifest.jox" },
+          { itemKey: "2025-special-2", manifestObject: "items/2025/2025-special-2/manifest.jox" },
+        ],
+      },
+    };
+    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+      const key = new URL(String(input)).pathname.slice(1);
+      if (!(key in objects)) return new Response(null, { status: 404 });
+      return new Response(transformJoxBytes(gzipSync(strToU8(JSON.stringify(objects[key]))), key).slice().buffer);
+    });
+    const client = new JoxClient("https://cdn.example/", fetchFn);
+
+    const entries = await loadArchiveIssueEntries(client, "qiushi");
+    expect(entries).toEqual([
+      expect.objectContaining({ itemKey: "2025-01", groupLabel: "2025年", issueLabel: "第1期" }),
+      expect.objectContaining({ itemKey: "2025-special-2", groupLabel: "2025年", issueLabel: "增刊2" }),
+    ]);
+  });
 });
