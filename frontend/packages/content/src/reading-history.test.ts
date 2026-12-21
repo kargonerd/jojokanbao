@@ -13,6 +13,16 @@ describe("reading history merge", () => {
     const issue: ReadingRecord = { kind: "periodical", publication: "rmrb", issueId: "19761009", title: "人民日报", subtitle: "", currentPage: 4, totalPages: 6, progress: 0, updatedAt: 30 };
     expect(mergeReadingHistory(data(book(10), issue, { ...book(100), progress: NaN })).records).toEqual([issue, book(10)]);
   });
+  it("keeps only the most recently read issue for each periodical publication", () => {
+    const olderRmrb: ReadingRecord = { kind: "periodical", publication: "rmrb", issueId: "20261220", title: "人民日报", subtitle: "2026 年 12 月 20 日", currentPage: 2, totalPages: 8, progress: 25, updatedAt: 20 };
+    const latestReadRmrb: ReadingRecord = { kind: "periodical", publication: "rmrb", issueId: "19761009", title: "人民日报", subtitle: "1976 年 10 月 9 日", currentPage: 4, totalPages: 6, progress: 67, updatedAt: 50 };
+    const hqIssue: ReadingRecord = { kind: "periodical", publication: "hq", issueId: "196419", title: "红旗", subtitle: "1964 年第 19 期", currentPage: 1, totalPages: 40, progress: 3, updatedAt: 35 };
+    expect(mergeReadingHistory(data(olderRmrb, hqIssue), data(latestReadRmrb, book(40))).records).toEqual([
+      latestReadRmrb,
+      book(40),
+      hqIssue,
+    ]);
+  });
   it("a clear tombstone removes stale offline uploads but permits later reading", () => {
     expect(mergeReadingHistory({ records: [], clearedAt: 20 }, data(book(10)))).toEqual({ records: [], clearedAt: 20 });
     expect(mergeReadingHistory({ records: [], clearedAt: 20 }, data(book(30)))).toEqual({ records: [book(30)], clearedAt: 20 });

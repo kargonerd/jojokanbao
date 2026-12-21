@@ -35,6 +35,9 @@ final class JojoPdfView: ExpoView {
     pdfView.autoScales = true
     pdfView.displayMode = .singlePageContinuous
     pdfView.displayDirection = .vertical
+    if #available(iOS 12.0, *) {
+      pdfView.pageShadowsEnabled = false
+    }
     pdfView.backgroundColor = .white
     pdfView.translatesAutoresizingMaskIntoConstraints = false
     addSubview(pdfView)

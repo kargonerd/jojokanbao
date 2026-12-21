@@ -314,7 +314,7 @@ export function DatePicker({
       {editable ? (
         <div
           style={mdHeightStyle}
-          className={`flex h-8 w-[152px] border bg-paper transition-colors ${inputError ? "border-red" : "border-rule-dark focus-within:border-red"}`}
+          className={`flex h-8 w-[152px] border bg-paper transition-colors ${inputError ? "border-red" : "border-rule focus-within:border-red"}`}
         >
           <input
             type="text"
@@ -346,7 +346,7 @@ export function DatePicker({
             type="button"
             aria-label={`${ariaLabel}：打开日历`}
             aria-expanded={open}
-            className="flex h-full w-9 shrink-0 items-center justify-center border-0 border-l border-rule-dark bg-paper text-muted transition-colors hover:text-red"
+            className="flex h-full w-9 shrink-0 items-center justify-center border-0 border-l border-rule bg-paper text-muted transition-colors hover:text-red"
             onClick={() => {
               setInputError(false);
               setOpen((current) => !current);
@@ -363,7 +363,7 @@ export function DatePicker({
           type="button"
           style={mdHeightStyle}
           aria-label={ariaLabel === "日期" ? undefined : ariaLabel}
-          className="h-8 w-full whitespace-nowrap px-2 text-xs border border-rule-dark bg-paper text-ink font-serif cursor-pointer hover:border-red transition-colors sm:w-auto sm:px-3 sm:text-sm"
+          className="h-8 w-full whitespace-nowrap px-2 text-xs border border-rule bg-soft/60 text-ink font-serif cursor-pointer hover:border-red transition-colors sm:w-auto sm:px-3 sm:text-sm"
           onClick={() => {
             setOpen((current) => !current);
             setPanelMode("date");
@@ -383,8 +383,8 @@ export function DatePicker({
         <div
           ref={panelRef}
           className={hasShortcuts
-            ? "fixed left-3 right-3 top-[96px] z-[80] border-2 border-red bg-paper shadow-[6px_6px_0_rgba(139,26,26,.14)] sm:absolute sm:left-[var(--date-panel-offset,0px)] sm:right-auto sm:top-full sm:mt-1 sm:w-[504px]"
-            : "fixed left-3 right-3 top-[96px] z-[80] border border-rule-dark bg-paper p-3 shadow-[4px_4px_0_rgba(139,26,26,.14)] sm:absolute sm:left-0 sm:right-auto sm:top-full sm:mt-1 sm:w-[320px]"}
+            ? "fixed left-3 right-3 top-[96px] z-[80] border border-rule bg-paper shadow-[6px_6px_0_rgba(139,26,26,.12)] sm:absolute sm:left-[var(--date-panel-offset,0px)] sm:right-auto sm:top-full sm:mt-1 sm:w-[504px]"
+            : "fixed left-3 right-3 top-[96px] z-[80] border border-rule bg-paper p-3 shadow-[4px_4px_0_rgba(139,26,26,.12)] sm:absolute sm:left-0 sm:right-auto sm:top-full sm:mt-1 sm:w-[320px]"}
         >
           <div className={hasShortcuts ? "flex flex-col sm:flex-row" : undefined}>
             {hasShortcuts ? (
@@ -601,14 +601,14 @@ export function YearPicker({ value, onChange, disabledYear, min = 1930, max = 20
     <div ref={ref} className={`relative inline-block ${className}`}>
       <button
         type="button"
-        className="h-8 w-full whitespace-nowrap px-2 text-xs border border-rule-dark bg-paper text-ink font-serif cursor-pointer hover:border-red transition-colors sm:w-auto sm:px-3 sm:text-sm"
+        className="h-8 w-full whitespace-nowrap px-2 text-xs border border-rule bg-soft/60 text-ink font-serif cursor-pointer hover:border-red transition-colors sm:w-auto sm:px-3 sm:text-sm"
         onClick={() => setOpen(!open)}
       >
         {value ? `${value}年` : "选择年份"}
       </button>
 
       {open && (
-        <div className="fixed left-3 right-3 top-[96px] z-[80] border border-rule-dark bg-paper p-3 shadow-[4px_4px_0_rgba(139,26,26,.14)] sm:absolute sm:left-0 sm:right-auto sm:top-full sm:mt-1 sm:w-[280px]">
+        <div className="fixed left-3 right-3 top-[96px] z-[80] border border-rule bg-paper p-3 shadow-[4px_4px_0_rgba(139,26,26,.12)] sm:absolute sm:left-0 sm:right-auto sm:top-full sm:mt-1 sm:w-[280px]">
           <div className="mb-3 flex h-8 items-center justify-between">
             <button
               type="button"

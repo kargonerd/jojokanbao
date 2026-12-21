@@ -4,7 +4,7 @@ import { mobileTheme } from "../theme/tokens";
 export function SectionTitle({ title, aside, onAsidePress }: { title: string; aside?: string; onAsidePress?: () => void }) {
   const theme = mobileTheme;
   return (
-    <View style={[styles.row, { borderBottomColor: theme.ruleDark }]}>
+    <View style={[styles.row, { borderBottomColor: theme.rule }]}>
       <Text style={[styles.title, { color: theme.ink, fontFamily: theme.serif }]}>{title}</Text>
       {aside ? onAsidePress ? (
         <Pressable accessibilityRole="button" onPress={onAsidePress} hitSlop={10}>

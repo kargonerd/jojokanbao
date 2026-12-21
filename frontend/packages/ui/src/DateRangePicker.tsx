@@ -140,7 +140,7 @@ export function DateRangePicker({
 
   return (
     <div ref={ref} className={`relative inline-block ${widthClassName} ${className}`}>
-      <div className="flex h-9 w-full border border-rule-dark bg-paper transition-colors focus-within:border-red">
+      <div className="flex h-9 w-full border border-rule bg-paper transition-colors hover:border-red focus-within:border-red">
         <button
           type="button"
           aria-label={`${ariaLabel}：${displayValue}`}
@@ -237,7 +237,7 @@ export function DateRangePicker({
                 <button
                   type="button"
                   onClick={clearRange}
-                  className="h-8 border border-rule-dark bg-paper px-3 text-xs font-bold text-red transition-colors hover:border-red"
+                  className="h-8 border border-rule bg-soft px-3 text-xs font-bold text-red transition-colors hover:border-red"
                 >
                   {clearLabel}
                 </button>

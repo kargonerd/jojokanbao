@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { recentBookResume, recentIssuePage, type RecentReadingItem } from "../src/library/recentReadingStore";
+import { dedupeRecentReadingItems, recentBookResume, recentIssuePage, useRecentReadingStore, type RecentReadingItem } from "../src/library/recentReadingStore";
 import { recentItemToRecord, readingRecordToRecentItem } from "../src/library/readingHistorySync";
 
 describe("portable reading links", () => {
@@ -46,5 +46,49 @@ describe("resume from a saved record", () => {
     };
     expect(recentIssuePage([issue], "rmrb", "19761009")).toBe(4);
     expect(recentIssuePage([issue], "rmrb", "19761010")).toBeUndefined();
+  });
+
+  it("overwrites earlier issues of the same periodical so each publication occupies at most one slot", () => {
+    useRecentReadingStore.setState({ items: [] });
+    useRecentReadingStore.getState().remember({
+      id: "periodical:rmrb:20261220",
+      kind: "periodical",
+      publicationId: "rmrb",
+      title: "人民日报",
+      subtitle: "2026 年 12 月 20 日",
+      href: "/archive/rmrb/20261220#page-2",
+      progress: 0,
+      totalPages: 8,
+    });
+    useRecentReadingStore.getState().remember({
+      id: "periodical:hq:196419",
+      kind: "periodical",
+      publicationId: "hq",
+      title: "红旗",
+      subtitle: "1964 年第 19 期",
+      href: "/archive/hq/196419#page-3",
+      progress: 0,
+      totalPages: 40,
+    });
+    useRecentReadingStore.getState().remember({
+      id: "periodical:rmrb:19761009",
+      kind: "periodical",
+      publicationId: "rmrb",
+      title: "人民日报",
+      subtitle: "1976 年 10 月 9 日 · 第 4 页",
+      href: "/archive/rmrb/19761009#page-4",
+      progress: 0,
+      totalPages: 6,
+    });
+
+    const items = useRecentReadingStore.getState().items;
+    expect(items.map((entry) => entry.id)).toEqual(["periodical:rmrb:19761009", "periodical:hq:196419"]);
+
+    const hydrated = dedupeRecentReadingItems([
+      { ...items[1]!, updatedAt: 20 },
+      { ...items[0]!, id: "periodical:rmrb:20261218", href: "/archive/rmrb/20261218", updatedAt: 10 },
+      { ...items[0]!, updatedAt: 30 },
+    ]);
+    expect(hydrated.map((entry) => entry.id)).toEqual(["periodical:rmrb:19761009", "periodical:hq:196419"]);
   });
 });

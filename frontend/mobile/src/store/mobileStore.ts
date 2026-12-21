@@ -67,6 +67,18 @@ export interface MobileAiConversation {
 
 interface RememberIssueInput extends Omit<RecentIssue, "progress" | "updatedAt"> {}
 
+export function dedupeRecentIssues(issues: readonly RecentIssue[]): RecentIssue[] {
+  const sorted = [...issues].sort((left, right) => right.updatedAt - left.updatedAt);
+  const seen = new Set<string>();
+  const out: RecentIssue[] = [];
+  for (const item of sorted) {
+    if (!item?.publication || seen.has(item.publication)) continue;
+    seen.add(item.publication);
+    out.push(item);
+  }
+  return out.slice(0, 8);
+}
+
 interface MobileState {
   analyticsEnabled: boolean;
   setAnalyticsEnabled: (enabled: boolean) => void;
@@ -91,6 +103,8 @@ interface MobileState {
   timesReadArticleIds: string[];
   timesDisabledSourceIds: string[];
   librarySources: LibrarySourceId[];
+  pdfClarity: 1 | 2 | 3 | null;
+  setPdfClarity: (clarity: 1 | 2 | 3) => void;
   pdfSaveDirectoryUri: string | null;
   setPdfSaveDirectoryUri: (uri: string | null) => void;
   setLibrarySourceEnabled: (source: LibrarySourceId, enabled: boolean) => void;
@@ -147,6 +161,8 @@ export const useMobileStore = create<MobileState>()(
       timesReadArticleIds: [],
       timesDisabledSourceIds: [],
       librarySources: [...DEFAULT_LIBRARY_SOURCES],
+      pdfClarity: null,
+      setPdfClarity: (pdfClarity) => set({ pdfClarity }),
       pdfSaveDirectoryUri: null,
       setPdfSaveDirectoryUri: (pdfSaveDirectoryUri) => set({ pdfSaveDirectoryUri }),
       setLibrarySourceEnabled: (source, enabled) => set((state) => ({ librarySources: normalizeLibrarySources(enabled ? [...state.librarySources, source] : state.librarySources.filter((id) => id !== source)) })),
@@ -167,9 +183,7 @@ export const useMobileStore = create<MobileState>()(
         return {
           recentIssues: [
             entry,
-            ...state.recentIssues.filter((candidate) => (
-              candidate.publication !== issue.publication || candidate.issueId !== issue.issueId
-            )),
+            ...state.recentIssues.filter((candidate) => candidate.publication !== issue.publication),
           ].slice(0, 8),
         };
       }),
@@ -279,9 +293,16 @@ export const useMobileStore = create<MobileState>()(
       storage: createJSONStorage(() => AsyncStorage),
       merge: (saved, current) => {
         const persisted = saved as Partial<MobileState> | undefined;
-        return { ...current, ...persisted, librarySources: normalizeLibrarySources(persisted?.librarySources ?? current.librarySources) };
+        return {
+          ...current,
+          ...persisted,
+          recentIssues: Array.isArray(persisted?.recentIssues)
+            ? dedupeRecentIssues(persisted.recentIssues)
+            : current.recentIssues,
+          librarySources: normalizeLibrarySources(persisted?.librarySources ?? current.librarySources),
+        };
       },
-      partialize: ({ analyticsEnabled, hapticsEnabled, textScale, bookLineHeight, bookReadingMode, bookPaperColor, bookFirstLineIndent, keepScreenAwake, allowLandscape, leftTapNext, recentIssues, recentBooks, historyOwnerId, historyClearedAt, historyAccounts, bookReadingSeconds, bookAnnotations, aiConversations, timesLanguage, timesReadArticleIds, timesDisabledSourceIds, librarySources, pdfSaveDirectoryUri }) => ({
+      partialize: ({ analyticsEnabled, hapticsEnabled, textScale, bookLineHeight, bookReadingMode, bookPaperColor, bookFirstLineIndent, keepScreenAwake, allowLandscape, leftTapNext, recentIssues, recentBooks, historyOwnerId, historyClearedAt, historyAccounts, bookReadingSeconds, bookAnnotations, aiConversations, timesLanguage, timesReadArticleIds, timesDisabledSourceIds, librarySources, pdfClarity, pdfSaveDirectoryUri }) => ({
         analyticsEnabled,
         historyOwnerId, historyClearedAt, historyAccounts,
         hapticsEnabled,
@@ -302,6 +323,7 @@ export const useMobileStore = create<MobileState>()(
         timesReadArticleIds,
         timesDisabledSourceIds,
         librarySources,
+        pdfClarity,
         pdfSaveDirectoryUri,
       }),
     },

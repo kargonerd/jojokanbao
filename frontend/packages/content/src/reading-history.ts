@@ -19,7 +19,7 @@ export interface ReadingHistoryState extends ReadingHistoryData {
 export function readingRecordKey(record: ReadingRecord): string {
   return JSON.stringify(record.kind === "book"
     ? [record.kind, record.datasetId, record.itemKey]
-    : [record.kind, record.publication, record.issueId]);
+    : [record.kind, record.publication]);
 }
 
 export function isReadingRecord(value: unknown): value is ReadingRecord {

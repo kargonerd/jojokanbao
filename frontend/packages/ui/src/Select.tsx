@@ -186,7 +186,7 @@ export function Select({
           setOpen((current) => !current);
         }}
         onKeyDown={handleKeyDown}
-        className="flex h-9 w-full items-center border border-rule-dark bg-paper text-left text-xs text-ink transition-colors hover:border-red focus-visible:border-red focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red/20 disabled:cursor-not-allowed disabled:border-rule disabled:text-muted"
+        className="flex h-9 w-full items-center border border-rule bg-paper text-left text-xs text-ink transition-colors hover:border-red focus-visible:border-red focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red/20 disabled:cursor-not-allowed disabled:border-rule disabled:text-muted"
       >
         {prefix ? (
           <span className="flex h-full shrink-0 items-center border-r border-rule px-3 font-sans text-[10px] font-black tracking-[0.12em] text-muted">

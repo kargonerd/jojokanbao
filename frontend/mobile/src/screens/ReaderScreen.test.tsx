@@ -8,6 +8,10 @@ const mocks = vi.hoisted(() => ({
   state: {
     hapticsEnabled: false,
     textScale: 1,
+    pdfClarity: null as 1 | 2 | 3 | null,
+    setPdfClarity: vi.fn((next: 1 | 2 | 3) => {
+      mocks.state.pdfClarity = next;
+    }),
     rememberIssue: vi.fn(),
     recentIssues: [] as Array<{ publication: string; issueId: string; currentPage: number }>,
   },
@@ -111,6 +115,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
   mocks.state.recentIssues = [];
+  mocks.state.pdfClarity = null;
   mocks.loadMobileArchivePdf.mockImplementation(async (pub: string, id: string) => ({
     url: `https://blacknews.jojokanbao.cn/content/newspapers/${pub}/items/${id}/assets/issue.pdf.jox?v=1`,
     objectKey: `content/newspapers/${pub}/items/${id}/assets/issue.pdf.jox`,
@@ -363,7 +368,33 @@ it("displays ReaderSelectionToolbar with 复制 and 纠错 only (no AI 解释), 
     }),
   );
 
-  // Open settings and check clarity labels ("标准", "高清", "超清" without numeric prefixes).
+  // Open settings and check clarity labels ("标准", "高清", "超清" without numeric prefixes)
+  // as well as Android-safe vertical centering styles on the page jump TextInput.
+  await act(async () => {
+    view.root.findByProps({ accessibilityLabel: "设置" }).props.onPress();
+  });
+  const jumpInputNode = view.root.findByProps({ accessibilityLabel: "页码输入" });
+  const jumpInputStyle = Object.assign(
+    {},
+    ...(Array.isArray(jumpInputNode.props.style) ? jumpInputNode.props.style : [jumpInputNode.props.style]),
+  );
+  expect(jumpInputStyle.paddingVertical).toBe(0);
+  expect(jumpInputStyle.includeFontPadding).toBe(false);
+  expect(jumpInputStyle.textAlignVertical).toBe("center");
+  expect(jumpInputNode.props.value).toBe("3");
+
+  // While focused, background page reports do not clobber user's typed jump number.
+  await act(async () => {
+    jumpInputNode.props.onFocus();
+    jumpInputNode.props.onChangeText("6");
+  });
+  await emitPage(4, 8, true);
+  expect(view.root.findByProps({ accessibilityLabel: "页码输入" }).props.value).toBe("6");
+  await act(async () => {
+    view.root.findByProps({ accessibilityLabel: "跳转" }).props.onPress();
+  });
+  expect(mocks.goToPage).toHaveBeenCalledWith(6, 0);
+
   await act(async () => {
     view.root.findByProps({ accessibilityLabel: "设置" }).props.onPress();
   });
@@ -375,11 +406,70 @@ it("displays ReaderSelectionToolbar with 复制 and 纠错 only (no AI 解释), 
   expect(spanTexts).toContain("高清");
   expect(spanTexts).toContain("超清");
   expect(spanTexts.some((txt) => /1\s*标准|2\s*高清|3\s*超清|清晰度\s*\(/.test(txt))).toBe(false);
+  // People's Daily defaults directly to 超清 (3) and persists manual clarity changes.
+  expect(pdfView().props.quality).toBe(3);
 
   await act(async () => {
-    view.root.findByProps({ accessibilityLabel: "超清" }).props.onPress();
+    view.root.findByProps({ accessibilityLabel: "高清" }).props.onPress();
   });
-  expect(pdfView().props.quality).toBe(3);
+  expect(pdfView().props.quality).toBe(2);
+  expect(mocks.state.setPdfClarity).toHaveBeenCalledWith(2);
+
+  // Close settings and verify custom JOJO date picker modal opens on toolbar date button press.
+  await act(async () => {
+    view.root.findByProps({ accessibilityLabel: "关闭设置" }).props.onPress();
+  });
+  await act(async () => {
+    view.root.findByProps({ accessibilityLabel: "选择日期：2026-09-06" }).props.onPress();
+  });
+  const directDateInput = view.root.findByProps({ accessibilityLabel: "直接输入报刊日期" });
+  await act(async () => {
+    directDateInput.props.onChangeText("2026-09-05");
+  });
+  await act(async () => {
+    view.root.findByProps({ accessibilityLabel: "跳转到输入日期" }).props.onPress();
+    await Promise.resolve();
+  });
+  expect(pdfView().props.url).toContain("20260905");
+});
+
+it("renders group-issue magazine picker label cleanly without undefined when manifest item lacks groupLabel/issueLabel", async () => {
+  mocks.loadMobileArchivePdf.mockResolvedValueOnce({
+    url: "https://blacknews.jojokanbao.cn/content/newspapers/hq/items/1964/196419/assets/issue.pdf.jox",
+    objectKey: "content/newspapers/hq/items/1964/196419/assets/issue.pdf.jox",
+    datasetTitle: "红旗",
+    item: {
+      itemId: "hq-196419",
+      itemKey: "196419",
+      type: "magazine",
+      order: 19,
+      title: "1964年第19期",
+      manifestObject: "content/newspapers/hq/items/1964/196419/manifest.jox",
+    },
+  });
+  mocks.loadMobileArchiveIssueOptions.mockResolvedValueOnce({
+    years: ["1964"],
+    yearSeqMap: { "1964": [19] },
+    groups: [
+      {
+        groupLabel: "1964年",
+        items: [{ itemKey: "196419", groupLabel: "1964年", issueLabel: "第19期" }],
+      },
+      {
+        groupLabel: "1965年",
+        items: [{ itemKey: "196501", groupLabel: "1965年", issueLabel: "第1期" }],
+      },
+    ],
+    pdfCalendar: null,
+    datasetType: "magazine",
+    datasetTitle: "红旗",
+    pickerKind: "group-issue",
+  });
+
+  await renderReader({ publication: "hq", issueId: "196419" });
+  expect(view.root.findByProps({ accessibilityLabel: "选择期次：1964年 · 第19期" })).toBeTruthy();
+  const allTexts = view.root.findAllByType("span").map((n) => JSON.stringify(n.props.children));
+  expect(allTexts.some((txt) => txt.includes("undefined"))).toBe(false);
 });
 
 it("records reading history on ready messages from text-only periodical readers", async () => {

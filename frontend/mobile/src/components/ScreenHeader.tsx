@@ -18,7 +18,7 @@ export function ScreenHeader({ eyebrow, title, onBack, showAccount = false }: { 
   const accountLabel = !initialized ? "账号" : user ? readerName || "账号" : "登录";
 
   return (
-    <View style={[styles.header, { borderBottomColor: theme.ruleDark, backgroundColor: theme.paper }]}>
+    <View style={[styles.header, { borderBottomColor: theme.rule, backgroundColor: theme.paper }]}>
       {onBack ? (
         <Pressable
           accessibilityRole="button"

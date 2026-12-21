@@ -2,6 +2,8 @@ package expo.modules.jojopdf
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -212,5 +214,81 @@ class JojoPdfNativeUnitTest {
     val geom = index.computeSelectionGeometry(0, chars.lastIndex)!!
     assertEquals("100余名代表齐聚一堂，围绕主题交流经验。", geom.text)
     assertEquals(3, geom.bands.size)
+  }
+
+  @Test
+  fun rangePdfSourceRetriesTransientFailuresAndZeroFillsInsteadOfTriggeringPdfiumCheckCrash() {
+    val objectKey = "content/newspapers/rmrb/items/2026/10/2026-10-24/assets/issue.pdf.jox"
+    val totalSize = 600 * 1024
+    val plain = ByteArray(totalSize) { idx ->
+      when (idx) {
+        0 -> '%'.code.toByte()
+        1 -> 'P'.code.toByte()
+        2 -> 'D'.code.toByte()
+        3 -> 'F'.code.toByte()
+        4 -> '-'.code.toByte()
+        else -> ((idx * 29 + 7) and 0xff).toByte()
+      }
+    }
+    val masked = JoxCodec.transformJoxInPlace(plain.copyOf(), objectKey, 0L)
+    val block1Attempts = AtomicInteger(0)
+    val block2Attempts = AtomicInteger(0)
+
+    val flaky5GTransport = object : RangeHttpTransport {
+      override fun fetchRange(url: String, begin: Long, endExclusive: Long): RangeHttpTransport.RangeResponse {
+        val start = begin.toInt()
+        val end = min(endExclusive.toInt(), masked.size)
+        if (start == 256 * 1024) {
+          val n = block1Attempts.incrementAndGet()
+          if (n == 1) throw IOException("5G connection reset by peer")
+          if (n == 2) return RangeHttpTransport.RangeResponse(503, null, 0L, ByteArray(0))
+        }
+        if (start == 512 * 1024) {
+          block2Attempts.incrementAndGet()
+          throw IOException("Persistent offline tunnel")
+        }
+        val slice = masked.copyOfRange(start, end)
+        return RangeHttpTransport.RangeResponse(
+          statusCode = 206,
+          contentRange = "bytes $start-${end - 1}/${masked.size}",
+          contentLength = slice.size.toLong(),
+          bytes = slice,
+        )
+      }
+
+      override fun fetchHeadLength(url: String): Long = masked.size.toLong()
+      override fun fetchFull(url: String): RangeHttpTransport.RangeResponse {
+        throw AssertionError("Should not fall back to full download after metadata resolved")
+      }
+    }
+
+    val cache = JoxPdfBlockCache(
+      tempFolder.newFolder("flaky-5g"),
+      transport = flaky5GTransport,
+      retryBackoffMs = longArrayOf(1L, 1L),
+    )
+    val url = "https://blacknews.jojokanbao.cn/$objectKey?v=5g"
+
+    cache.openSource(url, objectKey).use { source ->
+      // Block 1 fails twice (IOException + HTTP 503) and succeeds on the 3rd attempt transparently.
+      val block1Slice = ByteArray(1024)
+      assertEquals(1024, source.read(256L * 1024L, block1Slice, block1Slice.size))
+      assertArrayEquals(plain.copyOfRange(256 * 1024, 256 * 1024 + 1024), block1Slice)
+      assertEquals(3, block1Attempts.get())
+      assertFalse(source.taintedByReadFailure)
+
+      // Block 2 exhausts all 3 attempts: read() MUST return requested in-bounds byte count (zero-filled)
+      // instead of -1/0 so PDFium's CPDF_SyntaxParser::ReadStream CHECK(ReadBlockAtOffset) never aborts,
+      // while marking source.taintedByReadFailure = true for immediate Kotlin page-load error handling.
+      val block2Slice = ByteArray(512) { 0x7f }
+      val returned = source.read(512L * 1024L, block2Slice, block2Slice.size)
+      assertEquals(512, returned)
+      assertArrayEquals(ByteArray(512), block2Slice)
+      assertEquals(3, block2Attempts.get())
+      assertTrue(source.taintedByReadFailure)
+      val err = source.consumeReadError()
+      assertNotNull(err)
+      assertTrue(err?.message?.contains("Persistent offline tunnel") == true)
+    }
   }
 }

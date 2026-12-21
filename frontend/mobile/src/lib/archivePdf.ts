@@ -1,6 +1,9 @@
 import {
+  ARCHIVE_EARLIEST_ISSUE_ID,
   ARCHIVE_PUBLICATION_BY_ID,
+  SEARCH_PERIOD_PRESETS,
   fetchArchiveDatasetIndex,
+  getLatestRmrbAvailableDate,
   isAdaptiveCalendarDateAvailable,
   isArchiveNewspaperIssueAvailable,
   isArchivePageOutlineAvailable,
@@ -14,6 +17,7 @@ import {
   type JojoAdaptiveCalendar,
   type JojoDatasetItemSummary,
   type JojoPeriodicalDisplayConfig,
+  type SearchPeriodPreset,
 } from "@jojo/content";
 import type { NativePdfOutlineNode } from "../../modules/jojo-pdf/src";
 import { contentClient } from "./contentClient";
@@ -303,6 +307,126 @@ export function stepAdjacentNewspaperIssue(
     }
   }
   return null;
+}
+
+export interface MobileDateShortcut {
+  value: string;
+  label: string;
+  date: string; // yyyyMMdd
+  title?: string;
+  viewOnly?: boolean;
+}
+
+const PRE_ARCHIVE_DATE_PERIOD_PRESETS: readonly SearchPeriodPreset[] = [
+  { value: "party-founding", label: "建党与早期", startDate: "19150101", endDate: "19270731" },
+  { value: "agrarian-anti-japanese", label: "土地革命与抗战", startDate: "19270801", endDate: "19450902" },
+];
+
+function formatCompactIso(dateStr: string): string {
+  return dateStr.replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
+}
+
+function firstAvailableDateFrom(
+  publication: string,
+  calendar: JojoAdaptiveCalendar | null,
+  fromDateStr: string,
+  endDateStr: string,
+  maxScanDays = 400,
+): string {
+  const start = new Date(`${formatCompactIso(fromDateStr)}T00:00:00Z`);
+  const end = new Date(`${formatCompactIso(endDateStr)}T00:00:00Z`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
+    return fromDateStr;
+  }
+  const cursor = new Date(start.getTime());
+  const maxTime = Math.min(end.getTime(), start.getTime() + maxScanDays * 86_400_000);
+  while (cursor.getTime() <= maxTime) {
+    const candidate = [
+      String(cursor.getUTCFullYear()).padStart(4, "0"),
+      String(cursor.getUTCMonth() + 1).padStart(2, "0"),
+      String(cursor.getUTCDate()).padStart(2, "0"),
+    ].join("");
+    if (isMobileNewspaperDateAvailable(publication, candidate, calendar)) return candidate;
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return fromDateStr;
+}
+
+function lastAvailableDateBefore(
+  publication: string,
+  calendar: JojoAdaptiveCalendar | null,
+  endDateStr: string,
+  startDateStr: string,
+  maxScanDays = 400,
+): string {
+  const end = new Date(`${formatCompactIso(endDateStr)}T00:00:00Z`);
+  const start = new Date(`${formatCompactIso(startDateStr)}T00:00:00Z`);
+  if (Number.isNaN(end.getTime()) || Number.isNaN(start.getTime()) || end < start) {
+    return "";
+  }
+  const cursor = new Date(end.getTime());
+  const minTime = Math.max(start.getTime(), end.getTime() - maxScanDays * 86_400_000);
+  while (cursor.getTime() >= minTime) {
+    const candidate = [
+      String(cursor.getUTCFullYear()).padStart(4, "0"),
+      String(cursor.getUTCMonth() + 1).padStart(2, "0"),
+      String(cursor.getUTCDate()).padStart(2, "0"),
+    ].join("");
+    if (isMobileNewspaperDateAvailable(publication, candidate, calendar)) return candidate;
+    cursor.setUTCDate(cursor.getUTCDate() - 1);
+  }
+  return endDateStr;
+}
+
+export function buildMobileNewspaperDateShortcuts(
+  publication: string,
+  calendar: JojoAdaptiveCalendar | null,
+): MobileDateShortcut[] {
+  let rawStart = calendar ? calendar.startDate.replaceAll("-", "") : "";
+  let rawEnd = calendar ? calendar.endDate.replaceAll("-", "") : "";
+  if (!/^\d{8}$/.test(rawStart) || !/^\d{8}$/.test(rawEnd)) {
+    if (publication === "rmrb") {
+      rawStart = ARCHIVE_EARLIEST_ISSUE_ID;
+      rawEnd = getLatestRmrbAvailableDate();
+    } else if (publication === "ckxx") {
+      rawStart = "19570301";
+      rawEnd = "19981231";
+    } else {
+      return [];
+    }
+  }
+
+  const earliest = firstAvailableDateFrom(publication, calendar, rawStart, rawEnd);
+  const latest = lastAvailableDateBefore(publication, calendar, rawEnd, rawStart);
+  if (!earliest || !latest) return [];
+
+  const shortcuts: MobileDateShortcut[] = [
+    { value: "latest", label: "最新一期", date: latest, title: formatCompactIso(latest) },
+  ];
+  if (earliest !== latest) {
+    shortcuts.push({ value: "earliest", label: "最早一期", date: earliest, title: formatCompactIso(earliest) });
+  }
+
+  for (const period of [...PRE_ARCHIVE_DATE_PERIOD_PRESETS, ...SEARCH_PERIOD_PRESETS]) {
+    const effectiveStart = period.value === "new-democratic" && earliest < ARCHIVE_EARLIEST_ISSUE_ID
+      ? "19450903"
+      : period.startDate;
+    const effectiveEnd = period.endDate || latest;
+    if (effectiveEnd < earliest || effectiveStart > latest) continue;
+    const clampedStart = effectiveStart < earliest ? earliest : effectiveStart;
+    const clampedEnd = effectiveEnd > latest ? latest : effectiveEnd;
+    if (clampedEnd < clampedStart) continue;
+    const jumpDate = firstAvailableDateFrom(publication, calendar, clampedStart, clampedEnd);
+    shortcuts.push({
+      value: period.value,
+      label: period.label,
+      date: jumpDate,
+      title: `${formatCompactIso(clampedStart)} 至 ${formatCompactIso(clampedEnd)}`,
+      viewOnly: true,
+    });
+  }
+
+  return shortcuts;
 }
 
 function navigableOutlineChildren(nodes: NativePdfOutlineNode[]): MobileOutlineItem[] {
