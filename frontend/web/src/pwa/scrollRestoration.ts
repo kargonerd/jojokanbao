@@ -51,16 +51,16 @@ export function clearSavedScrollPositionsForTest(): void {
 export function RouteScrollMemory() {
   const location = useLocation();
   const navigationType = useNavigationType();
-  const activeRouteRef = useRef({ key: location.key, pathname: location.pathname });
+  const activeRouteRef = useRef({ key: location.key, pathname: location.pathname, hash: location.hash });
 
   useEffect(() => {
-    activeRouteRef.current = { key: location.key, pathname: location.pathname };
-  }, [location.key, location.pathname]);
+    activeRouteRef.current = { key: location.key, pathname: location.pathname, hash: location.hash };
+  }, [location.hash, location.key, location.pathname]);
 
   useEffect(() => {
     const onScroll = () => {
-      const { key, pathname } = activeRouteRef.current;
-      if (!isWindowScrolledRoute(pathname)) return;
+      const { key, pathname, hash } = activeRouteRef.current;
+      if (!isWindowScrolledRoute(pathname) || hash) return;
       rememberScrollPosition(key, window.scrollY);
     };
     window.addEventListener("scroll", onScroll, { passive: true });
@@ -68,7 +68,7 @@ export function RouteScrollMemory() {
   }, []);
 
   useEffect(() => {
-    if (!isWindowScrolledRoute(location.pathname)) return;
+    if (!isWindowScrolledRoute(location.pathname) || location.hash) return;
     if (navigationType === "POP") {
       const targetY = savedPositions.get(location.key);
       if (targetY === undefined) return;
@@ -78,7 +78,7 @@ export function RouteScrollMemory() {
       });
       return () => window.cancelAnimationFrame(frame);
     }
-    if (navigationType === "PUSH" && !location.hash) {
+    if (navigationType === "PUSH") {
       safeScrollWindowTo(0);
     }
   }, [location.hash, location.key, location.pathname, navigationType]);

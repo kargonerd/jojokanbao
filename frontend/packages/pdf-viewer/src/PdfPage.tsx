@@ -357,6 +357,59 @@ export function computePdfViewportTile({
   };
 }
 
+function blobToTileUrl(blob: Blob): Promise<string | null> {
+  if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+    return Promise.resolve(URL.createObjectURL(blob));
+  }
+  if (typeof FileReader !== "undefined") {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  }
+  return Promise.resolve(null);
+}
+
+async function encodeTileCanvasToUrl(scratch: HTMLCanvasElement): Promise<string | null> {
+  if (typeof OffscreenCanvas !== "undefined" && scratch.width > 0 && scratch.height > 0) {
+    try {
+      const offscreen = new OffscreenCanvas(scratch.width, scratch.height);
+      const context = offscreen.getContext("2d");
+      if (context && typeof offscreen.convertToBlob === "function") {
+        context.drawImage(scratch, 0, 0);
+        const blob = await offscreen.convertToBlob({ type: "image/png" });
+        return blobToTileUrl(blob);
+      }
+    } catch {
+      // Fall back to HTMLCanvasElement.toBlob on older WebKit builds.
+    }
+  }
+  if (typeof scratch.toBlob === "function") {
+    return new Promise((resolve) => {
+      try {
+        scratch.toBlob((blob) => {
+          if (!blob) {
+            resolve(null);
+            return;
+          }
+          void blobToTileUrl(blob).then(resolve);
+        }, "image/png");
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+  return null;
+}
+
+function revokeTileUrl(url: string | null | undefined): void {
+  if (url && url.startsWith("blob:") && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+    URL.revokeObjectURL(url);
+  }
+}
+
 export const PdfPage = memo(function PdfPage({
   id,
   document,
@@ -380,12 +433,19 @@ export const PdfPage = memo(function PdfPage({
 }: PdfPageProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const tileCanvasRef = useRef<HTMLCanvasElement>(null);
+  const tileBlobUrlRef = useRef<string | null>(null);
   const textLayerRef = useRef<HTMLDivElement>(null);
   const textLayerOverlayRef = useRef<HTMLDivElement>(null);
   const [rendering, setRendering] = useState(true);
   const [canvasReady, setCanvasReady] = useState(false);
   const [renderedBaseScale, setRenderedBaseScale] = useState(0);
+  const [tileOverlay, setTileOverlay] = useState<{
+    src: string;
+    leftPercent: number;
+    topPercent: number;
+    widthPercent: number;
+    heightPercent: number;
+  } | null>(null);
   const [textLayerVersion, setTextLayerVersion] = useState(0);
   const [measuredWidth, setMeasuredWidth] = useState(0);
   const containerWidth = viewerWidth && viewerWidth > 0 ? viewerWidth : measuredWidth;
@@ -424,11 +484,8 @@ export const PdfPage = memo(function PdfPage({
       canvas.width = 0;
       canvas.height = 0;
     }
-    const tileCanvas = tileCanvasRef.current;
-    if (tileCanvas) {
-      tileCanvas.width = 0;
-      tileCanvas.height = 0;
-    }
+    revokeTileUrl(tileBlobUrlRef.current);
+    tileBlobUrlRef.current = null;
     activeTileRef.current = null;
     hasRenderedRef.current = false;
     previewCapturedRef.current = false;
@@ -745,12 +802,9 @@ export const PdfPage = memo(function PdfPage({
 
   useEffect(() => {
     activeTileRef.current = null;
-    const tileCanvas = tileCanvasRef.current;
-    if (tileCanvas) {
-      tileCanvas.width = 0;
-      tileCanvas.height = 0;
-      tileCanvas.style.display = "none";
-    }
+    revokeTileUrl(tileBlobUrlRef.current);
+    tileBlobUrlRef.current = null;
+    setTileOverlay(null);
   }, [document, pageNumber]);
 
   useEffect(() => {
@@ -758,21 +812,18 @@ export const PdfPage = memo(function PdfPage({
       tileRenderTask.current?.cancel();
       tileRenderTask.current = null;
       activeTileRef.current = null;
-      const tileCanvas = tileCanvasRef.current;
-      if (tileCanvas && (tileCanvas.width > 0 || tileCanvas.height > 0 || tileCanvas.style.display !== "none")) {
-        tileCanvas.width = 0;
-        tileCanvas.height = 0;
-        tileCanvas.style.display = "none";
+      if (tileBlobUrlRef.current) {
+        revokeTileUrl(tileBlobUrlRef.current);
+        tileBlobUrlRef.current = null;
       }
+      setTileOverlay((previous) => (previous === null ? previous : null));
     };
 
     const effectiveRenderZoom = renderZoom ?? 1;
     const container = containerRef.current;
-    const tileCanvas = tileCanvasRef.current;
     if (
       !canvasReady
       || !container
-      || !tileCanvas
       || !document
       || !displayMetrics
       || !(containerWidth > 0)
@@ -868,17 +919,26 @@ export const PdfPage = memo(function PdfPage({
         if (disposed || tileRenderTask.current !== task) return;
         tileRenderTask.current = null;
 
-        const targetContext = tileCanvas.getContext("2d");
-        if (!targetContext) return;
-        tileCanvas.width = scratch.width;
-        tileCanvas.height = scratch.height;
-        tileCanvas.style.left = `${spec.leftPercent}%`;
-        tileCanvas.style.top = `${spec.topPercent}%`;
-        tileCanvas.style.width = `${spec.widthPercent}%`;
-        tileCanvas.style.height = `${spec.heightPercent}%`;
-        tileCanvas.style.display = "block";
-        targetContext.drawImage(scratch, 0, 0);
+        const nextUrl = await encodeTileCanvasToUrl(scratch);
         releaseOffscreen();
+        if (!nextUrl) return;
+        if (disposed) {
+          revokeTileUrl(nextUrl);
+          return;
+        }
+
+        const previousUrl = tileBlobUrlRef.current;
+        tileBlobUrlRef.current = nextUrl;
+        setTileOverlay({
+          src: nextUrl,
+          leftPercent: spec.leftPercent,
+          topPercent: spec.topPercent,
+          widthPercent: spec.widthPercent,
+          heightPercent: spec.heightPercent,
+        });
+        if (previousUrl && previousUrl !== nextUrl) {
+          revokeTileUrl(previousUrl);
+        }
 
         activeTileRef.current = {
           scale: spec.scale,
@@ -933,13 +993,21 @@ export const PdfPage = memo(function PdfPage({
   return (
     <div ref={containerRef} id={id} data-pdf-page-content className={`relative h-full overflow-hidden ${className}`}>
       <canvas ref={canvasRef} className="block w-full h-auto" data-pdf-render-zoom={renderZoom ?? 1} />
-      <canvas
-        ref={tileCanvasRef}
-        data-pdf-tile-canvas
-        aria-hidden="true"
-        className="pointer-events-none absolute block"
-        style={{ display: "none" }}
-      />
+      {tileOverlay ? (
+        <img
+          src={tileOverlay.src}
+          alt=""
+          aria-hidden="true"
+          data-pdf-tile-canvas
+          className="pointer-events-none absolute block select-none"
+          style={{
+            left: `${tileOverlay.leftPercent}%`,
+            top: `${tileOverlay.topPercent}%`,
+            width: `${tileOverlay.widthPercent}%`,
+            height: `${tileOverlay.heightPercent}%`,
+          }}
+        />
+      ) : null}
       {enableTextLayer ? (
         <div
           ref={textLayerOverlayRef}

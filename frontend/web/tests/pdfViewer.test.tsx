@@ -143,6 +143,9 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
     drawImage: vi.fn(),
   } as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback) => {
+    callback(new Blob(["tile"], { type: "image/png" }));
+  });
 });
 
 afterEach(() => {
@@ -947,14 +950,17 @@ describe("iOS WebKit canvas limits and viewport tile overlay", () => {
       left: -240, top: -300, right: 960, bottom: 1_385, width: 1_200, height: 1_685, x: -240, y: -300, toJSON: () => ({}),
     });
 
-    scrollContainer.dispatchEvent(new Event("scroll"));
-    await vi.waitFor(() => {
-      const tileCanvas = host.querySelector<HTMLCanvasElement>("[data-pdf-tile-canvas]");
-      expect(tileCanvas?.style.display).toBe("block");
-      expect(tileCanvas?.width).toBeGreaterThan(0);
+    await act(async () => {
+      scrollContainer.dispatchEvent(new Event("scroll"));
+      await new Promise((resolve) => window.setTimeout(resolve, 180));
     });
+    const tileOverlay = host.querySelector<HTMLImageElement>("[data-pdf-tile-canvas]");
+    expect(tileOverlay).not.toBeNull();
+    expect(tileOverlay?.getAttribute("src")).toBeTruthy();
 
-    const baseCanvas = host.querySelector<HTMLCanvasElement>("[data-pdf-page-content] > canvas:first-of-type")!;
+    // Keep strictly a single <canvas> element inside each PDF page container.
+    expect(host.querySelectorAll("#page-1 canvas")).toHaveLength(1);
+    const baseCanvas = host.querySelector<HTMLCanvasElement>("#page-1 canvas")!;
     expect(baseCanvas.height).toBeLessThanOrEqual(WEBKIT_MAX_PDF_CANVAS_DIMENSION);
     expect(viewportCalls.some((call) => (call.offsetX ?? 0) < 0 && (call.offsetY ?? 0) < 0)).toBe(true);
 
@@ -973,9 +979,7 @@ describe("iOS WebKit canvas limits and viewport tile overlay", () => {
       await new Promise((resolve) => window.setTimeout(resolve, 220));
     });
 
-    const tileCanvas = host.querySelector<HTMLCanvasElement>("[data-pdf-tile-canvas]")!;
-    expect(tileCanvas.style.display).toBe("none");
-    expect(tileCanvas.width).toBe(0);
+    expect(host.querySelector("[data-pdf-tile-canvas]")).toBeNull();
 
     await act(async () => root.unmount());
     scrollContainer.remove();

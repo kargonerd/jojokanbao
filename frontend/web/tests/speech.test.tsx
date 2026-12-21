@@ -666,7 +666,10 @@ describe("reader speech", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "打开听本章播放器" }));
-    await waitFor(() => expect(AudioMock.instances[0]?.play).toHaveBeenCalled());
+    await waitFor(() => {
+      expect(AudioMock.instances[0]?.play).toHaveBeenCalled();
+      expect(setPositionState).toHaveBeenCalled();
+    });
 
     expect(mediaSessionMock.playbackState).toBe("playing");
     expect(mediaSessionMock.metadata).toMatchObject({
@@ -676,7 +679,6 @@ describe("reader speech", () => {
     expect((mediaSessionMock.metadata as MediaMetadataMock).artwork[0]?.src).toContain("/cover.png");
     expect(handlers.get("previoustrack")).toBeNull();
     expect(typeof handlers.get("nexttrack")).toBe("function");
-    expect(setPositionState).toHaveBeenCalled();
 
     act(() => {
       handlers.get("pause")?.({ action: "pause" });
