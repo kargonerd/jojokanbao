@@ -533,16 +533,22 @@ test("mobile PDF slots omit text layers, keep their page ratio, and evict distan
 
   await page.getByRole("button", { name: "设置" }).click();
   const qualitySlider = page.getByRole("slider", { name: "清晰度" });
-  await expect(qualitySlider).toHaveValue("2");
+  await expect(qualitySlider).toHaveValue("3");
   await expect(qualitySlider).toHaveAttribute("max", "3");
+  await expect(page.getByText("超清", { exact: true })).toBeVisible();
   const defaultQualityWidth = await page.locator("#page-6 canvas").evaluate((canvas) => (canvas as HTMLCanvasElement).width);
   await qualitySlider.fill("1");
   await expect(page.getByText("标准", { exact: true })).toBeVisible();
   await expect.poll(() => page.locator("#page-6 canvas").evaluate((canvas) => (canvas as HTMLCanvasElement).width)).toBeLessThan(defaultQualityWidth);
   const lowQualityWidth = await page.locator("#page-6 canvas").evaluate((canvas) => (canvas as HTMLCanvasElement).width);
-  await qualitySlider.fill("3");
-  await expect.poll(() => page.locator("#page-6 canvas").evaluate((canvas) => (canvas as HTMLCanvasElement).width)).toBeGreaterThan(defaultQualityWidth);
+  await qualitySlider.fill("2");
+  await expect(page.getByText("高清", { exact: true })).toBeVisible();
   await expect.poll(() => page.locator("#page-6 canvas").evaluate((canvas) => (canvas as HTMLCanvasElement).width)).toBeGreaterThan(lowQualityWidth);
+  await expect.poll(() => page.locator("#page-6 canvas").evaluate((canvas) => (canvas as HTMLCanvasElement).width)).toBeLessThan(defaultQualityWidth);
+  const mediumQualityWidth = await page.locator("#page-6 canvas").evaluate((canvas) => (canvas as HTMLCanvasElement).width);
+  await qualitySlider.fill("3");
+  await expect.poll(() => page.locator("#page-6 canvas").evaluate((canvas) => (canvas as HTMLCanvasElement).width)).toBeGreaterThan(mediumQualityWidth);
+  await expect.poll(() => page.locator("#page-6 canvas").evaluate((canvas) => (canvas as HTMLCanvasElement).width)).toBe(defaultQualityWidth);
   const highQualityPixels = await page.locator("#page-6 canvas").evaluate((canvas) => {
     const element = canvas as HTMLCanvasElement;
     return element.width * element.height;

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select extensions.plan(18);
+select extensions.plan(17);
 set local session_replication_role = replica;
 insert into auth.users(id, email) values
  ('00000000-0000-4000-9000-000000008001', 'history-a@example.invalid'),
