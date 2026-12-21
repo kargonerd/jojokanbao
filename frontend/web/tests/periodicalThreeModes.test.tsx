@@ -938,4 +938,29 @@ describe("decoupled three-mode readers and dynamic periodical routing", () => {
       window.matchMedia = originalMatchMedia;
     }
   });
+
+  it("stacks dual-mode newspaper toolbar cleanly on mobile without shrinking the date picker", async () => {
+    pdfMocks.usePdfDocument.mockReturnValue({
+      document: { numPages: 6 },
+      loading: false,
+      error: null,
+      numPages: 6,
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/archive/dualpaper/19550501"]}>
+        <Routes>
+          <Route path="/archive/:publication/:id" element={<PeriodicalReaderPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const modeGroup = await screen.findByRole("group", { name: "阅读模式" });
+    const dateButton = screen.getByRole("button", { name: "1955年05月01日" });
+    const toolbar = document.querySelector<HTMLElement>("[data-reader-toolbar]");
+    expect(toolbar?.className).toContain("flex-wrap");
+    expect(dateButton.className).toContain("min-w-[116px]");
+    expect(modeGroup.parentElement?.className).toContain("w-full");
+    expect(modeGroup.parentElement?.className).toContain("justify-between");
+  });
 });

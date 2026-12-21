@@ -307,7 +307,7 @@ describe("PdfViewer demand loading", () => {
     await view.unmount();
   });
 
-  it("keeps at most three nearby rendered pages and disables text layers on mobile", async () => {
+  it("keeps at most three nearby rendered pages and mounts only the active page text layer on mobile", async () => {
     vi.stubGlobal("matchMedia", vi.fn(() => ({
       matches: true,
       media: "(max-width: 767px)",
@@ -334,7 +334,10 @@ describe("PdfViewer demand loading", () => {
     const loadedPages = [...view.host.querySelectorAll("[data-page-state='loaded']")]
       .map((element) => element.getAttribute("data-page"));
     expect(loadedPages).toEqual(["1", "2", "3"]);
-    expect(view.host.querySelectorAll("[data-pdf-text-layer]")).toHaveLength(0);
+    expect(view.host.querySelectorAll("[data-pdf-text-layer]")).toHaveLength(1);
+    expect(view.host.querySelector("#page-1 [data-pdf-text-layer]")).not.toBeNull();
+    expect(view.host.querySelector("#page-2 [data-pdf-text-layer]")).toBeNull();
+    expect(view.host.querySelector("#page-3 [data-pdf-text-layer]")).toBeNull();
 
     await view.unmount();
   });

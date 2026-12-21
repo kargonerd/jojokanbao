@@ -1011,7 +1011,7 @@ export const PdfPage = memo(function PdfPage({
       {enableTextLayer ? (
         <div
           ref={textLayerOverlayRef}
-          className="absolute left-0 top-0 origin-top-left will-change-transform"
+          className="absolute left-0 top-0 z-[2] origin-top-left will-change-transform"
           style={{
             width: `${100 / Math.max(layoutZoom, 1)}%`,
             height: `${100 / Math.max(layoutZoom, 1)}%`,

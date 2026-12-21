@@ -468,7 +468,7 @@ test("reader controls close consistently and keep the app navigation", async ({ 
   await expect(page.getByRole("button", { name: "杂志" })).toHaveCount(0);
 });
 
-test("mobile PDF slots omit text layers, keep their page ratio, and evict distant canvases", async ({ page }) => {
+test("mobile PDF slots mount only the active page text layer, keep their page ratio, and evict distant canvases", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => {
     Object.defineProperty(Navigator.prototype, "maxTouchPoints", { configurable: true, get: () => 5 });
@@ -501,9 +501,14 @@ test("mobile PDF slots omit text layers, keep their page ratio, and evict distan
   const firstCanvas = page.locator("#page-1 canvas");
   await expect(firstCanvas).toBeVisible({ timeout: 20_000 });
   await expect(page.locator("#page-2 canvas")).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator("[data-pdf-text-layer]")).toHaveCount(0);
+  await expect(page.locator("#page-1 [data-pdf-text-layer]")).toHaveCount(1);
+  await expect(page.locator("#page-2 [data-pdf-text-layer]")).toHaveCount(0);
+  await expect(page.locator("[data-pdf-text-layer]")).toHaveCount(1);
   await expect(page.locator("[data-reader-page-status]")).toHaveText(`1 / ${PAGE_COUNT}`);
-  await expect(page.getByRole("button", { name: "1976年10月09日" })).toHaveCSS("white-space", "nowrap");
+  const dateTrigger = page.getByRole("button", { name: "1976年10月09日" });
+  await expect(dateTrigger).toHaveCSS("white-space", "nowrap");
+  const dateBox = await dateTrigger.boundingBox();
+  expect(dateBox?.width ?? 0).toBeGreaterThanOrEqual(116);
   await expect(page.getByRole("button", { name: "复制阅读链接" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   expect(await page.locator("[data-pdf-page] canvas").count()).toBeLessThanOrEqual(3);
@@ -566,7 +571,8 @@ test("mobile PDF slots omit text layers, keep their page ratio, and evict distan
   expect(await page.locator("[data-pdf-zoom-content]").evaluate((element) => (
     getComputedStyle(element).userSelect
   ))).not.toBe("none");
-  await expect(page.locator("[data-pdf-text-layer]")).toHaveCount(0);
+  await expect(page.locator("#page-6 [data-pdf-text-layer]")).toHaveCount(1);
+  await expect(page.locator("[data-pdf-text-layer]")).toHaveCount(1);
   await expect(page.locator("[data-pdf-viewer]")).toHaveAttribute("data-render-zoom", "3");
   const upgradedCanvas = page.locator("[data-pdf-page][data-page-state='loaded'] canvas[data-pdf-render-zoom='3']").first();
   await expect(upgradedCanvas).toBeVisible();

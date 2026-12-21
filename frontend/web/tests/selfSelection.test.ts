@@ -708,4 +708,24 @@ describe("selfSelection", () => {
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
     }
   });
+
+  it("renders translucent alpha highlight bands without mix-blend-mode so WebKit never occludes glyphs", () => {
+    patchRangeRects([domRect(10, 20, 50, 24)]);
+    controller = createSelfSelection(content, scroller, {});
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, 5);
+    controller.setRange(range);
+
+    const hlLayer = content.querySelector("[data-self-selection-v]") as HTMLElement;
+    const lightBand = hlLayer.firstElementChild as HTMLElement;
+    expect(hlLayer.style.mixBlendMode).toBe("");
+    expect(lightBand.style.background).toBe("rgba(139, 26, 26, 0.2)");
+
+    scroller.classList.add("book-reader-dark");
+    controller.setRange(range);
+    const darkBand = hlLayer.firstElementChild as HTMLElement;
+    expect(hlLayer.style.mixBlendMode).toBe("");
+    expect(darkBand.style.background).toBe("rgba(212, 102, 102, 0.3)");
+  });
 });

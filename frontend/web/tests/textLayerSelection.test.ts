@@ -84,4 +84,38 @@ describe("PDF text layer selection", () => {
     cleanupFirst();
     cleanupSecond();
   });
+
+  it("keeps touch selections intact on pointerup and resets when the selection collapses", () => {
+    const textLayer = window.document.createElement("div");
+    textLayer.className = "textLayer";
+    const span = window.document.createElement("span");
+    span.textContent = "报刊长按选字";
+    const other = window.document.createElement("span");
+    other.textContent = "后续段落";
+    const endOfContent = window.document.createElement("div");
+    endOfContent.className = "endOfContent";
+    textLayer.append(span, other, endOfContent);
+    window.document.body.append(textLayer);
+
+    const cleanup = bindPdfTextLayerSelection(textLayer, endOfContent);
+    const range = window.document.createRange();
+    range.selectNodeContents(span);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    window.document.dispatchEvent(new Event("selectionchange"));
+
+    const touchUp = new Event("pointerup", { bubbles: true });
+    Object.defineProperty(touchUp, "pointerType", { value: "touch" });
+    window.document.dispatchEvent(touchUp);
+    expect(textLayer.classList.contains("selecting")).toBe(true);
+    expect(endOfContent.previousSibling).toBe(span);
+
+    selection.collapse(span, 0);
+    window.document.dispatchEvent(new Event("selectionchange"));
+    expect(textLayer.classList.contains("selecting")).toBe(false);
+    expect(textLayer.lastElementChild).toBe(endOfContent);
+
+    cleanup();
+  });
 });

@@ -185,7 +185,7 @@ export function PdfViewer({
     ));
   }, [constrainedResidency, maxResidentPages]);
   const [activeTextLayerPage, setActiveTextLayerPage] = useState<number | null>(normalizedInitialPage);
-  const textLayerEnabled = enableTextLayer && !touchInput;
+  const textLayerEnabled = enableTextLayer;
   const lastSearchFocusRef = useRef("");
   const pendingSearchPageRef = useRef<number | null>(null);
   const searchKey = searchTarget ? JSON.stringify([searchTarget.page, searchTarget.query, searchTarget.quote, searchTarget.activeIndex, searchTarget.focusToken, searchTarget.outline]) : "";
@@ -632,7 +632,8 @@ export function PdfViewer({
       return;
     }
     if (!drag.moved) {
-      if (Math.abs(deltaX) <= 4 && Math.abs(deltaY) <= 4) return;
+      const dragSlop = event.pointerType === "touch" ? 10 : 4;
+      if (Math.abs(deltaX) <= dragSlop && Math.abs(deltaY) <= dragSlop) return;
       drag.moved = true;
       capturePointer(event.currentTarget, event.pointerId);
     }

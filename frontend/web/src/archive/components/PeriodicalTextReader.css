@@ -1,3 +1,8 @@
+.periodical-text-body {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 .periodical-text-body p {
   margin: 1.05em 0;
   text-align: justify;
