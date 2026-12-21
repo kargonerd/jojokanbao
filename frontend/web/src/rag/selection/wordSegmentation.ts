@@ -260,6 +260,12 @@ export function blockCaretsAtPoint(
 ): { start: CaretPoint; end: CaretPoint } | null {
   const caret = caretAtPoint(doc, content, { x, y }, { strict: true });
   if (!caret) return null;
+  if (caret.node.parentElement?.closest(".textLayer")) {
+    return {
+      start: { node: caret.node, offset: 0 },
+      end: { node: caret.node, offset: caret.node.data.length },
+    };
+  }
   const run = collectInlineBlockRun(doc, content, caret);
   const first = run.slices[0];
   const last = run.slices[run.slices.length - 1];

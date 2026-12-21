@@ -29,8 +29,6 @@
   -webkit-text-size-adjust: none;
   text-size-adjust: none;
   forced-color-adjust: none;
-  -webkit-user-select: text;
-  user-select: text;
 }
 
 .textLayer :is(span, br) {
@@ -39,8 +37,6 @@
   white-space: pre;
   cursor: text;
   transform-origin: 0 0;
-  -webkit-user-select: text;
-  user-select: text;
 }
 
 .textLayer > :not(.markedContent),

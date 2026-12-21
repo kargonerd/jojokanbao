@@ -17,16 +17,18 @@ interface FragmentBox {
   height: number;
 }
 
-function isCompatibleLineBand(band: BandBuilder, rect: FragmentBox): boolean {
+function isCompatibleLineBand(band: BandBuilder, rect: FragmentBox, inPdfTextLayer = false): boolean {
   const overlapTop = Math.max(band.top, rect.top);
   const overlapBottom = Math.min(band.bottom, rect.bottom);
   const overlap = overlapBottom - overlapTop;
   const minHeight = Math.min(band.bottom - band.top, rect.height);
   if (minHeight <= 0 || overlap < minHeight * 0.45) return false;
 
-  // Keep distinct CSS columns separated across the column gap (48-80px).
+  // Keep distinct CSS / newspaper PDF columns separated across column gutters.
   const horizontalGap = Math.max(0, rect.left - band.right, band.left - rect.right);
-  const maxInlineGap = Math.max(24, Math.max(band.dominantHeight, rect.height) * 1.6);
+  const maxInlineGap = inPdfTextLayer
+    ? Math.max(band.dominantHeight, rect.height) * 0.85
+    : Math.max(24, Math.max(band.dominantHeight, rect.height) * 1.6);
   return horizontalGap <= maxInlineGap;
 }
 
@@ -91,6 +93,7 @@ export function measureSelectionGeometry(doc: Document, content: HTMLElement, ra
   for (const slice of slices) {
     sliceRange.setStart(slice.node, slice.start);
     sliceRange.setEnd(slice.node, slice.end);
+    const inPdfTextLayer = Boolean(slice.node.parentElement?.closest(".textLayer"));
     const fragmentBands = trimTrailingSliceSpace(doc, slice, Array.from(sliceRange.getClientRects()));
 
     for (const rect of fragmentBands) {
@@ -101,7 +104,7 @@ export function measureSelectionGeometry(doc: Document, content: HTMLElement, ra
       let target: BandBuilder | undefined;
       for (let i = rawBands.length - 1; i >= Math.max(0, rawBands.length - 12); i--) {
         const candidate = rawBands[i]!;
-        if (isCompatibleLineBand(candidate, { left: rect.left, top: rect.top, right, bottom, height: rect.height })) {
+        if (isCompatibleLineBand(candidate, { left: rect.left, top: rect.top, right, bottom, height: rect.height }, inPdfTextLayer)) {
           target = candidate;
           break;
         }

@@ -21,6 +21,8 @@ import { buildNewspaperDateShortcuts } from "../../library/libraryApi";
 import { recentIssuePage, useRecentReadingStore } from "../../library/recentReadingStore";
 import { ReadingLoadingState } from "../../reading/ReadingLoadingState";
 import { ReadingModeSwitcher } from "../../reading/ReadingModeSwitcher";
+import { ReaderSelfSelection } from "../../reading/ReaderSelfSelection";
+import { useIsMobileHeaderViewport, useMobileHeaderModeStore } from "../../reading/mobileHeaderModeStore";
 import { useArchivePdf } from "../useArchivePdf";
 import { useArchiveIssueOptions, type ArchiveIssueGroup } from "../useArchiveIssueOptions";
 import { useArchiveTextIssue } from "../useArchiveTextIssue";
@@ -357,6 +359,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
   const [shareCopied, setShareCopied] = useState(false);
   const rememberRecentReading = useRecentReadingStore((state) => state.remember);
   const containerRef = useRef<HTMLDivElement>(null);
+  const pdfSelectionHostRef = useRef<HTMLDivElement>(null);
   const settingsRef = useRef<HTMLDivElement>(null);
   const seqDropdownRef = useRef<HTMLDivElement>(null);
   const seqDropdownPanelRef = useRef<HTMLDivElement>(null);
@@ -505,6 +508,26 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
     else nextParams.set("mode", nextMode);
     setSearchParams(nextParams, { replace: true });
   };
+  const switchReadingModeRef = useRef(switchReadingMode);
+  switchReadingModeRef.current = switchReadingMode;
+  const stableSwitchReadingMode = useCallback((nextMode: JojoItemReadingMode) => {
+    switchReadingModeRef.current(nextMode);
+  }, []);
+  const isMobileHeader = useIsMobileHeaderViewport();
+  const headerCount = useMobileHeaderModeStore((state) => state.headerCount);
+  const setMobileHeaderModes = useMobileHeaderModeStore((state) => state.setModeSwitcher);
+  const clearMobileHeaderModes = useMobileHeaderModeStore((state) => state.clearModeSwitcher);
+  const liftedToMobileHeader = headerCount > 0 && isMobileHeader && availableModes.length > 1;
+
+  useEffect(() => {
+    if (!routeError && availableModes.length > 1) {
+      setMobileHeaderModes(availableModes, activeMode, stableSwitchReadingMode);
+    } else {
+      clearMobileHeaderModes();
+    }
+  }, [activeMode, availableModes, clearMobileHeaderModes, routeError, setMobileHeaderModes, stableSwitchReadingMode]);
+
+  useEffect(() => () => clearMobileHeaderModes(), [clearMobileHeaderModes]);
 
   useEffect(() => {
     setSelectedArticleId(requestedArticleId);
@@ -1161,7 +1184,8 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
     </div>
   ) : null;
 
-  const stackMobileToolbar = availableModes.length > 1 || pickerKind === "year-seq";
+  const showInlineModeSwitcher = availableModes.length > 1 && !liftedToMobileHeader;
+  const stackMobileToolbar = pickerKind === "year-seq";
 
   return (
     <div
@@ -1357,21 +1381,21 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
             </span>
           )}
         </div>
-        {availableModes.length > 1 || (activeMode === "pdf" && toolbarActions) || (activeMode === "text" && Boolean(routeId)) ? (
+        {showInlineModeSwitcher || (activeMode === "pdf" && toolbarActions) || (activeMode === "text" && Boolean(routeId)) ? (
           <div
-            className={`flex shrink-0 flex-wrap items-center gap-1.5 sm:ml-auto sm:w-auto sm:flex-nowrap sm:justify-end sm:gap-2 ${
-              availableModes.length > 1
-                ? "w-full justify-between"
-                : stackMobileToolbar
-                  ? "w-full justify-end"
-                  : "ml-auto justify-end"
+            className={`flex shrink-0 flex-wrap items-center gap-2 sm:ml-auto sm:w-auto sm:flex-nowrap sm:justify-end sm:gap-3 ${
+              stackMobileToolbar
+                ? (showInlineModeSwitcher ? "w-full justify-between" : "w-full justify-end")
+                : "ml-auto justify-end"
             }`}
           >
-            <ReadingModeSwitcher
-              modes={availableModes}
-              activeMode={activeMode}
-              onChange={switchReadingMode}
-            />
+            {showInlineModeSwitcher ? (
+              <ReadingModeSwitcher
+                modes={availableModes}
+                activeMode={activeMode}
+                onChange={switchReadingMode}
+              />
+            ) : null}
             {activeMode === "pdf" ? toolbarActions : null}
             {activeMode === "text" && routeId ? (
               <>
@@ -1448,24 +1472,43 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
             : <EmptyState title="没有当天文档或数据缺失" description={error} />
         )}
         {!routeError && activeMode === "pdf" && pdfDoc && (
-          <PdfViewer
-            document={pdfDoc}
-            quality={config?.resolutionControl ? resolutionRate : undefined}
-            zoomEnabled={zoomEnabled}
-            zoom={zoom}
-            onZoomChange={setZoom}
-            onZoomEnabledChange={setZoomEnabled}
-            initialPage={initialPage}
-            scrollContainerRef={containerRef}
-            onPageChange={handleVisiblePageChange}
-            onPageRendered={handleInitialPageRendered}
-            onPageError={handleInitialPageError}
-            enableTextLayer={config.enableTextLayer ?? true}
-            suppressPageLoading={showInitialLoading}
-            searchTarget={searchActive && outlineSearchReady ? { page: searchPage, query: "", quote: searchText, ...(outlinePosition ? { outline: outlinePosition } : {}) } : undefined}
-            highlightTarget={!searchActive ? outlineHighlight ?? undefined : undefined}
-            onSearchResult={setSearchResult}
-          />
+          <div ref={pdfSelectionHostRef}>
+            <PdfViewer
+              document={pdfDoc}
+              quality={config?.resolutionControl ? resolutionRate : undefined}
+              zoomEnabled={zoomEnabled}
+              zoom={zoom}
+              onZoomChange={setZoom}
+              onZoomEnabledChange={setZoomEnabled}
+              initialPage={initialPage}
+              scrollContainerRef={containerRef}
+              onPageChange={handleVisiblePageChange}
+              onPageRendered={handleInitialPageRendered}
+              onPageError={handleInitialPageError}
+              enableTextLayer={config.enableTextLayer ?? true}
+              suppressPageLoading={showInitialLoading}
+              searchTarget={searchActive && outlineSearchReady ? { page: searchPage, query: "", quote: searchText, ...(outlinePosition ? { outline: outlinePosition } : {}) } : undefined}
+              highlightTarget={!searchActive ? outlineHighlight ?? undefined : undefined}
+              onSearchResult={setSearchResult}
+            />
+            {(config.enableTextLayer ?? true) ? (
+              <ReaderSelfSelection
+                hostRef={pdfSelectionHostRef}
+                contentSelector="[data-pdf-zoom-content]"
+                scrollerRef={containerRef}
+                resetKey={`${name}:${routeId}:${activeMode}:${Boolean(pdfDoc)}`}
+                overlayZIndex={4}
+                allowDesktopContextMenu
+                correction={{
+                  contentType: "periodical",
+                  contentId: `${name}:${routeId}`,
+                  contentTitle: `${config.label} ${formatArchiveIssueLabel(routeId, currentGroupItem)}`.trim(),
+                  section: `第 ${currentPage} 页`,
+                  screen: "archive_pdf",
+                }}
+              />
+            ) : null}
+          </div>
         )}
         {!routeError && activeMode === "text" && (
           <PeriodicalTextReader

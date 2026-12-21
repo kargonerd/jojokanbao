@@ -20,7 +20,7 @@ export function bindPageImageContextMenu(
     const isContextClick = event.button === 2 || (event.button === 0 && event.ctrlKey);
     if (!isContextClick) return;
     const selection = document.getSelection();
-    if (selection && !selection.isCollapsed) return;
+    if ((selection && !selection.isCollapsed) || pageContainer.closest("[data-self-selection-active='true']")) return;
 
     // Hit testing for contextmenu happens after pointerdown. Hide only the
     // text overlay from hit testing so the browser exposes its canvas actions.

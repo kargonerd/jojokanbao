@@ -1192,7 +1192,9 @@ a.jojo-citation:hover {
   .app-beta-channel small { display: none; }
   .app-header > nav { display: none; }
   .app-mobile-title {
-    display: block;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     min-width: 0;
     overflow: visible;
     font-family: var(--font-serif);

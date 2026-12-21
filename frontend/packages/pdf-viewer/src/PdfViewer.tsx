@@ -529,11 +529,13 @@ export function PdfViewer({
     if ((event.target as Element).closest("button")) return;
     const scrollContainer = scrollContainerRef?.current;
     if (!scrollContainer) return;
+    if (zoomContentRef.current?.dataset.selfSelectionManipulating === "true") return;
+    const selfSelectionActive = zoomContentRef.current?.dataset.selfSelectionActive === "true";
     // A desktop click that would disturb an existing text selection (clear it
     // or collapse it) is a selection gesture, not a request to zoom.
     const selectingText = event.pointerType === "mouse"
       && Boolean((event.target as Element).closest("[data-pdf-text-layer] span"));
-    const hadSelection = event.pointerType === "mouse" && hasActiveTextSelection();
+    const hadSelection = event.pointerType === "mouse" && (hasActiveTextSelection() || selfSelectionActive);
 
     if (event.pointerType === "touch") {
       const activePointers = activeTouchPointersRef.current;
@@ -572,7 +574,7 @@ export function PdfViewer({
       return;
     }
 
-    if (event.pointerType !== "touch" && !selectingText) {
+    if (event.pointerType !== "touch" && !selectingText && !selfSelectionActive) {
       event.preventDefault();
       capturePointer(event.currentTarget, event.pointerId);
     }
@@ -623,6 +625,10 @@ export function PdfViewer({
     const drag = dragRef.current;
     const scrollContainer = scrollContainerRef?.current;
     if (!drag || drag.pointerId !== event.pointerId || !scrollContainer) return;
+    if (zoomContentRef.current?.dataset.selfSelectionManipulating === "true") {
+      dragRef.current = null;
+      return;
+    }
     if (event.pointerType === "touch" && window.getSelection()?.isCollapsed === false) return;
 
     const deltaX = event.clientX - drag.startX;
@@ -738,7 +744,7 @@ export function PdfViewer({
       <div
         ref={zoomContentRef}
         data-pdf-zoom-content
-        className={zoomEnabled ? "cursor-grab active:cursor-grabbing" : ""}
+        className={`relative ${zoomEnabled ? "cursor-grab active:cursor-grabbing" : ""}`}
         style={{
           width: `${effectiveZoom * 100}%`,
           touchAction: zoomEnabled ? "none" : "pan-y",

@@ -6,6 +6,7 @@ import { EmptyState, Select, Toolbar } from "@jojo/ui";
 import type { LoadedItem } from "../content";
 import { useRecentReadingStore } from "../../library/recentReadingStore";
 import { ReadingLoadingState } from "../../reading/ReadingLoadingState";
+import { ReaderSelfSelection } from "../../reading/ReaderSelfSelection";
 import { resolveDesktopArchivePdfSource } from "../../hostBridge";
 
 const DEFAULT_ZOOM = 1.5;
@@ -36,6 +37,7 @@ export function PdfBookReader({
   const location = useLocation();
   const navigate = useNavigate();
   const containerRef = useRef<HTMLDivElement>(null);
+  const pdfSelectionHostRef = useRef<HTMLDivElement>(null);
   const rememberRecentReading = useRecentReadingStore((state) => state.remember);
   const pdfSource = useMemo(
     () => resolveArchivePdfSource(loaded.client, loaded.manifestObject, loaded.manifest),
@@ -142,17 +144,34 @@ export function PdfBookReader({
         {loading && <ReadingLoadingState kind="book" status="正在加载书籍 PDF" fullscreen />}
         {resolvedError && <EmptyState title="无法加载书籍 PDF" description={resolvedError} />}
         {pdfDoc && (
-          <PdfViewer
-            document={pdfDoc}
-            initialPage={initialPage}
-            zoomEnabled={zoomEnabled}
-            zoom={zoom}
-            onZoomChange={setZoom}
-            onZoomEnabledChange={setZoomEnabled}
-            scrollContainerRef={containerRef}
-            onPageChange={handlePageChange}
-            enableTextLayer
-          />
+          <div ref={pdfSelectionHostRef}>
+            <PdfViewer
+              document={pdfDoc}
+              initialPage={initialPage}
+              zoomEnabled={zoomEnabled}
+              zoom={zoom}
+              onZoomChange={setZoom}
+              onZoomEnabledChange={setZoomEnabled}
+              scrollContainerRef={containerRef}
+              onPageChange={handlePageChange}
+              enableTextLayer
+            />
+            <ReaderSelfSelection
+              hostRef={pdfSelectionHostRef}
+              contentSelector="[data-pdf-zoom-content]"
+              scrollerRef={containerRef}
+              resetKey={`${datasetId}:${itemKey}:${Boolean(pdfDoc)}`}
+              overlayZIndex={4}
+              allowDesktopContextMenu
+              correction={{
+                contentType: "book",
+                contentId: `${datasetId}:${itemKey}`,
+                contentTitle: loaded.manifest.title,
+                section: `第 ${currentPage} 页`,
+                screen: "book_pdf",
+              }}
+            />
+          </div>
         )}
       </div>
     </div>

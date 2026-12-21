@@ -656,7 +656,7 @@ describe("decoupled three-mode readers and dynamic periodical routing", () => {
 
     expect(await screen.findByText("一九四八年元旦社论正文。")).toBeTruthy();
     expect(screen.queryByText("没有当天文档或数据缺失")).toBeNull();
-    expect(screen.queryByRole("button", { name: "版面 PDF" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "原版" })).toBeNull();
     expect(document.title).toContain("晋察冀日报");
 
     const articleList = screen.getByRole("list", { name: "文章列表" });
@@ -677,13 +677,13 @@ describe("decoupled three-mode readers and dynamic periodical routing", () => {
     );
 
     expect(await screen.findByTestId("mock-pdf-viewer")).toBeTruthy();
-    const textBtn = await screen.findByRole("button", { name: "文本阅读" });
+    const textBtn = await screen.findByRole("button", { name: "文本" });
     fireEvent.click(textBtn);
 
     expect(await screen.findByText("双轨正文与版面并存。")).toBeTruthy();
     expect(screen.queryByTestId("mock-pdf-viewer")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "版面 PDF" }));
+    fireEvent.click(screen.getByRole("button", { name: "原版" }));
     expect(await screen.findByTestId("mock-pdf-viewer")).toBeTruthy();
   });
 
@@ -699,7 +699,7 @@ describe("decoupled three-mode readers and dynamic periodical routing", () => {
     );
 
     expect(await screen.findByTestId("mock-pdf-viewer")).toBeTruthy();
-    fireEvent.click(await screen.findByRole("button", { name: "文本阅读" }));
+    fireEvent.click(await screen.findByRole("button", { name: "文本" }));
 
     expect(await screen.findByText("双轨正文与版面并存。")).toBeTruthy();
     expect(screen.queryByText("读取已取消")).toBeNull();
@@ -772,16 +772,16 @@ describe("decoupled three-mode readers and dynamic periodical routing", () => {
     expect(embedded.getAttribute("data-embedded")).toBe("true");
     expect(await screen.findByText("三模期刊电子书章节正文。")).toBeTruthy();
     expect(screen.getByRole("button", { name: "电子书" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByRole("button", { name: "版面 PDF" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "文本阅读" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "原版" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "文本" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "版面 PDF" }));
+    fireEvent.click(screen.getByRole("button", { name: "原版" }));
     expect(await screen.findByTestId("mock-pdf-viewer")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "版面 PDF" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "原版" }).getAttribute("aria-pressed")).toBe("true");
 
-    fireEvent.click(screen.getByRole("button", { name: "文本阅读" }));
+    fireEvent.click(screen.getByRole("button", { name: "文本" }));
     expect(await screen.findByText("三模期刊纯文本篇目正文。")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "文本阅读" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "文本" }).getAttribute("aria-pressed")).toBe("true");
 
     fireEvent.click(screen.getByRole("button", { name: "电子书" }));
     expect(await screen.findByTestId("mock-periodical-ebook-reader")).toBeTruthy();
@@ -939,7 +939,19 @@ describe("decoupled three-mode readers and dynamic periodical routing", () => {
     }
   });
 
-  it("stacks dual-mode newspaper toolbar cleanly on mobile without shrinking the date picker", async () => {
+  it("lifts the cinnabar underline mode switcher into AppHeader on mobile and attaches self-selection to periodical text", async () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === "(max-width: 720px)" || query === "(max-width: 767px)",
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
     pdfMocks.usePdfDocument.mockReturnValue({
       document: { numPages: 6 },
       loading: false,
@@ -947,20 +959,29 @@ describe("decoupled three-mode readers and dynamic periodical routing", () => {
       numPages: 6,
     });
 
-    render(
-      <MemoryRouter initialEntries={["/archive/dualpaper/19550501"]}>
-        <Routes>
-          <Route path="/archive/:publication/:id" element={<PeriodicalReaderPage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
+    try {
+      render(
+        <MemoryRouter initialEntries={["/archive/dualpaper/19550501"]}>
+          <AppRoutes />
+        </MemoryRouter>,
+      );
 
-    const modeGroup = await screen.findByRole("group", { name: "阅读模式" });
-    const dateButton = screen.getByRole("button", { name: "1955年05月01日" });
-    const toolbar = document.querySelector<HTMLElement>("[data-reader-toolbar]");
-    expect(toolbar?.className).toContain("flex-wrap");
-    expect(dateButton.className).toContain("min-w-[116px]");
-    expect(modeGroup.parentElement?.className).toContain("w-full");
-    expect(modeGroup.parentElement?.className).toContain("justify-between");
+      const modeGroup = await screen.findByRole("group", { name: "阅读模式" });
+      const mobileHeaderTitle = document.querySelector<HTMLElement>(".app-header .app-mobile-title");
+      const toolbar = document.querySelector<HTMLElement>("[data-reader-toolbar]");
+      expect(mobileHeaderTitle?.contains(modeGroup)).toBe(true);
+      expect(toolbar?.contains(modeGroup)).toBe(false);
+
+      const dateButton = screen.getByRole("button", { name: "1955年05月01日" });
+      expect(dateButton.className).toContain("min-w-[116px]");
+
+      fireEvent.click(within(modeGroup).getByRole("button", { name: "文本" }));
+      expect(await screen.findByText("双轨正文与版面并存。")).toBeTruthy();
+      const articleSurface = document.querySelector<HTMLElement>("[data-periodical-article-content]");
+      expect(articleSurface?.querySelector("[data-self-selection-layer]")).not.toBeNull();
+      expect(articleSurface?.style.userSelect).toBe("none");
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
   });
 });

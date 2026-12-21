@@ -133,9 +133,11 @@ export function bindPdfTextLayerSelection(
   textLayer.addEventListener("copy", (event) => {
     const clipboardEvent = event as ClipboardEvent;
     const selection = document.getSelection();
+    const rawText = selection?.toString()
+      || (selection && selection.rangeCount > 0 ? selection.getRangeAt(0).toString() : "");
     clipboardEvent.clipboardData?.setData(
       "text/plain",
-      normalizeUnicode((selection?.toString() ?? "").replaceAll("\0", "")),
+      normalizeUnicode(rawText.replaceAll("\0", "")),
     );
     stopEvent(event);
   }, { signal });

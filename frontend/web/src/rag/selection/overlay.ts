@@ -58,7 +58,7 @@ function createHandleElement(doc: Document, kind: HandleKind): HTMLDivElement {
  * `mix-blend-mode` because WebKit skips backdrop blending on 0x0 containers
  * and would otherwise paint opaque blocks over selected glyphs.
  */
-export function createSelectionOverlay(doc: Document, content: HTMLElement): SelectionOverlay {
+export function createSelectionOverlay(doc: Document, content: HTMLElement, baseZIndex = 1): SelectionOverlay {
   const highlightLayer = doc.createElement("div");
   highlightLayer.setAttribute("data-self-selection-layer", "");
   highlightLayer.setAttribute("data-self-selection-v", "7");
@@ -69,7 +69,7 @@ export function createSelectionOverlay(doc: Document, content: HTMLElement): Sel
     width: "0",
     height: "0",
     pointerEvents: "none",
-    zIndex: "1",
+    zIndex: String(baseZIndex),
     overflow: "visible",
   } as CSSStyleDeclaration);
 
@@ -82,7 +82,7 @@ export function createSelectionOverlay(doc: Document, content: HTMLElement): Sel
     width: "0",
     height: "0",
     pointerEvents: "none",
-    zIndex: "2",
+    zIndex: String(baseZIndex + 1),
     overflow: "visible",
   } as CSSStyleDeclaration);
 
