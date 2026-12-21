@@ -236,7 +236,7 @@ describe("ReaderPage document states", () => {
     expect(document.title).toBe("人民日报 19761009 - JOJO看报");
     expect(latestViewerProps()).toMatchObject({
       document: readyDocument,
-      quality: 3,
+      quality: 2,
       zoom: 1.5,
       zoomEnabled: false,
       initialPage: 1,
@@ -553,17 +553,22 @@ describe("ReaderPage toolbar interactions", () => {
     expect(latestViewerProps().zoomEnabled).toBe(true);
   });
 
-  it("uses clarity 3 by default, limits it to 1-3, and forwards setting changes", () => {
+  it("uses clarity 2 by default, limits it to 1-3, and forwards setting changes", () => {
     renderReader("/rmrb/19761009");
     fireEvent.click(screen.getByRole("button", { name: "设置" }));
 
     const clarity = screen.getByRole("slider", { name: "清晰度" }) as HTMLInputElement;
-    expect(clarity.value).toBe("3");
+    expect(clarity.value).toBe("2");
     expect(clarity.min).toBe("1");
     expect(clarity.max).toBe("3");
+    expect(screen.getByText("高清")).toBeTruthy();
+    expect(screen.queryByText(/清晰度\s*\(/)).toBeNull();
     fireEvent.change(clarity, { target: { value: "1" } });
     expect(latestViewerProps().quality).toBe(1);
-    expect(screen.getByText("清晰度 (1)")).toBeTruthy();
+    expect(screen.getByText("标准")).toBeTruthy();
+    fireEvent.change(clarity, { target: { value: "3" } });
+    expect(latestViewerProps().quality).toBe(3);
+    expect(screen.getByText("超清")).toBeTruthy();
 
     const zoom = screen.getByRole("slider", { name: "页面缩放" }) as HTMLInputElement;
     expect(zoom.step).toBe("0.25");
@@ -574,6 +579,7 @@ describe("ReaderPage toolbar interactions", () => {
 
   it("does not show the clarity control for publications without resolution control", () => {
     renderReader("/ckxx/19760910", { name: "ckxx" });
+    expect(latestViewerProps().quality).toBeUndefined();
     fireEvent.click(screen.getByRole("button", { name: "设置" }));
 
     expect(screen.queryByRole("slider", { name: "清晰度" })).toBeNull();

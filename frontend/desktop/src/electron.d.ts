@@ -21,10 +21,24 @@ declare global {
     error?: string;
   }
 
+  interface DesktopArchivePdfSaveProgress {
+    saveId: string;
+    loadedBytes: number;
+    totalBytes: number;
+  }
+
+  interface DesktopArchivePdfSaveResult {
+    canceled: boolean;
+    bytesWritten?: number;
+  }
+
   interface JojoDesktopBridge {
     appName: string;
     platform?: NodeJS.Platform;
     getAppInfo?: () => Promise<{ version: string; rendererVersion?: string; platform: string; arch: string }>;
+    resolveArchivePdfUrl?: (url: string, joxObjectKey?: string) => string;
+    saveArchivePdf?: (payload: { saveId: string; url: string; joxObjectKey?: string; filename: string }) => Promise<DesktopArchivePdfSaveResult>;
+    onArchivePdfSaveProgress?: (callback: (progress: DesktopArchivePdfSaveProgress) => void) => () => void;
     setFeatureAvailability?: (features: { rag: boolean; times: boolean }) => void;
     onNavigate?: (callback: (path: string) => void) => () => void;
     onCopyRequested?: (callback: () => void) => () => void;

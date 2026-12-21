@@ -30,6 +30,13 @@ pnpm notices:check
 - <https://github.com/mozilla/pdf.js>
 - <https://www.apache.org/licenses/LICENSE-2.0>
 
+### PDFium 与 PdfiumAndroid
+
+Android 原生报刊 PDF 阅读器通过 Gradle 依赖 `io.legere:pdfiumandroid`（Apache License 2.0）调用 Chromium `PDFium`（BSD-3-Clause）完成本地分块渲染与文字定位；iOS 原生阅读器直接调用系统内置 `PDFKit` 框架：
+
+- <https://github.com/oothp/PdfiumAndroid>
+- <https://pdfium.googlesource.com/pdfium/>
+
 ## Python 依赖
 
 Python 依赖及版本范围记录在 `backend/requirements*.txt`、各 `tools/` 子项目和

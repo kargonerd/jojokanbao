@@ -7,6 +7,7 @@ import {
   formatArchiveIssueLabel,
   isAdaptiveCalendarDateAvailable,
   isValidIssueKey,
+  normalizeArchivePageOutlineTitle,
   type ArchiveIssueEntry,
   type JojoDatasetItemSummary,
   type JojoItemReadingMode,
@@ -26,6 +27,7 @@ import { useArchiveTextIssue } from "../useArchiveTextIssue";
 import { PeriodicalTextReader } from "../components/PeriodicalTextReader";
 import { isNativeReader, postPdfDownloadToNative } from "../pdfDownloadBridge";
 import { ACCESS_RESTRICTED_COPY, isAccessRestrictedError } from "../readerErrors";
+import { canSaveDesktopArchivePdf, resolveDesktopArchivePdfSource, saveDesktopArchivePdf } from "../../hostBridge";
 
 const EbookItemReader = lazy(() =>
   import("../../rag/components/EbookItemReader").then((module) => ({ default: module.EbookItemReader })),
@@ -34,6 +36,7 @@ const EbookItemReader = lazy(() =>
 const PAGE_SCROLL_GAP = 16;
 const READER_TOOLBAR_MAX_HEIGHT = 61;
 const DEFAULT_ZOOM = 1.5;
+const DEFAULT_RESOLUTION_RATE = 2;
 
 function isCalendarDate(value: string): boolean {
   if (!/^\d{8}$/.test(value)) return false;
@@ -91,39 +94,6 @@ function OutlineIcon() {
   );
 }
 
-const PAGE_OUTLINE_TITLE = /^第\s*([〇零一二三四五六七八九十百\d０-９]+)\s*版(?:([（(:：\s].*))?$/u;
-const CHINESE_DIGITS = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
-
-function toChinesePageNumber(value: string): string {
-  const asciiValue = value.replace(/[０-９]/g, (digit) => String(digit.charCodeAt(0) - 0xfee0));
-  if (!/^\d+$/.test(asciiValue)) return value;
-
-  const pageNumber = Number(asciiValue);
-  if (pageNumber < 10) return CHINESE_DIGITS[pageNumber] ?? asciiValue;
-  if (pageNumber < 20) return `十${pageNumber === 10 ? "" : CHINESE_DIGITS[pageNumber % 10]}`;
-  if (pageNumber < 100) {
-    const ones = pageNumber % 10;
-    return `${CHINESE_DIGITS[Math.floor(pageNumber / 10)]}十${ones === 0 ? "" : CHINESE_DIGITS[ones]}`;
-  }
-  return asciiValue;
-}
-
-function normalizePageOutlineTitle(title: string): string | null {
-  const match = PAGE_OUTLINE_TITLE.exec(title.trim());
-  if (!match?.[1]) return null;
-
-  const pageNumber = toChinesePageNumber(match[1]);
-  let section = (match[2] ?? "").trim();
-  if ((section.startsWith("（") && section.endsWith("）"))
-    || (section.startsWith("(") && section.endsWith(")"))) {
-    section = section.slice(1, -1).trim();
-  } else {
-    section = section.replace(/^[:：]\s*/, "").trim();
-  }
-
-  return `第${pageNumber}版${section ? `（${section}）` : ""}`;
-}
-
 function navigableOutlineItems(items: PdfOutlineItem[]): PdfOutlineItem[] {
   const result: PdfOutlineItem[] = [];
   for (const item of items) {
@@ -141,7 +111,7 @@ function navigableOutlineItems(items: PdfOutlineItem[]): PdfOutlineItem[] {
 function pageOutlineItems(items: PdfOutlineItem[]): PdfOutlineItem[] {
   const result: PdfOutlineItem[] = [];
   for (const item of items) {
-    const title = normalizePageOutlineTitle(item.title ?? "");
+    const title = normalizeArchivePageOutlineTitle(item.title ?? "");
     const children = navigableOutlineItems(item.items ?? []);
     if (title) {
       if (item.dest !== null || children.length > 0) {
@@ -335,7 +305,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
   );
 
   // ─── State ───
-  const [resolutionRate, setResolutionRate] = useState(3);
+  const [resolutionRate, setResolutionRate] = useState(DEFAULT_RESOLUTION_RATE);
   const [zoomEnabled, setZoomEnabled] = useState(false);
   const [zoom, setZoom] = useState(DEFAULT_ZOOM);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -491,9 +461,11 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
 
   const pdfUrl = activeMode === "pdf" ? (archivePdf.source?.url ?? "") : "";
   const joxObjectKey = activeMode === "pdf" ? archivePdf.source?.objectKey : undefined;
-  const { document: pdfDoc, loading: pdfLoading, error: pdfError, numPages } = usePdfDocument({
-    url: pdfUrl, protectedPdf: true, joxObjectKey,
-  });
+  const resolvedPdfSource = useMemo(
+    () => resolveDesktopArchivePdfSource(pdfUrl, joxObjectKey),
+    [pdfUrl, joxObjectKey],
+  );
+  const { document: pdfDoc, loading: pdfLoading, error: pdfError, numPages } = usePdfDocument(resolvedPdfSource);
   const loading = activeMode === "pdf" ? (deferDynamicPdfLookup || archivePdf.loading || pdfLoading) : false;
   const resolvedPdfError = (hasTextMode || hasEbookMode || textIssue.loading) && noPdfErrorFromServer
     ? null
@@ -776,6 +748,18 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
     setDownloading(true);
     setDownloadProgress(0);
     try {
+      if (canSaveDesktopArchivePdf()) {
+        const savedByDesktop = await saveDesktopArchivePdf({
+          url: pdfUrl,
+          joxObjectKey,
+          filename: downloadFilename,
+          onProgress: (loadedBytes, totalBytes) => {
+            setDownloadProgress(Math.min(100, Math.round((loadedBytes / totalBytes) * 100)));
+          },
+        });
+        if (savedByDesktop) return;
+      }
+
       const { bytes } = await fetchPdfDownloadBytes(pdfUrl, true, {
         joxObjectKey,
         onDownloadProgress: (loadedBytes, totalBytes) => {
@@ -841,13 +825,15 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
 
   const handleScroll = useCallback(() => {
     const el = containerRef.current;
-    if (el) setShowBackTop(el.scrollTop > 400);
+    if (!el) return;
+    const shouldShow = el.scrollTop > 400;
+    setShowBackTop((previous) => (previous === shouldShow ? previous : shouldShow));
   }, []);
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    el.addEventListener("scroll", handleScroll);
+    el.addEventListener("scroll", handleScroll, { passive: true });
     return () => el.removeEventListener("scroll", handleScroll);
   }, [handleScroll]);
 
@@ -1112,7 +1098,10 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
           </div>
           {config?.resolutionControl && (
             <div>
-              <label className="block text-xs font-bold text-muted mb-2 tracking-wide">清晰度 ({resolutionRate})</label>
+              <div className="mb-2 flex items-center justify-between text-xs font-bold tracking-wide">
+                <label className="text-muted">清晰度</label>
+                <span className="text-ink">{resolutionRate === 1 ? "标准" : resolutionRate === 3 ? "超清" : "高清"}</span>
+              </div>
               <input type="range" min={1} max={3} value={resolutionRate} onChange={(e) => setResolutionRate(Number(e.target.value))} className="reader-range w-full" style={{ "--reader-range-fill": `${(resolutionRate - 1) * 50}%` } as CSSProperties} aria-label="清晰度" />
             </div>
           )}
@@ -1412,7 +1401,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
         {!routeError && activeMode === "pdf" && pdfDoc && (
           <PdfViewer
             document={pdfDoc}
-            quality={resolutionRate}
+            quality={config?.resolutionControl ? resolutionRate : undefined}
             zoomEnabled={zoomEnabled}
             zoom={zoom}
             onZoomChange={setZoom}

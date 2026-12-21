@@ -6,6 +6,7 @@ import { EmptyState, Select, Toolbar } from "@jojo/ui";
 import type { LoadedItem } from "../content";
 import { useRecentReadingStore } from "../../library/recentReadingStore";
 import { ReadingLoadingState } from "../../reading/ReadingLoadingState";
+import { resolveDesktopArchivePdfSource } from "../../hostBridge";
 
 const DEFAULT_ZOOM = 1.5;
 
@@ -40,11 +41,11 @@ export function PdfBookReader({
     () => resolveArchivePdfSource(loaded.client, loaded.manifestObject, loaded.manifest),
     [loaded],
   );
-  const { document: pdfDoc, loading, error: pdfError, numPages } = usePdfDocument({
-    url: pdfSource?.url ?? "",
-    protectedPdf: true,
-    joxObjectKey: pdfSource?.objectKey,
-  });
+  const resolvedPdfSource = useMemo(
+    () => resolveDesktopArchivePdfSource(pdfSource?.url ?? "", pdfSource?.objectKey),
+    [pdfSource],
+  );
+  const { document: pdfDoc, loading, error: pdfError, numPages } = usePdfDocument(resolvedPdfSource);
 
   const initialPage = useMemo(() => parseHashPage(location.hash), [location.hash]);
   const [currentPage, setCurrentPage] = useState(initialPage);

@@ -294,3 +294,73 @@ export function isAdaptiveCalendarDateAvailable(
 export function toSearchApiDate(issueId: string): string {
   return issueId.replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
 }
+
+export function formatArchiveMagazineSeq(seq: number): string {
+  if (seq > 90) return `增刊${seq % 90}`;
+  return `第${seq}期`;
+}
+
+export function isArchivePageOutlineAvailable(
+  publication: string,
+  issueId: string,
+): boolean {
+  if (publication !== "rmrb" || !/^\d{8}$/.test(issueId)) return false;
+  const year = Number(issueId.slice(0, 4));
+  // Daily sync writes precise outlines from 2024-12-01, the earliest layout
+  // page paper.people.com.cn still serves. Older issues rely on native bookmarks.
+  return (year >= 1946 && year <= 1948)
+    || (year >= 1949 && year <= 2007)
+    || (year >= 2011 && year <= 2012)
+    || issueId >= "20241201";
+}
+
+const ARCHIVE_PAGE_OUTLINE_TITLE = /^第\s*([〇零一二三四五六七八九十百\d０-９]+)\s*版(?:([（(:：\s].*))?$/u;
+const ARCHIVE_CHINESE_DIGITS = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
+
+function toArchiveChinesePageNumber(value: string): string {
+  const asciiValue = value.replace(/[０-９]/g, (digit) => String(digit.charCodeAt(0) - 0xfee0));
+  if (!/^\d+$/.test(asciiValue)) return value;
+
+  const pageNumber = Number(asciiValue);
+  if (pageNumber < 10) return ARCHIVE_CHINESE_DIGITS[pageNumber] ?? asciiValue;
+  if (pageNumber < 20) return `十${pageNumber === 10 ? "" : ARCHIVE_CHINESE_DIGITS[pageNumber % 10]}`;
+  if (pageNumber < 100) {
+    const ones = pageNumber % 10;
+    return `${ARCHIVE_CHINESE_DIGITS[Math.floor(pageNumber / 10)]}十${ones === 0 ? "" : ARCHIVE_CHINESE_DIGITS[ones]}`;
+  }
+  return asciiValue;
+}
+
+export function normalizeArchivePageOutlineTitle(title: string): string | null {
+  const match = ARCHIVE_PAGE_OUTLINE_TITLE.exec(title.trim());
+  if (!match?.[1]) return null;
+
+  const pageNumber = toArchiveChinesePageNumber(match[1]);
+  let section = (match[2] ?? "").trim();
+  if ((section.startsWith("（") && section.endsWith("）"))
+    || (section.startsWith("(") && section.endsWith(")"))) {
+    section = section.slice(1, -1).trim();
+  } else {
+    section = section.replace(/^[:：]\s*/, "").trim();
+  }
+
+  return `第${pageNumber}版${section ? `（${section}）` : ""}`;
+}
+
+export function normalizeArchiveSearchText(value: string): string {
+  return value.normalize("NFKC").toLocaleLowerCase().replace(/[\s\u00ad\u200b]/gu, "");
+}
+
+const ARCHIVE_TRAILING_COLUMN_LABEL = /[（(][^（）()]{1,20}[）)]\s*$/u;
+
+export function archiveOutlineTitleCandidates(title: string): string[] {
+  const candidates: string[] = [];
+  let value = title.trim();
+  while (value && !candidates.includes(value)) {
+    candidates.push(value);
+    const next = value.replace(ARCHIVE_TRAILING_COLUMN_LABEL, "").trim();
+    if (next === value) break;
+    value = next;
+  }
+  return candidates;
+}

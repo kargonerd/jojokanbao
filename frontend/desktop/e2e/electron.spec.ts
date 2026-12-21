@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { transformJoxBytes } from '@jojo/content';
 import { buildSignedRendererOta } from '../../../tools/release/desktop-ota.mjs';
 
 test.describe('Real Electron client', () => {
@@ -20,7 +21,26 @@ test.describe('Real Electron client', () => {
 
     const userDataDir = await mkdtemp(path.join(tmpdir(), 'jojo-desktop-e2e-'));
     let receivedGatewayRequest: { authorization?: string; body?: string } = {};
+    let pdfRangeHits = 0;
+    const pdfObjectKey = 'content/newspapers/rmrb/items/1976/10/1976-10-09/assets/issue.pdf.jox';
+    const samplePdfPlain = Buffer.from('%PDF-1.7\n%JOJO-ELECTRON-E2E\n%%EOF\n', 'ascii');
+    const samplePdfMasked = Buffer.from(transformJoxBytes(samplePdfPlain, pdfObjectKey, 0));
     const gatewayServer = createServer((request, response) => {
+      if (request.url?.startsWith(`/${pdfObjectKey}`)) {
+        pdfRangeHits += 1;
+        const range = request.headers.range ?? 'bytes=0-33';
+        const match = /^bytes=(\d+)-(\d+)$/.exec(range);
+        const begin = Number(match?.[1] ?? 0);
+        const end = Math.min(Number(match?.[2] ?? samplePdfMasked.length - 1), samplePdfMasked.length - 1);
+        const slice = samplePdfMasked.subarray(begin, end + 1);
+        response.writeHead(206, {
+          'content-type': 'application/octet-stream',
+          'content-range': `bytes ${begin}-${end}/${samplePdfMasked.length}`,
+          'content-length': String(slice.length),
+        });
+        response.end(slice);
+        return;
+      }
       const chunks: Buffer[] = [];
       request.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
       request.on('end', () => {
@@ -51,6 +71,7 @@ test.describe('Real Electron client', () => {
           JOJO_DESKTOP_RENDERER_URL: '',
           JOJO_DESKTOP_READER_ORIGIN: `http://127.0.0.1:${gatewayPort}`,
           JOJO_DESKTOP_AGENT_ORIGIN: `http://127.0.0.1:${gatewayPort}`,
+          JOJO_DESKTOP_ARCHIVE_CDN_ORIGIN: `http://127.0.0.1:${gatewayPort}`,
         },
       });
       const page = await application.firstWindow();
@@ -98,6 +119,25 @@ test.describe('Real Electron client', () => {
       expect(agentResponse.body).toContain('桌面流式响应');
       expect(receivedGatewayRequest.authorization).toBe('Bearer desktop-test-token');
       expect(receivedGatewayRequest.body).toBe('{"message":"测试桌面网关"}');
+
+      const pdfCacheResult = await page.evaluate(async ({ origin, key }) => {
+        const resolved = window.jojoDesktop?.resolveArchivePdfUrl?.(`${origin}/${key}?v=e2e`, key) ?? '';
+        const first = await fetch(resolved, { headers: { Range: 'bytes=0-15' } });
+        const second = await fetch(resolved, { headers: { Range: 'bytes=0-15' } });
+        return {
+          resolved,
+          firstStatus: first.status,
+          firstHeader: await first.text(),
+          secondStatus: second.status,
+          secondHeader: await second.text(),
+        };
+      }, { origin: `http://127.0.0.1:${gatewayPort}`, key: pdfObjectKey });
+      expect(pdfCacheResult.resolved).toMatch(/^jojo-archive-pdf:\/\/cdn\//);
+      expect(pdfCacheResult.firstStatus).toBe(206);
+      expect(pdfCacheResult.firstHeader.startsWith('%PDF-1.7')).toBe(true);
+      expect(pdfCacheResult.secondStatus).toBe(206);
+      expect(pdfCacheResult.secondHeader).toBe(pdfCacheResult.firstHeader);
+      expect(pdfRangeHits).toBe(1);
 
       await page.evaluate(() => window.jojoDesktop?.setFeatureAvailability?.({ rag: true, times: true }));
       await expect.poll(() => application?.evaluate(({ Menu }) => {

@@ -14,10 +14,19 @@ export function ReaderSelectionToolbar({ selection, frame, theme, eInk, onCopy, 
   onReport?: () => void;
   onUnderline?: () => void;
   onThought?: () => void;
-  onExplain: () => void;
+  onExplain?: () => void;
 }) {
   if (!selection.rect || !selection.viewport || selection.viewport.width <= 0 || selection.viewport.height <= 0 || !frame.width || !frame.height) return null;
-  const actionCount = 2 + Number(Boolean(onReport)) + Number(Boolean(onUnderline)) + Number(Boolean(onThought));
+  const actions = [
+    { label: "复制", icon: "copy-outline", onPress: onCopy },
+    { label: "划线", icon: null, onPress: onUnderline },
+    { label: "写想法", icon: "create-outline", onPress: onThought },
+    { label: "AI 解释", icon: "sparkles-outline", onPress: onExplain },
+    { label: "纠错", icon: "flag-outline", onPress: onReport },
+  ] as const;
+  const visibleActions = actions.filter((action) => action.onPress);
+  const actionCount = visibleActions.length;
+  if (!actionCount) return null;
   const scaleX = frame.width / selection.viewport.width;
   const scaleY = frame.height / selection.viewport.height;
   const rect = {
@@ -29,16 +38,9 @@ export function ReaderSelectionToolbar({ selection, frame, theme, eInk, onCopy, 
   const position = positionReaderSelection(rect, { left: frame.x, top: frame.y, right: frame.x + frame.width, bottom: frame.y + frame.height }, { width: actionCount * 72, height: TOOLBAR_HEIGHT });
   if (!position) return null;
   const backgroundColor = eInk ? "#202020" : "#333333";
-  const actions = [
-    { label: "复制", icon: "copy-outline", onPress: onCopy },
-    { label: "划线", icon: null, onPress: onUnderline },
-    { label: "写想法", icon: "create-outline", onPress: onThought },
-    { label: "AI 解释", icon: "sparkles-outline", onPress: onExplain },
-    { label: "纠错", icon: "flag-outline", onPress: onReport },
-  ] as const;
   return <View style={[styles.container, { left: position.left, top: position.top, width: position.width }]}>
     <View style={[styles.actions, { backgroundColor }, !eInk && styles.shadow]}>
-      {actions.filter((action) => action.onPress).map((action) => <Pressable key={action.label} accessibilityRole="button" accessibilityLabel={action.label} onPress={action.onPress} style={({ pressed }) => [styles.action, pressed && { backgroundColor: "#555555" }]}>
+      {visibleActions.map((action) => <Pressable key={action.label} accessibilityRole="button" accessibilityLabel={action.label} onPress={action.onPress} style={({ pressed }) => [styles.action, pressed && { backgroundColor: "#555555" }]}>
         {action.icon ? <Ionicons name={action.icon} size={22} color="#ffffff" /> : <Text aria-hidden style={styles.underline}>A</Text>}
         <Text style={[styles.label, { fontFamily: theme.sans }]}>{action.label}</Text>
       </Pressable>)}

@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, Tray, app, clipboard, ipcMain, nativeImage, net, protocol, screen, session, shell, webContents } from 'electron';
+import { BrowserWindow, Menu, Tray, app, clipboard, dialog, ipcMain, nativeImage, net, protocol, screen, session, shell, webContents } from 'electron';
 import { readFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -11,6 +11,16 @@ import {
   resolveDesktopAgentOrigin,
   resolveDesktopReaderOrigin,
 } from './agent-gateway.js';
+import {
+  DESKTOP_ARCHIVE_PDF_PROGRESS_CHANNEL,
+  DESKTOP_ARCHIVE_PDF_SAVE_CHANNEL,
+  DESKTOP_ARCHIVE_PDF_SCHEME,
+  DesktopArchivePdfCache,
+  registerDesktopArchivePdfScheme,
+  registerDesktopPrivilegedSchemes,
+  resolveDesktopArchiveCdnOrigin,
+  sanitizePdfFilename,
+} from './archive-pdf-gateway.js';
 import {
   DESKTOP_SEARCH_CHANNEL,
   handleDesktopSearchRequest,
@@ -50,6 +60,7 @@ let isQuitting = false;
 let pendingCloseWindow;
 let rendererOtaManager;
 let activeRendererEntry;
+let archivePdfCache;
 let closeBehavior = 'ask';
 let ragWorkspaceEnabled = false;
 let timesWorkspaceEnabled = false;
@@ -58,7 +69,11 @@ const preferencesPath = () => path.join(app.getPath('userData'), 'desktop-prefer
 
 app.setName('JOJO看报');
 if (process.platform === 'win32') app.setAppUserModelId('cn.jojokanbao.desktop');
-registerDesktopAgentScheme(protocol);
+registerDesktopPrivilegedSchemes(
+  protocol,
+  registerDesktopAgentScheme,
+  registerDesktopArchivePdfScheme,
+);
 
 function isWindowBounds(value) {
   return value
@@ -374,6 +389,41 @@ ipcMain.handle(DESKTOP_SEARCH_CHANNEL, async (event, payload) => {
   });
 });
 
+ipcMain.handle(DESKTOP_ARCHIVE_PDF_SAVE_CHANNEL, async (event, payload) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents || !archivePdfCache) {
+    throw new Error('unauthorized');
+  }
+  const saveId = typeof payload?.saveId === 'string' ? payload.saveId.slice(0, 64) : '';
+  const { upstreamUrl, joxObjectKey } = archivePdfCache.resolveTargetFromSourceUrl(
+    String(payload?.url ?? ''),
+    typeof payload?.joxObjectKey === 'string' ? payload.joxObjectKey : undefined,
+  );
+  const defaultPath = sanitizePdfFilename(payload?.filename);
+  const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+    title: '保存 PDF',
+    defaultPath,
+    filters: [{ name: 'PDF 文档', extensions: ['pdf'] }],
+  });
+  if (canceled || !filePath) {
+    return { canceled: true };
+  }
+  const { bytesWritten } = await archivePdfCache.exportFullPdf(
+    upstreamUrl,
+    joxObjectKey,
+    filePath,
+    (loadedBytes, totalBytes) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send(DESKTOP_ARCHIVE_PDF_PROGRESS_CHANNEL, {
+          saveId,
+          loadedBytes,
+          totalBytes,
+        });
+      }
+    },
+  );
+  return { canceled: false, bytesWritten };
+});
+
 ipcMain.handle('jojo-desktop:clipboard-write', (event, text) => {
   if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('unauthorized');
   if (typeof text !== 'string' || text.length === 0 || text.length > 1_000_000) return false;
@@ -441,6 +491,16 @@ if (!hasSingleInstanceLock) {
       readerOrigin,
       agentOrigin,
     }));
+    const archiveCdnOrigin = resolveDesktopArchiveCdnOrigin(
+      process.env.JOJO_DESKTOP_ARCHIVE_CDN_ORIGIN,
+      app.isPackaged,
+    );
+    archivePdfCache = new DesktopArchivePdfCache({
+      cacheDir: path.join(app.getPath('userData'), 'archive-pdf-cache'),
+      fetch: (target, init) => net.fetch(target, init),
+      cdnOrigin: archiveCdnOrigin,
+    });
+    protocol.handle(DESKTOP_ARCHIVE_PDF_SCHEME, (request) => archivePdfCache.handleProtocolRequest(request));
     rendererOtaManager = new DesktopRendererOtaManager({
       userDataDir: app.getPath('userData'),
       builtinIndexPath: path.join(currentDir, '../dist/index.html'),

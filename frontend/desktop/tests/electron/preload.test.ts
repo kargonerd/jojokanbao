@@ -133,7 +133,9 @@ describe('preload bridge', () => {
     expect(mainSource).not.toContain('new Worker(');
     expect(mainSource).not.toContain("ipcMain.handle('jojo-engine:invoke'");
     expect(mainSource).not.toContain("ipcMain.handle('jojo-desktop:select-pdf'");
-    expect(mainSource).toContain('registerDesktopAgentScheme(protocol)');
+    expect(mainSource).toContain('registerDesktopPrivilegedSchemes(');
+    expect(mainSource).toContain('registerDesktopAgentScheme');
+    expect(mainSource).toContain('registerDesktopArchivePdfScheme');
     expect(mainSource).toContain("ipcMain.handle(DESKTOP_SEARCH_CHANNEL");
     expect(gatewaySource).toContain("export const DESKTOP_AGENT_SCHEME = 'jojo-agent'");
     expect(gatewaySource).not.toContain('jojo-pdf');

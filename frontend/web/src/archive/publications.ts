@@ -1,5 +1,7 @@
 import {
   ARCHIVE_PUBLICATION_NAMES,
+  formatArchiveMagazineSeq,
+  isArchivePageOutlineAvailable,
   type ArchivePublicationName,
   type JojoCatalogEntry,
   type JojoDatasetIndex,
@@ -37,21 +39,6 @@ export interface PublicationConfig {
   genIssueText?: (seq: number) => string;
 }
 
-function genSeqTextDefault(seq: number): string {
-  if (seq > 90) return '增刊' + (seq % 90);
-  return '第' + seq + '期';
-}
-
-function hasRmrbPageOutline(id: string): boolean {
-  const year = Number(id.slice(0, 4));
-  // Daily sync writes precise outlines from 2024-12-01, the earliest layout
-  // page paper.people.com.cn still serves. Older issues rely on native bookmarks.
-  return (year >= 1946 && year <= 1948)
-    || (year >= 1949 && year <= 2007)
-    || (year >= 2011 && year <= 2012)
-    || id >= "20241201";
-}
-
 export const PUBLICATIONS: Record<PublicationName, PublicationConfig> = {
   rmrb: {
     name: "rmrb", label: "人民日报", type: "newspaper", defaultId: "19760910",
@@ -60,7 +47,7 @@ export const PUBLICATIONS: Record<PublicationName, PublicationConfig> = {
     // Audited against representative local issues for every year. Some 2011
     // and 2012 issues still contain only production codes; the reader applies
     // a second content-level filter before showing the outline button.
-    pageOutlineAvailable: hasRmrbPageOutline,
+    pageOutlineAvailable: (id: string) => isArchivePageOutlineAvailable("rmrb", id),
   },
   ckxx: {
     name: "ckxx", label: "参考消息", type: "newspaper", defaultId: "19760910",
@@ -76,15 +63,15 @@ export const PUBLICATIONS: Record<PublicationName, PublicationConfig> = {
   },
   hq: {
     name: "hq", label: "红旗", type: "magazine", defaultId: "196419",
-    genSeqText: genSeqTextDefault,
+    genSeqText: formatArchiveMagazineSeq,
   },
   rmhb: {
     name: "rmhb", label: "人民画报", type: "magazine", defaultId: "197292",
-    genSeqText: genSeqTextDefault,
+    genSeqText: formatArchiveMagazineSeq,
   },
   sjzs: {
     name: "sjzs", label: "世界知识", type: "magazine", defaultId: "196513",
-    genSeqText: genSeqTextDefault,
+    genSeqText: formatArchiveMagazineSeq,
     enableTextLayer: true,
   },
 };
@@ -104,7 +91,7 @@ export function resolvePublicationConfig(
     label: dataset?.title || known?.label || name,
     type: datasetType,
     defaultId: periodical?.defaultItemKey || known?.defaultId || "",
-    genSeqText: known?.genSeqText ?? (datasetType === "magazine" ? genSeqTextDefault : undefined),
+    genSeqText: known?.genSeqText ?? (datasetType === "magazine" ? formatArchiveMagazineSeq : undefined),
     pageOutlineAvailable: known?.pageOutlineAvailable,
     enableTextLayer: periodical?.enableTextLayer ?? known?.enableTextLayer,
     resolutionControl: periodical?.resolutionControl ?? known?.resolutionControl,
