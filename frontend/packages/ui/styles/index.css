@@ -77,7 +77,7 @@
 
   /* Inputs */
   :where(input:not([type="radio"]):not([type="checkbox"]), select, textarea) {
-    border: 1px solid var(--color-rule-dark);
+    border: 1px solid var(--color-rule);
     background: var(--color-paper);
     color: var(--color-ink);
     padding: 0.5rem 0.75rem;

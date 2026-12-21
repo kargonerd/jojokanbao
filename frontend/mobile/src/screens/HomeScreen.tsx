@@ -158,30 +158,41 @@ export function HomeScreen() {
       .slice(0, 6);
   }, [books, periodicals, query]);
 
-  const recentItems = useMemo(() => [
-    ...recentIssues.map((item) => ({
-      kind: "periodical" as const,
-      id: `periodical:${item.publication}:${item.issueId}`,
-      title: item.title,
-      subtitle: item.subtitle,
-      progress: item.progress,
-      updatedAt: item.updatedAt,
-      publication: item.publication,
-      issueId: item.issueId,
-      page: item.currentPage,
-    })),
-    ...recentBooks.filter((item) => books.some((book) => book.datasetId === item.datasetId)).map((item) => ({
-      kind: "book" as const,
-      id: `book:${item.datasetId}:${item.itemKey}`,
-      title: item.title,
-      subtitle: item.subtitle,
-      progress: item.progress,
-      updatedAt: item.updatedAt,
-      datasetId: item.datasetId,
-      itemKey: item.itemKey,
-      book: books.find((candidate) => candidate.datasetId === item.datasetId),
-    })),
-  ].sort((left, right) => right.updatedAt - left.updatedAt).slice(0, 4), [books, recentBooks, recentIssues]);
+  const recentItems = useMemo(() => {
+    const combined = [
+      ...recentIssues.map((item) => ({
+        kind: "periodical" as const,
+        id: `periodical:${item.publication}:${item.issueId}`,
+        dedupeKey: `periodical:${item.publication}`,
+        title: item.title,
+        subtitle: item.subtitle,
+        progress: item.progress,
+        updatedAt: item.updatedAt,
+        publication: item.publication,
+        issueId: item.issueId,
+        page: item.currentPage,
+      })),
+      ...recentBooks.filter((item) => books.some((book) => book.datasetId === item.datasetId)).map((item) => ({
+        kind: "book" as const,
+        id: `book:${item.datasetId}:${item.itemKey}`,
+        dedupeKey: `book:${item.datasetId}`,
+        title: item.title,
+        subtitle: item.subtitle,
+        progress: item.progress,
+        updatedAt: item.updatedAt,
+        datasetId: item.datasetId,
+        itemKey: item.itemKey,
+        book: books.find((candidate) => candidate.datasetId === item.datasetId),
+      })),
+    ].sort((left, right) => right.updatedAt - left.updatedAt);
+
+    const seen = new Set<string>();
+    return combined.filter((item) => {
+      if (seen.has(item.dedupeKey)) return false;
+      seen.add(item.dedupeKey);
+      return true;
+    }).slice(0, 4);
+  }, [books, recentBooks, recentIssues]);
 
   function openBook(book: MobileBook) {
     dismissSearch();
@@ -215,7 +226,7 @@ export function HomeScreen() {
         <View style={styles.hero}>
           <Text style={[styles.heroTitle, { color: theme.ink, fontFamily: theme.serif }]}>今天读什么？</Text>
           <View onTouchStart={(event) => event.stopPropagation()}>
-            <View style={[styles.searchBox, { borderColor: theme.ruleDark, backgroundColor: theme.paper }]}>
+            <View style={[styles.searchBox, { borderColor: resultsOpen ? theme.red : theme.rule, backgroundColor: theme.paper }]}>
               <Ionicons name="search-outline" size={18} color={theme.muted} />
               <TextInput
                 ref={searchInputRef}
@@ -341,7 +352,7 @@ const styles = StyleSheet.create({
   content: { minHeight: "100%", padding: 20, paddingTop: 38, paddingBottom: 40 },
   hero: { width: "100%", maxWidth: 640, alignSelf: "center" },
   heroTitle: { marginBottom: 24, fontSize: 32, lineHeight: 42, fontWeight: "500", letterSpacing: -0.8, textAlign: "center" },
-  searchBox: { minHeight: 59, borderWidth: 2, paddingLeft: 12, paddingRight: 8, flexDirection: "row", alignItems: "center", gap: 9 },
+  searchBox: { minHeight: 56, borderWidth: 1, paddingLeft: 13, paddingRight: 8, flexDirection: "row", alignItems: "center", gap: 9 },
   input: { height: 54, flex: 1, minWidth: 0, paddingVertical: 0, fontSize: 15 },
   matches: { marginTop: 6, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12 },
   match: { minHeight: 44, borderBottomWidth: StyleSheet.hairlineWidth, justifyContent: "center" },

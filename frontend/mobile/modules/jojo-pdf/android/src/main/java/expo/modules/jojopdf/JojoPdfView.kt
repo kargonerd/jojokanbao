@@ -28,6 +28,7 @@ import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import io.legere.pdfiumandroid.PdfDocument
 import io.legere.pdfiumandroid.PdfiumCore
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -68,6 +69,14 @@ class JojoPdfView(
   context: Context,
   appContext: AppContext,
 ) : ExpoView(context, appContext) {
+
+  companion object {
+    // Process-wide single-thread PDFium worker so multiple JojoPdfView instances
+    // (e.g. during navigation / issue transitions) never overlap inside libpdfium.so.
+    private val sharedRenderExecutor = Executors.newSingleThreadExecutor { runnable ->
+      Thread(runnable, "jojo-pdfium-worker").apply { isDaemon = true }
+    }
+  }
 
   override val shouldUseAndroidLayout: Boolean = true
 
@@ -142,23 +151,29 @@ class JojoPdfView(
 
   private inner class TiledPdfCanvasView(context: Context) : View(context) {
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val renderExecutor = Executors.newSingleThreadExecutor { runnable ->
-      Thread(runnable, "jojo-pdfium-worker").apply { isDaemon = true }
-    }
-    private val pdfiumCore = PdfiumCore(context)
+    private val renderExecutor = sharedRenderExecutor
+    private val pdfiumCore = PdfiumCore(context.applicationContext)
     private val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
-    private val pageGapPx = 12f * density
-    private val horizontalPaddingPx = 8f * density
+    private val pageGapPx = 14f * density
+    private val horizontalPaddingPx = 0f
     private val tileSizePx = 512
 
     private val docGeneration = AtomicInteger(0)
     private val tilePassGeneration = AtomicInteger(0)
 
     private var activeSourceKey = ""
+    @Volatile
+    private var activeUrl = ""
+    @Volatile
+    private var activeJoxObjectKey: String? = null
     private var activeDoc: PdfDocument? = null
     private var activeSource: JoxRangePdfSource? = null
     private var referenceSpec: ReferencePageSpec? = null
     private var numPages = 0
+    @Volatile
+    private var preloadWindowStart = 0
+    @Volatile
+    private var preloadWindowEnd = 0
     private var defaultAspectRatio = 210f / 297f
     private val pageSpecs = ConcurrentHashMap<Int, PageDimensionSpec>()
     private val pageTextIndices = ConcurrentHashMap<Int, PageTextIndex>()
@@ -200,11 +215,11 @@ class JojoPdfView(
     private var isPinching = false
     private var wasScrollingAnimation = false
 
-    private val baseBitmapCache = object : LruCache<String, Bitmap>(64 * 1024 * 1024) {
+    private val baseBitmapCache = object : LruCache<String, Bitmap>(96 * 1024 * 1024) {
       override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
     }
 
-    private val tileBitmapCache = object : LruCache<TileKey, Bitmap>(32 * 1024 * 1024) {
+    private val tileBitmapCache = object : LruCache<TileKey, Bitmap>(48 * 1024 * 1024) {
       override fun sizeOf(key: TileKey, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
     }
 
@@ -228,11 +243,6 @@ class JojoPdfView(
     private val pageBgPaint = Paint().apply {
       color = Color.WHITE
       style = Paint.Style.FILL
-    }
-    private val pageBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      color = Color.rgb(216, 212, 204)
-      style = Paint.Style.STROKE
-      strokeWidth = max(1f, density * 0.75f)
     }
     private val placeholderTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       color = Color.rgb(115, 115, 115)
@@ -349,7 +359,7 @@ class JojoPdfView(
           val hitPage = findPageAtScreenPoint(e.x, e.y)
           if (hitPage != null && failedPages.contains(hitPage.first)) {
             failedPages.remove(hitPage.first)
-            requestBasePage(docGeneration.get(), hitPage.first)
+            requestBasePage(docGeneration.get(), hitPage.first, forceRender = true)
             invalidate()
             return true
           }
@@ -391,7 +401,7 @@ class JojoPdfView(
 
           renderExecutor.execute {
             if (docGeneration.get() != gen) return@execute
-            val doc = activeDoc ?: return@execute
+            val (doc, source) = ensureActiveDocumentOnWorker(gen) ?: return@execute
             val built = runCatching {
               doc.openPage(pageIndex).use { page ->
                 val spec = ensurePageSpecOnWorker(doc, page, pageIndex)
@@ -401,8 +411,13 @@ class JojoPdfView(
                   fullWidthPt = spec.fullWidthPt,
                 )
               }
-            }.getOrNull() ?: return@execute
-            if (docGeneration.get() != gen) return@execute
+            }.getOrNull()
+            if (source.taintedByReadFailure) {
+              source.consumeReadError()
+              closeActiveDocumentOnWorker()
+              return@execute
+            }
+            if (built == null || docGeneration.get() != gen) return@execute
             pageTextIndices[pageIndex] = built
             mainHandler.post {
               if (docGeneration.get() != gen) return@post
@@ -532,7 +547,7 @@ class JojoPdfView(
         postInvalidateOnAnimation()
       } else if (wasScrollingAnimation) {
         wasScrollingAnimation = false
-        if (!isPinching && currentZoom > 1.15f) {
+        if (!isPinching && currentZoom > 1.08f) {
           requestTileSettle()
         }
         if (!isPinching && activeSelection != null) {
@@ -612,9 +627,13 @@ class JojoPdfView(
 
     private fun openDocumentAsync(url: String, joxObjectKey: String?, initialPage: Int) {
       val gen = docGeneration.incrementAndGet()
+      activeUrl = url
+      activeJoxObjectKey = joxObjectKey
       scroller.forceFinished(true)
       zoomAnimator?.cancel()
       numPages = 0
+      preloadWindowStart = max(0, initialPage - 2)
+      preloadWindowEnd = max(0, initialPage)
       currentZoom = 1f
       scrollXPos = 0f
       scrollYPos = 0f
@@ -650,6 +669,7 @@ class JojoPdfView(
           val count = doc.getPageCount()
           if (count <= 0) {
             doc.close()
+            source.close()
             throw IllegalStateException("PDF 文档不包含有效页面")
           }
 
@@ -662,6 +682,8 @@ class JojoPdfView(
           }
 
           val clampedInitial = initialPage.coerceIn(1, count)
+          preloadWindowStart = (clampedInitial - 2).coerceAtLeast(0)
+          preloadWindowEnd = clampedInitial.coerceAtMost(count - 1)
           if (clampedInitial > 1) {
             doc.openPage(clampedInitial - 1).use { targetPage ->
               ensurePageSpecOnWorker(doc, targetPage, clampedInitial - 1, refSpec)
@@ -671,8 +693,16 @@ class JojoPdfView(
           val outline = runCatching { PdfOutlineAndTextSearch.extractOutlineTree(doc, count) }
             .getOrDefault(emptyList())
 
+          if (source.taintedByReadFailure) {
+            val readErr = source.consumeReadError()
+            runCatching { doc.close() }
+            runCatching { source.close() }
+            throw readErr ?: IOException("PDF 文档分片加载失败")
+          }
+
           if (docGeneration.get() != gen) {
             doc.close()
+            source.close()
             return@execute
           }
 
@@ -744,7 +774,7 @@ class JojoPdfView(
         val pageIndex = searchPage - 1
         renderExecutor.execute {
           if (docGeneration.get() != gen) return@execute
-          val doc = activeDoc ?: return@execute
+          val (doc, source) = ensureActiveDocumentOnWorker(gen) ?: return@execute
           val outcome = runCatching {
             doc.openPage(pageIndex).use { page ->
               val spec = ensurePageSpecOnWorker(doc, page, pageIndex)
@@ -758,17 +788,24 @@ class JojoPdfView(
               )
             }
           }.getOrElse { PageSearchOutcome("unavailable", 0, emptyList(), null, null) }
+          val finalOutcome = if (source.taintedByReadFailure) {
+            source.consumeReadError()
+            closeActiveDocumentOnWorker()
+            PageSearchOutcome("unavailable", 0, emptyList(), null, null)
+          } else {
+            outcome
+          }
 
           mainHandler.post {
             if (docGeneration.get() != gen || activeSearchKey != key) return@post
             highlightPageIndex = pageIndex
-            highlightRects = outcome.rects
-            val targetOffset = outcome.focusTop?.let { (it - 0.18f).coerceIn(0f, 0.85f) } ?: 0f
-            scrollToPage(searchPage, targetOffset, animated = false, focusLeftRatio = outcome.focusLeft)
+            highlightRects = finalOutcome.rects
+            val targetOffset = finalOutcome.focusTop?.let { (it - 0.18f).coerceIn(0f, 0.85f) } ?: 0f
+            scrollToPage(searchPage, targetOffset, animated = false, focusLeftRatio = finalOutcome.focusLeft)
             onSearchResult(
               mapOf(
-                "status" to outcome.status,
-                "matches" to outcome.matches,
+                "status" to finalOutcome.status,
+                "matches" to finalOutcome.matches,
                 "page" to searchPage,
               ),
             )
@@ -785,8 +822,8 @@ class JojoPdfView(
         val pageIndex = highlightPage - 1
         renderExecutor.execute {
           if (docGeneration.get() != gen) return@execute
-          val doc = activeDoc ?: return@execute
-          val outcome = runCatching {
+          val (doc, source) = ensureActiveDocumentOnWorker(gen) ?: return@execute
+          val rawOutcome = runCatching {
             doc.openPage(pageIndex).use { page ->
               val spec = ensurePageSpecOnWorker(doc, page, pageIndex)
               PdfOutlineAndTextSearch.searchOnPage(
@@ -799,6 +836,13 @@ class JojoPdfView(
               )
             }
           }.getOrNull()
+          val outcome = if (source.taintedByReadFailure) {
+            source.consumeReadError()
+            closeActiveDocumentOnWorker()
+            null
+          } else {
+            rawOutcome
+          }
 
           mainHandler.post {
             if (docGeneration.get() != gen || activeHighlightKey != key) return@post
@@ -1292,6 +1336,8 @@ class JojoPdfView(
       // Request Tier-1 base bitmaps for visible pages + 1 adjacent page ahead and behind.
       val preloadStart = (firstVisibleIdx - 1).coerceAtLeast(0)
       val preloadEnd = (lastVisibleIdx + 1).coerceAtMost(numPages - 1)
+      preloadWindowStart = preloadStart
+      preloadWindowEnd = preloadEnd
       // Prioritize visible pages first, then neighbors.
       for (i in firstVisibleIdx..lastVisibleIdx) {
         if (i in 0 until numPages) requestBasePage(gen, i)
@@ -1303,7 +1349,47 @@ class JojoPdfView(
 
     private fun baseCacheKey(gen: Int, pageIndex: Int, q: Int): String = "$gen:$pageIndex:$q"
 
-    private fun requestBasePage(gen: Int, pageIndex: Int) {
+    private fun ensureActiveDocumentOnWorker(expectedGen: Int): Pair<PdfDocument, JoxRangePdfSource>? {
+      if (docGeneration.get() != expectedGen) return null
+      val existingDoc = activeDoc
+      val existingSource = activeSource
+      if (existingDoc != null && existingSource != null && !existingDoc.isClosed && !existingSource.taintedByReadFailure) {
+        return existingDoc to existingSource
+      }
+      closeActiveDocumentOnWorker()
+      val url = activeUrl
+      if (url.isBlank() || docGeneration.get() != expectedGen) return null
+      val blockCache = JoxPdfBlockCache.shared(context.cacheDir)
+      val reopenedSource = blockCache.openSource(url, activeJoxObjectKey)
+      if (docGeneration.get() != expectedGen) {
+        reopenedSource.close()
+        return null
+      }
+      val reopenedDoc = try {
+        pdfiumCore.newDocument(reopenedSource)
+      } catch (err: Throwable) {
+        reopenedSource.close()
+        throw err
+      }
+      if (reopenedSource.taintedByReadFailure) {
+        val readErr = reopenedSource.consumeReadError()
+        runCatching { reopenedDoc.close() }
+        runCatching { reopenedSource.close() }
+        throw readErr ?: IOException("PDF 文档重新打开失败")
+      }
+      val firstSpec = pageSpecs[0] ?: reopenedDoc.openPage(0).use { firstPage ->
+        val w = firstPage.getPageWidthPoint().toFloat().coerceAtLeast(1f)
+        val h = firstPage.getPageHeightPoint().toFloat().coerceAtLeast(1f)
+        val rot = firstPage.getPageRotation().coerceAtLeast(0)
+        PageDimensionSpec(w, w, h, rot).also { pageSpecs[0] = it }
+      }
+      activeSource = reopenedSource
+      activeDoc = reopenedDoc
+      referenceSpec = ReferencePageSpec(firstSpec.fullWidthPt, firstSpec.heightPt, firstSpec.rotation)
+      return reopenedDoc to reopenedSource
+    }
+
+    private fun requestBasePage(gen: Int, pageIndex: Int, forceRender: Boolean = false) {
       if (failedPages.contains(pageIndex)) return
       val q = quality
       val key = baseCacheKey(gen, pageIndex, q)
@@ -1314,19 +1400,28 @@ class JojoPdfView(
       renderExecutor.execute {
         try {
           if (docGeneration.get() != gen) return@execute
-          val doc = activeDoc ?: return@execute
+          val nearVisible = pageIndex in preloadWindowStart..preloadWindowEnd ||
+            abs(pageIndex - (currentVisiblePage - 1)) <= 1
+          if (!forceRender && !nearVisible) return@execute
+          val (doc, source) = ensureActiveDocumentOnWorker(gen) ?: return@execute
           doc.openPage(pageIndex).use { page ->
             val prevRatio = pageAspectRatio(pageIndex)
             val spec = ensurePageSpecOnWorker(doc, page, pageIndex)
             // basePageWidthPx() is already in physical screen pixels (dp * density).
+            // Broadsheet scans (e.g. 8-column People's Daily) need higher pixel density so small CJK
+            // strokes stay crisp even at 100% fit-width and light zoom.
             val qualityMultiplier = when (q) {
-              1 -> 0.82f
-              2 -> 1.05f
-              else -> 1.32f
+              1 -> 1.0f
+              2 -> 1.45f
+              else -> 1.90f
+            }
+            val maxBasePixels = when (q) {
+              1 -> 4_500_000f
+              2 -> 8_500_000f
+              else -> 13_500_000f
             }
             val rawTargetW = max(1, (fitWidth * qualityMultiplier).roundToInt())
             val rawTargetH = max(1, (rawTargetW / spec.aspectRatio).roundToInt())
-            val maxBasePixels = 5_500_000f
             val capScale = min(1f, kotlin.math.sqrt(maxBasePixels / (rawTargetW.toFloat() * rawTargetH.toFloat())))
             val bmpW = max(1, (rawTargetW * capScale).roundToInt())
             val bmpH = max(1, (rawTargetH * capScale).roundToInt())
@@ -1335,6 +1430,12 @@ class JojoPdfView(
             val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
             bitmap.eraseColor(Color.WHITE)
             page.renderPageBitmap(bitmap, 0, 0, fullDrawW, bmpH, false, false, Color.WHITE, Color.WHITE)
+
+            if (source.taintedByReadFailure) {
+              bitmap.recycle()
+              val readErr = source.consumeReadError()
+              throw readErr ?: IOException("PDF 页面数据分片加载失败")
+            }
 
             if (docGeneration.get() != gen) {
               bitmap.recycle()
@@ -1350,6 +1451,10 @@ class JojoPdfView(
             }
           }
         } catch (_: Throwable) {
+          if (activeSource?.taintedByReadFailure == true) {
+            activeSource?.consumeReadError()
+            closeActiveDocumentOnWorker()
+          }
           if (docGeneration.get() == gen) {
             failedPages.add(pageIndex)
             mainHandler.post { invalidate() }
@@ -1362,9 +1467,9 @@ class JojoPdfView(
 
     private fun quantizedZoomBucket(zoom: Float): Int {
       return when {
-        zoom < 1.15f -> 100
-        zoom < 1.75f -> 160
-        zoom < 2.5f -> 230
+        zoom < 1.08f -> 100
+        zoom < 1.65f -> 160
+        zoom < 2.45f -> 230
         zoom < 3.3f -> 310
         else -> 400
       }
@@ -1372,21 +1477,21 @@ class JojoPdfView(
 
     private fun requestTileSettle() {
       mainHandler.removeCallbacks(tileSettleRunnable)
-      if (currentZoom <= 1.15f || numPages <= 0) return
+      if (currentZoom <= 1.08f || numPages <= 0) return
       mainHandler.postDelayed(tileSettleRunnable, 90L)
     }
 
     private fun scheduleVisibleTiles() {
-      if (isPinching || numPages <= 0 || width <= 0 || height <= 0 || currentZoom <= 1.15f) return
+      if (isPinching || numPages <= 0 || width <= 0 || height <= 0 || currentZoom <= 1.08f) return
       val gen = docGeneration.get()
       val passGen = tilePassGeneration.incrementAndGet()
       val bucket = quantizedZoomBucket(currentZoom)
       val bucketZoom = bucket / 100f
       val q = quality
       val qualityScale = when (q) {
-        1 -> 0.85f
-        2 -> 1.0f
-        else -> 1.25f
+        1 -> 1.0f
+        2 -> 1.35f
+        else -> 1.70f
       }
       val baseFitW = basePageWidthPx()
 
@@ -1425,7 +1530,7 @@ class JojoPdfView(
                 renderExecutor.execute {
                   try {
                     if (docGeneration.get() != gen || tilePassGeneration.get() != passGen) return@execute
-                    val doc = activeDoc ?: return@execute
+                    val (doc, source) = ensureActiveDocumentOnWorker(gen) ?: return@execute
                     doc.openPage(pageIndex).use { page ->
                       val spec = ensurePageSpecOnWorker(doc, page, pageIndex)
                       val cropX = col * tileSizePx
@@ -1450,6 +1555,11 @@ class JojoPdfView(
                         Color.WHITE,
                         Color.WHITE,
                       )
+                      if (source.taintedByReadFailure) {
+                        tileBmp.recycle()
+                        val readErr = source.consumeReadError()
+                        throw readErr ?: IOException("PDF 高清瓦片加载失败")
+                      }
                       if (docGeneration.get() != gen) {
                         tileBmp.recycle()
                         return@use
@@ -1460,7 +1570,10 @@ class JojoPdfView(
                       }
                     }
                   } catch (_: Throwable) {
-                    // Base bitmap remains visible if a high-DPI tile fails.
+                    if (activeSource?.taintedByReadFailure == true) {
+                      activeSource?.consumeReadError()
+                      closeActiveDocumentOnWorker()
+                    }
                   } finally {
                     inFlightTiles.remove(tileKey)
                   }
@@ -1485,9 +1598,9 @@ class JojoPdfView(
       val bucket = quantizedZoomBucket(currentZoom)
       val bucketZoom = bucket / 100f
       val qualityScale = when (quality) {
-        1 -> 0.85f
-        2 -> 1.0f
-        else -> 1.25f
+        1 -> 1.0f
+        2 -> 1.35f
+        else -> 1.70f
       }
       val baseFitW = basePageWidthPx()
 
@@ -1513,20 +1626,20 @@ class JojoPdfView(
             srcRect.set(0, 0, baseBmp.width, baseBmp.height)
             canvas.drawBitmap(baseBmp, srcRect, dstRect, paint)
           } else if (failedPages.contains(pageIndex)) {
-            val cx = (dstRect.left + dstRect.right).coerceIn(40f, width - 40f) * 0.5f + width * 0.25f
-            val centerX = width * 0.5f
-            val centerY = topScreen.coerceAtLeast(0f) + min(scaledPageH, viewHeight) * 0.5f
+            val centerX = (dstRect.left + dstRect.right) * 0.5f
+            val centerY = (topScreen + bottomScreen) * 0.5f
             canvas.drawText("第 ${pageIndex + 1} 页加载失败", centerX, centerY - 10f * density, placeholderTextPaint)
             canvas.drawText("轻触此处重试", centerX, centerY + 14f * density, retryTextPaint)
           } else {
             requestBasePage(gen, pageIndex)
-            val centerX = width * 0.5f
-            val centerY = topScreen.coerceAtLeast(0f) + min(scaledPageH, viewHeight) * 0.5f
+            val centerX = (dstRect.left + dstRect.right) * 0.5f
+            val textBaselineOffset = -(placeholderTextPaint.descent() + placeholderTextPaint.ascent()) * 0.5f
+            val centerY = (topScreen + bottomScreen) * 0.5f + textBaselineOffset
             canvas.drawText("正在加载第 ${pageIndex + 1} 页…", centerX, centerY, placeholderTextPaint)
           }
 
           // Overlay crisp high-DPI tiles when zoomed in.
-          if (currentZoom > 1.15f && !failedPages.contains(pageIndex)) {
+          if (currentZoom > 1.08f && !failedPages.contains(pageIndex)) {
             val aspect = pageAspectRatio(pageIndex)
             val virtualW = max(1, (baseFitW * bucketZoom * qualityScale).roundToInt())
             val virtualH = max(1, (virtualW / aspect).roundToInt())
@@ -1590,14 +1703,11 @@ class JojoPdfView(
               canvas.restoreToCount(layerSave)
             }
           }
-
-          dstRect.set(pageLeftScreen, topScreen, pageLeftScreen + scaledPageW, bottomScreen)
-          canvas.drawRect(dstRect, pageBorderPaint)
         }
         docY += scaledPageH + pageGapPx
       }
 
-      // Draw #8b1a1a 18dp teardrop selection handles above page borders.
+      // Draw #8b1a1a 18dp teardrop selection handles above pages.
       if (activeSelection != null && selectionPageIndex in 0 until numPages) {
         drawTeardropHandle(canvas, SelectionManipulating.START_HANDLE)
         drawTeardropHandle(canvas, SelectionManipulating.END_HANDLE)
@@ -1614,6 +1724,8 @@ class JojoPdfView(
 
     fun dispose() {
       docGeneration.incrementAndGet()
+      activeUrl = ""
+      activeJoxObjectKey = null
       mainHandler.removeCallbacksAndMessages(null)
       zoomAnimator?.cancel()
       scroller.forceFinished(true)
@@ -1622,7 +1734,6 @@ class JojoPdfView(
       renderExecutor.execute {
         closeActiveDocumentOnWorker()
       }
-      renderExecutor.shutdown()
     }
   }
 }

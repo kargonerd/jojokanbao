@@ -23,7 +23,7 @@ export function ReadingModeSwitcher({
   const heightClass = size === "sm" ? "h-7 px-2 text-[11px]" : "h-8 px-2.5 text-xs";
   return (
     <div
-      className="flex shrink-0 items-center border border-rule-dark bg-paper"
+      className="flex shrink-0 items-center border border-rule bg-soft/60"
       role="group"
       aria-label="阅读模式"
     >
@@ -36,7 +36,7 @@ export function ReadingModeSwitcher({
             aria-pressed={active}
             onClick={() => onChange(mode)}
             className={`${heightClass} font-bold transition-colors ${
-              index > 0 ? "border-l border-rule-dark" : ""
+              index > 0 ? "border-l border-rule" : ""
             } ${active ? "bg-red text-paper" : "text-ink hover:text-red"}`}
           >
             {MODE_LABELS[mode]}

@@ -35,8 +35,8 @@ export function LibraryThemeFilter({
         style={[
           styles.trigger,
           {
-            borderColor: hasValue ? theme.red : theme.ruleDark,
-            backgroundColor: hasValue ? activeSurface : theme.paper,
+            borderColor: hasValue ? theme.red : theme.rule,
+            backgroundColor: hasValue ? activeSurface : theme.paperSoft,
           },
         ]}
       >

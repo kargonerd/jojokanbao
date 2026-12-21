@@ -17,6 +17,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.ceil
 import kotlin.math.min
 
@@ -78,17 +79,18 @@ class DefaultUrlConnectionTransport(
     return conn
   }
 
-  private fun readAllBytes(stream: InputStream?): ByteArray {
+  private fun readStreamBytes(conn: HttpURLConnection, code: Int): ByteArray {
+    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
     if (stream == null) return ByteArray(0)
     return stream.use { input ->
       val out = ByteArrayOutputStream()
       val buf = ByteArray(16 * 1024)
       while (true) {
         val n = input.read(buf)
-        if (n <= 0) break
-        out.write(buf, 0, n)
+        if (n < 0) break
+        if (n > 0) out.write(buf, 0, n)
       }
-      out.toByteArray()
+      if (code in 200..299) out.toByteArray() else ByteArray(0)
     }
   }
 
@@ -99,7 +101,7 @@ class DefaultUrlConnectionTransport(
       val code = conn.responseCode
       val contentRange = conn.getHeaderField("Content-Range")
       val contentLength = conn.contentLengthLong.takeIf { it >= 0 }
-      val bytes = if (code in 200..299) readAllBytes(conn.inputStream) else ByteArray(0)
+      val bytes = readStreamBytes(conn, code)
       RangeHttpTransport.RangeResponse(code, contentRange, contentLength, bytes)
     } finally {
       conn.disconnect()
@@ -121,7 +123,7 @@ class DefaultUrlConnectionTransport(
     return try {
       val code = conn.responseCode
       val contentLength = conn.contentLengthLong.takeIf { it >= 0 }
-      val bytes = if (code in 200..299) readAllBytes(conn.inputStream) else ByteArray(0)
+      val bytes = readStreamBytes(conn, code)
       RangeHttpTransport.RangeResponse(code, null, contentLength, bytes)
     } finally {
       conn.disconnect()
@@ -141,11 +143,13 @@ class JoxPdfBlockCache(
   private val transport: RangeHttpTransport = DefaultUrlConnectionTransport(),
   val blockSize: Int = DEFAULT_BLOCK_SIZE,
   private val maxDiskBytes: Long = DEFAULT_MAX_DISK_BYTES,
+  private val retryBackoffMs: LongArray = longArrayOf(120L, 360L),
 ) {
   companion object {
     const val DEFAULT_BLOCK_SIZE = 256 * 1024
     const val DEFAULT_MAX_DISK_BYTES = 192L * 1024L * 1024L
     private const val EXPORT_CONCURRENCY = 6
+    private val RETRYABLE_HTTP_CODES = setOf(408, 425, 429, 500, 502, 503, 504)
     private val CONTENT_RANGE_REGEX = Regex("""^bytes\s+(\d+)-(\d+)/(\d+|\*)$""", RegexOption.IGNORE_CASE)
 
     @Volatile
@@ -232,11 +236,14 @@ class JoxPdfBlockCache(
     return ParsedContentRange(begin, end, total)
   }
 
-  private fun fetchValidatedRange(url: String, begin: Long, endExclusive: Long): Pair<ByteArray, Long?> {
+  private fun fetchValidatedRangeOnce(url: String, begin: Long, endExclusive: Long): Pair<ByteArray, Long?> {
     val response = transport.fetchRange(url, begin, endExclusive)
     if (response.statusCode != 206) {
       if (response.statusCode == 200) {
         throw IllegalStateException("PDF server ignored the Range header; refusing to download the complete file")
+      }
+      if (response.statusCode in RETRYABLE_HTTP_CODES) {
+        throw IOException("PDF range request failed transiently with HTTP ${response.statusCode}")
       }
       throw IllegalStateException("PDF range request failed with HTTP ${response.statusCode}")
     }
@@ -251,9 +258,30 @@ class JoxPdfBlockCache(
       throw IllegalStateException("PDF range response has an invalid Content-Range header")
     }
     if (response.bytes.size.toLong() != parsed.end - parsed.begin + 1L) {
-      throw IllegalStateException("PDF range response length does not match Content-Range")
+      throw IOException("PDF range response length (${response.bytes.size}) does not match Content-Range")
     }
     return response.bytes to parsed.total
+  }
+
+  private fun fetchValidatedRange(url: String, begin: Long, endExclusive: Long): Pair<ByteArray, Long?> {
+    var attempt = 0
+    while (true) {
+      try {
+        return fetchValidatedRangeOnce(url, begin, endExclusive)
+      } catch (error: IOException) {
+        if (attempt >= retryBackoffMs.size) throw error
+        val sleepMs = retryBackoffMs[attempt]
+        attempt += 1
+        if (sleepMs > 0L) {
+          try {
+            Thread.sleep(sleepMs)
+          } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw error
+          }
+        }
+      }
+    }
   }
 
   fun resolveMetadata(url: String, joxObjectKey: String?): PdfStreamMetadata {
@@ -402,34 +430,68 @@ class JoxRangePdfSource(
   val metadata: PdfStreamMetadata,
 ) : PdfiumSource {
   private val closed = AtomicBoolean(false)
+  private val lastReadError = AtomicReference<Throwable?>(null)
+
+  @Volatile
+  var taintedByReadFailure: Boolean = false
+    private set
 
   override val length: Long
     get() = metadata.totalLength
 
+  fun consumeReadError(): Throwable? = lastReadError.getAndSet(null)
+
+  private fun failWithZeroFill(
+    buffer: ByteArray,
+    fromIndex: Int,
+    targetBytes: Int,
+    cause: Throwable,
+  ): Int {
+    taintedByReadFailure = true
+    lastReadError.compareAndSet(null, cause)
+    if (fromIndex < targetBytes) {
+      buffer.fill(0, fromIndex, targetBytes)
+    }
+    return targetBytes
+  }
+
   override fun read(position: Long, buffer: ByteArray, size: Int): Int {
-    if (closed.get() || size <= 0 || position < 0 || position >= metadata.totalLength) return -1
+    if (size <= 0 || buffer.isEmpty() || position < 0 || position >= metadata.totalLength) return 0
+    val maxReadable = min(min(size, buffer.size).toLong(), metadata.totalLength - position).toInt()
+    if (maxReadable <= 0) return 0
+    if (closed.get()) {
+      return failWithZeroFill(buffer, 0, maxReadable, IOException("PDF 数据源已关闭"))
+    }
+    var destOffset = 0
     return try {
-      val maxReadable = min(size.toLong(), metadata.totalLength - position).toInt()
       var remaining = maxReadable
       var currentPos = position
-      var destOffset = 0
       val blockSizeLong = cache.blockSize.toLong()
 
       while (remaining > 0) {
+        if (closed.get()) {
+          return failWithZeroFill(buffer, destOffset, maxReadable, IOException("PDF 数据源已关闭"))
+        }
         val blockIndex = (currentPos / blockSizeLong).toInt()
         val offsetInBlock = (currentPos % blockSizeLong).toInt()
         val block = cache.getBlock(url, joxObjectKey, metadata, blockIndex)
         val available = (block.size - offsetInBlock).coerceAtLeast(0)
-        if (available == 0) break
+        if (available == 0) {
+          throw IOException("PDF 分片 $blockIndex 数据不完整")
+        }
         val toCopy = min(remaining, available)
         System.arraycopy(block, offsetInBlock, buffer, destOffset, toCopy)
         currentPos += toCopy
         destOffset += toCopy
         remaining -= toCopy
       }
-      if (destOffset > 0) destOffset else -1
-    } catch (_: Throwable) {
-      -1
+      destOffset
+    } catch (error: Throwable) {
+      // Never return 0/-1 for an in-bounds read: PDFium's CPDF_SyntaxParser::ReadStream
+      // asserts CHECK(ReadBlockAtOffset(...)) (`brk #0` crash) if m_GetBlock returns 0.
+      // Zero-fill satisfies ReadBlockAtOffset while tainting this source so the Kotlin
+      // caller immediately discards the page/document and surfaces a clean retryable state.
+      failWithZeroFill(buffer, destOffset, maxReadable, error)
     }
   }
 

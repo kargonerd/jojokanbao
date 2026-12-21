@@ -1,19 +1,17 @@
 import {
   ARCHIVE_EARLIEST_ISSUE_ID,
   SEARCH_PERIOD_PRESETS,
-  dateToIssueId,
   getLatestRmrbAvailableDate,
-  issueIdToDate,
   toSearchApiDate,
 } from "@jojo/content";
 import { Ionicons } from "@expo/vector-icons";
-import DateTimePicker, { type DateTimePickerEvent } from "@react-native-community/datetimepicker";
 import { useState } from "react";
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { IS_EINK_RELEASE } from "../config/appVariant";
 import { selectionHaptic } from "../lib/haptics";
 import { mobileTheme, type MobileTheme } from "../theme/tokens";
+import { NewspaperCalendarPanel } from "./NewspaperDatePickerModal";
 
 // Issue ids (`YYYYMMDD`) match the archive's own identifiers, so the selected
 // range can be reused for reader navigation and converted only at request time.
@@ -47,8 +45,6 @@ export function SearchDateFilter({
   const [draftEnd, setDraftEnd] = useState(value.endDate);
   const [pickerTarget, setPickerTarget] = useState<PickerTarget | null>(null);
   const latestIssueId = getLatestRmrbAvailableDate();
-  const minDate = issueIdToDate(ARCHIVE_EARLIEST_ISSUE_ID);
-  const maxDate = issueIdToDate(latestIssueId);
   const hasValue = Boolean(value.startDate && value.endDate);
 
   const invalidRange = Boolean(draftStart && draftEnd && draftStart > draftEnd);
@@ -73,23 +69,18 @@ export function SearchDateFilter({
     closeSheet();
   }
 
-  function handlePicked(event: DateTimePickerEvent, date?: Date) {
-    const target = pickerTarget;
-    // Android reports the dialog result once; iOS keeps the inline picker open
-    // until the reader taps 完成.
-    if (Platform.OS !== "ios") setPickerTarget(null);
-    if (event.type === "dismissed" || !date || !target) return;
-    const issueId = dateToIssueId(date);
-    if (target === "start") setDraftStart(issueId);
-    else setDraftEnd(issueId);
+  function handleCalendarPicked(issueId: string) {
+    if (pickerTarget === "start") setDraftStart(issueId);
+    else if (pickerTarget === "end") setDraftEnd(issueId);
+    setPickerTarget(null);
   }
 
   const pickerIssueId = pickerTarget === "start" ? draftStart : draftEnd;
-  const pickerValue = pickerIssueId ? issueIdToDate(pickerIssueId) : pickerTarget === "start" ? minDate : maxDate;
+  const pickerFallbackDate = pickerTarget === "start" ? ARCHIVE_EARLIEST_ISSUE_ID : latestIssueId;
 
   return (
     <>
-      <View style={[styles.trigger, { borderColor: theme.ruleDark, backgroundColor: theme.paper }]}>
+      <View style={[styles.trigger, { borderColor: hasValue ? theme.red : theme.rule, backgroundColor: theme.paper }]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`时间筛选：${rangeLabel(value)}`}
@@ -132,8 +123,8 @@ export function SearchDateFilter({
       >
         <View style={styles.modalRoot}>
           <Pressable accessibilityRole="button" accessibilityLabel="关闭时间筛选" onPress={closeSheet} style={styles.modalBackdrop} />
-          <SafeAreaView edges={["bottom"]} style={[styles.sheet, { backgroundColor: theme.paper, borderTopColor: theme.ruleDark }]}>
-            <View style={[styles.sheetHeader, { borderBottomColor: theme.ruleDark }]}>
+          <SafeAreaView edges={["bottom"]} style={[styles.sheet, { backgroundColor: theme.paper, borderTopColor: theme.rule }]}>
+            <View style={[styles.sheetHeader, { borderBottomColor: theme.rule }]}>
               <Text style={[styles.sheetTitle, { color: theme.ink, fontFamily: theme.serif }]}>筛选时间</Text>
               <Pressable accessibilityRole="button" accessibilityLabel="关闭" onPress={closeSheet}>
                 <Ionicons name="close" size={23} color={theme.red} />
@@ -191,20 +182,17 @@ export function SearchDateFilter({
               />
               {pickerTarget ? (
                 <View style={[styles.pickerWrap, { borderColor: theme.rule }]}>
-                  <DateTimePicker
-                    value={pickerValue}
-                    mode="date"
-                    display={Platform.OS === "ios" ? "spinner" : "default"}
-                    minimumDate={minDate}
-                    maximumDate={maxDate}
-                    locale="zh-CN"
-                    onChange={handlePicked}
+                  <NewspaperCalendarPanel
+                    value={pickerIssueId}
+                    defaultViewDate={pickerFallbackDate}
+                    onChange={handleCalendarPicked}
+                    minDate={ARCHIVE_EARLIEST_ISSUE_ID}
+                    maxDate={latestIssueId}
+                    editable
+                    unavailableLabel="超出范围"
+                    hapticsEnabled={hapticsEnabled}
+                    theme={theme}
                   />
-                  {Platform.OS === "ios" ? (
-                    <Pressable accessibilityRole="button" onPress={() => setPickerTarget(null)} style={styles.pickerDone}>
-                      <Text style={[styles.pickerDoneText, { color: theme.red, fontFamily: theme.sans }]}>完成</Text>
-                    </Pressable>
-                  ) : null}
                 </View>
               ) : null}
               {invalidRange ? (
@@ -222,7 +210,7 @@ export function SearchDateFilter({
                   accessibilityRole="button"
                   accessibilityLabel="清除时间范围"
                   onPress={() => applyRange(EMPTY_SEARCH_DATE_RANGE)}
-                  style={[styles.actionButton, { borderColor: theme.ruleDark }]}
+                  style={[styles.actionButton, { borderColor: theme.rule, backgroundColor: theme.paperSoft }]}
                 >
                   <Text style={[styles.actionText, { color: theme.red, fontFamily: theme.sans }]}>清除</Text>
                 </Pressable>
@@ -263,7 +251,7 @@ function DateField({
       accessibilityRole="button"
       accessibilityLabel={`${label}：${value ? toSearchApiDate(value) : "未选择"}`}
       onPress={onPress}
-      style={[styles.dateField, { borderColor: active ? theme.red : theme.ruleDark }]}
+      style={[styles.dateField, { borderColor: active ? theme.red : theme.rule, backgroundColor: theme.paperSoft }]}
     >
       <Text style={[styles.dateFieldLabel, { color: theme.muted, fontFamily: theme.sans }]}>{label}</Text>
       <Text style={[styles.dateFieldValue, { color: value ? theme.ink : theme.muted, fontFamily: theme.sans }]}>

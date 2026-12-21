@@ -190,7 +190,7 @@ export function LibraryScreen() {
         })}
       </View>
 
-      <View style={[styles.search, { borderColor: theme.ruleDark, backgroundColor: theme.paper }]}>
+      <View style={[styles.search, { borderColor: theme.rule, backgroundColor: theme.paper }]}>
         <Ionicons name="search-outline" size={18} color={theme.muted} />
         <TextInput
           value={query}

@@ -37,6 +37,21 @@ const PAGE_SCROLL_GAP = 16;
 const READER_TOOLBAR_MAX_HEIGHT = 61;
 const DEFAULT_ZOOM = 1.5;
 const DEFAULT_RESOLUTION_RATE = 2;
+const RMRB_DEFAULT_RESOLUTION_RATE = 3;
+const PDF_CLARITY_STORAGE_KEY = "jojo.reader.pdfClarity";
+
+function readSavedPdfClarity(): 1 | 2 | 3 | null {
+  try {
+    const raw = Number(window.localStorage.getItem(PDF_CLARITY_STORAGE_KEY));
+    return raw === 1 || raw === 2 || raw === 3 ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveDefaultResolutionRate(publicationName: string): 1 | 2 | 3 {
+  return readSavedPdfClarity() ?? (publicationName === "rmrb" ? RMRB_DEFAULT_RESOLUTION_RATE : DEFAULT_RESOLUTION_RATE);
+}
 
 function isCalendarDate(value: string): boolean {
   if (!/^\d{8}$/.test(value)) return false;
@@ -305,7 +320,10 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
   );
 
   // ─── State ───
-  const [resolutionRate, setResolutionRate] = useState(DEFAULT_RESOLUTION_RATE);
+  const [resolutionRate, setResolutionRate] = useState<number>(() => resolveDefaultResolutionRate(name));
+  useEffect(() => {
+    setResolutionRate(resolveDefaultResolutionRate(name));
+  }, [name]);
   const [zoomEnabled, setZoomEnabled] = useState(false);
   const [zoom, setZoom] = useState(DEFAULT_ZOOM);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -1013,7 +1031,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
         className={`inline-flex h-8 items-center gap-1.5 border px-1.5 text-sm font-bold transition-colors sm:px-2.5 ${
           zoomEnabled
             ? "border-red bg-red text-paper"
-            : "border-rule-dark bg-paper text-ink hover:border-red hover:text-red"
+            : "border-transparent bg-transparent text-ink hover:bg-soft hover:text-red"
         }`}
         aria-label={zoomEnabled ? "关闭区域缩放" : "开启区域缩放"}
         aria-pressed={zoomEnabled}
@@ -1032,7 +1050,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
           className={`inline-flex h-8 items-center gap-1.5 border px-1.5 text-sm font-bold transition-colors sm:px-2.5 ${
             outlineOpen
               ? "border-red bg-red text-paper"
-              : "border-rule-dark bg-paper text-ink hover:border-red hover:text-red"
+              : "border-transparent bg-transparent text-ink hover:bg-soft hover:text-red"
           }`}
           aria-label="目录"
           aria-expanded={outlineOpen}
@@ -1046,7 +1064,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
         type="button"
         onClick={handleDownload}
         disabled={downloading}
-        className="inline-flex h-8 items-center gap-1.5 border border-rule-dark bg-paper px-1.5 text-sm font-bold text-red transition-colors hover:border-red hover:text-red-dark disabled:cursor-wait disabled:opacity-60 sm:px-2.5"
+        className="inline-flex h-8 items-center gap-1.5 border border-transparent bg-transparent px-1.5 text-sm font-bold text-red transition-colors hover:bg-soft hover:text-red-dark disabled:cursor-wait disabled:opacity-60 sm:px-2.5"
         aria-label={downloadAriaLabel}
       >
         <DownloadIcon />
@@ -1055,7 +1073,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
       <button
         type="button"
         onClick={handleShare}
-        className="inline-flex h-8 items-center gap-1.5 border border-rule-dark bg-paper px-1.5 text-sm font-bold text-ink transition-colors hover:border-red hover:text-red sm:px-2.5"
+        className="inline-flex h-8 items-center gap-1.5 border border-transparent bg-transparent px-1.5 text-sm font-bold text-ink transition-colors hover:bg-soft hover:text-red sm:px-2.5"
         aria-label={shareCopied ? "已复制阅读链接" : "复制阅读链接"}
         title={shareCopied ? "已复制阅读链接" : "复制阅读链接"}
       >
@@ -1068,7 +1086,11 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
           setSettingsOpen(!settingsOpen);
           setOutlineOpen(false);
         }}
-        className="inline-flex h-8 items-center gap-1.5 border border-rule-dark bg-paper px-1.5 text-sm font-bold text-ink transition-colors hover:border-red hover:text-red sm:px-2.5"
+        className={`inline-flex h-8 items-center gap-1.5 border px-1.5 text-sm font-bold transition-colors sm:px-2.5 ${
+          settingsOpen
+            ? "border-red bg-red text-paper"
+            : "border-transparent bg-transparent text-ink hover:bg-soft hover:text-red"
+        }`}
         aria-label="设置"
         aria-expanded={settingsOpen}
       >
@@ -1079,16 +1101,16 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
         <div
           role="dialog"
           aria-label="PDF 目录"
-          className="absolute right-0 top-10 z-[90] max-h-[min(65vh,560px)] w-[min(320px,calc(100vw-24px))] overflow-y-auto overscroll-y-contain border border-rule-dark bg-paper shadow-[4px_4px_0_rgba(139,26,26,.14)]"
+          className="absolute right-0 top-10 z-[90] max-h-[min(65vh,560px)] w-[min(320px,calc(100vw-24px))] overflow-y-auto overscroll-y-contain border border-rule bg-paper shadow-[4px_4px_0_rgba(139,26,26,.12)]"
         >
-          <div className="sticky top-0 z-10 border-b border-rule-dark bg-paper px-3 py-2 text-xs font-bold tracking-wide text-red">
+          <div className="sticky top-0 z-10 border-b border-rule bg-paper px-3 py-2 text-xs font-bold tracking-wide text-red">
             PDF 目录
           </div>
           <OutlineItems items={outlineItems} onSelect={(item) => void handleOutlineSelect(item)} />
         </div>
       ) : null}
       {settingsOpen && (
-        <div className="absolute right-0 top-10 z-[90] w-[min(220px,calc(100vw-24px))] border border-rule-dark bg-paper p-3 space-y-4 shadow-[4px_4px_0_rgba(139,26,26,.14)] sm:p-4">
+        <div className="absolute right-0 top-10 z-[90] w-[min(220px,calc(100vw-24px))] border border-rule bg-paper p-3 space-y-4 shadow-[4px_4px_0_rgba(139,26,26,.12)] sm:p-4">
           <div>
             <label className="block text-xs font-bold text-muted mb-2 tracking-wide">页面跳转</label>
             <div className="flex gap-2">
@@ -1102,7 +1124,22 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
                 <label className="text-muted">清晰度</label>
                 <span className="text-ink">{resolutionRate === 1 ? "标准" : resolutionRate === 3 ? "超清" : "高清"}</span>
               </div>
-              <input type="range" min={1} max={3} value={resolutionRate} onChange={(e) => setResolutionRate(Number(e.target.value))} className="reader-range w-full" style={{ "--reader-range-fill": `${(resolutionRate - 1) * 50}%` } as CSSProperties} aria-label="清晰度" />
+              <input
+                type="range"
+                min={1}
+                max={3}
+                value={resolutionRate}
+                onChange={(e) => {
+                  const next = Number(e.target.value);
+                  setResolutionRate(next);
+                  if (next === 1 || next === 2 || next === 3) {
+                    try { window.localStorage.setItem(PDF_CLARITY_STORAGE_KEY, String(next)); } catch { /* ignore */ }
+                  }
+                }}
+                className="reader-range w-full"
+                style={{ "--reader-range-fill": `${(resolutionRate - 1) * 50}%` } as CSSProperties}
+                aria-label="清晰度"
+              />
             </div>
           )}
           <div>
@@ -1141,7 +1178,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
             <span className="hidden text-xs font-bold text-muted tracking-wide sm:inline sm:text-[13px]">期次</span>
             <button
               type="button"
-              className="flex h-8 min-w-[120px] max-w-[240px] items-center justify-between gap-2 border border-rule-dark bg-paper px-2.5 text-left text-xs text-ink transition-colors hover:border-red hover:text-red sm:text-sm"
+              className="flex h-8 min-w-[120px] max-w-[240px] items-center justify-between gap-2 border border-rule bg-soft/60 px-2.5 text-left text-xs text-ink transition-colors hover:border-red hover:text-red sm:text-sm"
               aria-haspopup="listbox"
               aria-expanded={seqDropdownOpen}
               onClick={() => {
@@ -1238,7 +1275,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
               <span className="hidden text-xs font-bold text-muted tracking-wide sm:inline sm:text-[13px]">期数</span>
               <button
                 type="button"
-                className="flex h-8 min-w-[92px] items-center justify-between gap-3 border border-rule-dark bg-paper px-2.5 text-left text-xs text-ink transition-colors hover:border-red hover:text-red sm:min-w-[120px] sm:text-sm"
+                className="flex h-8 min-w-[92px] items-center justify-between gap-3 border border-rule bg-soft/60 px-2.5 text-left text-xs text-ink transition-colors hover:border-red hover:text-red sm:min-w-[120px] sm:text-sm"
                 aria-haspopup="listbox"
                 aria-expanded={seqDropdownOpen}
                 onClick={() => setSeqDropdownOpen((open) => !open)}
@@ -1333,7 +1370,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
                     className={`inline-flex h-8 items-center gap-1.5 border px-2 text-xs font-bold transition-colors sm:px-2.5 sm:text-sm ${
                       textTocOpen
                         ? "border-red bg-red text-paper"
-                        : "border-rule-dark bg-paper text-ink hover:border-red hover:text-red"
+                        : "border-transparent bg-transparent text-ink hover:bg-soft hover:text-red"
                     }`}
                     aria-label={textTocOpen ? "收起本期篇目" : "展开本期篇目"}
                     aria-expanded={textTocOpen}
@@ -1346,7 +1383,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
                 <button
                   type="button"
                   onClick={handleShare}
-                  className="inline-flex h-8 items-center gap-1.5 border border-rule-dark bg-paper px-1.5 text-sm font-bold text-ink transition-colors hover:border-red hover:text-red sm:px-2.5"
+                  className="inline-flex h-8 items-center gap-1.5 border border-transparent bg-transparent px-1.5 text-sm font-bold text-ink transition-colors hover:bg-soft hover:text-red sm:px-2.5"
                   aria-label={shareCopied ? "已复制阅读链接" : "复制阅读链接"}
                   title={shareCopied ? "已复制阅读链接" : "复制阅读链接"}
                 >

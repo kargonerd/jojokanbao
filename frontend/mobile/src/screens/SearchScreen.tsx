@@ -441,7 +441,7 @@ export function SearchScreen() {
             );
           })}
         </View>
-        <View style={[styles.searchBox, { borderColor: theme.ruleDark, backgroundColor: theme.paper }]}>
+        <View style={[styles.searchBox, { borderColor: theme.rule, backgroundColor: theme.paper }]}>
           <TextInput
             value={query}
             onChangeText={setQuery}
@@ -544,7 +544,7 @@ export function SearchScreen() {
               {loadMoreError ? (
                 <>
                   <Text style={[styles.footerText, { color: theme.muted, fontFamily: theme.sans }]}>更多结果加载失败</Text>
-                  <Pressable accessibilityRole="button" onPress={() => void submit(page + 1)} style={[styles.pageButton, { borderColor: theme.ruleDark }]}>
+                  <Pressable accessibilityRole="button" onPress={() => void submit(page + 1)} style={[styles.pageButton, { borderColor: theme.rule }]}>
                     <Text style={[styles.pageText, { color: theme.ink, fontFamily: theme.sans }]}>重新加载</Text>
                   </Pressable>
                 </>
@@ -581,7 +581,7 @@ const styles = StyleSheet.create({
   scopeTabs: { flexDirection: "row", gap: 4, marginBottom: 10 },
   scopeTab: { paddingHorizontal: 14, paddingVertical: 9, borderBottomWidth: 2, borderBottomColor: "transparent" },
   scopeTabText: { fontSize: 12, fontWeight: "800" },
-  searchBox: { minHeight: 59, borderWidth: 2, paddingLeft: 12, paddingRight: 8, flexDirection: "row", alignItems: "center", gap: 8 },
+  searchBox: { minHeight: 56, borderWidth: 1, paddingLeft: 13, paddingRight: 8, flexDirection: "row", alignItems: "center", gap: 8 },
   filterSlot: { marginTop: 10 },
   input: { height: 54, flex: 1, minWidth: 0, paddingVertical: 0, fontSize: 15 },
   searchButton: { width: 70, height: 40, alignItems: "center", justifyContent: "center" },

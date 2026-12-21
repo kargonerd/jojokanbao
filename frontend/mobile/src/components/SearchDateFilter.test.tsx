@@ -10,14 +10,16 @@ vi.mock("react-native", () => ({
   StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFillObject: {} },
   Platform: { OS: "android", select: (values: { android?: string; default?: string }) => values.android ?? values.default },
   Text: "span",
+  TextInput: "input",
   View: "div",
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "safe" }));
 vi.mock("@expo/vector-icons", () => ({ Ionicons: "icon" }));
-vi.mock("@react-native-community/datetimepicker", () => ({ default: "datepicker" }));
+vi.mock("@expo/vector-icons/Ionicons", () => ({ default: "icon" }));
 vi.mock("../config/appVariant", () => ({ IS_EINK_RELEASE: false }));
 vi.mock("../lib/haptics", () => ({ selectionHaptic: vi.fn() }));
 
+const MONTH_LABELS = ["一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月"] as const;
 const EMPTY: SearchDateRange = { startDate: "", endDate: "" };
 let view: ReactTestRenderer;
 
@@ -39,8 +41,31 @@ async function render(value: SearchDateRange, onChange = vi.fn()) {
 }
 
 async function pickDate(date: Date) {
-  const picker = view.root.findAll((node) => String(node.type) === "datepicker")[0]!;
-  await act(async () => picker.props.onChange({ type: "set" }, date));
+  const targetYear = date.getFullYear();
+  const targetMonth = date.getMonth();
+  const targetDay = date.getDate();
+
+  const yearPill = view.root.findAllByType("button").find((node) =>
+    typeof node.props.accessibilityLabel === "string" && /^\d{4}年$/.test(node.props.accessibilityLabel),
+  );
+  expect(yearPill, "missing calendar year pill").toBeDefined();
+  await act(async () => yearPill!.props.onPress());
+
+  for (let guard = 0; guard < 20; guard += 1) {
+    const yearBtn = pressable(String(targetYear));
+    if (yearBtn) {
+      await act(async () => yearBtn.props.onPress());
+      break;
+    }
+    const decadeText = view.root.findAllByType("span")
+      .map((node) => (Array.isArray(node.props.children) ? node.props.children.join("") : String(node.props.children ?? "")))
+      .find((txt) => /^\d{4}\s*年\s*—\s*\d{4}\s*年$/.test(txt));
+    const startYear = Number(decadeText?.slice(0, 4) ?? targetYear);
+    await press(targetYear < startYear ? "上十年" : "下十年");
+  }
+
+  await press(MONTH_LABELS[targetMonth]!);
+  await press(String(targetDay));
 }
 
 beforeEach(() => {

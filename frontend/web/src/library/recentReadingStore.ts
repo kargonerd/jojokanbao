@@ -27,26 +27,66 @@ interface RecentReadingState {
   remember: (item: Omit<RecentReadingItem, "updatedAt">) => void;
 }
 
+function recordHref(item: Pick<RecentReadingItem, "href">): URL | undefined {
+  try { return new URL(item.href, "https://jojokanbao.cn"); } catch { return undefined; }
+}
+
+function periodicalKey(item: Pick<RecentReadingItem, "id" | "kind" | "publicationId" | "href">): string | undefined {
+  if (item.kind !== "periodical") return undefined;
+  if (item.publicationId) return item.publicationId;
+  const parts = recordHref(item)?.pathname.split("/").filter(Boolean) ?? [];
+  if ((parts[0] === "archive" || parts[0] === "reader") && parts[1]) return decodeURIComponent(parts[1]);
+  const match = /^periodical:([^:]+)/.exec(item.id);
+  return match?.[1];
+}
+
+function recentStorageIdentity(item: Pick<RecentReadingItem, "id" | "kind" | "publicationId" | "href">): string {
+  const pub = periodicalKey(item);
+  return pub ? `periodical:${pub}` : item.id;
+}
+
+export function dedupeRecentReadingItems(items: readonly RecentReadingItem[]): RecentReadingItem[] {
+  const sorted = [...items].sort((left, right) => right.updatedAt - left.updatedAt);
+  const seen = new Set<string>();
+  const out: RecentReadingItem[] = [];
+  for (const item of sorted) {
+    const key = recentStorageIdentity(item);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out.slice(0, 16);
+}
+
 export const useRecentReadingStore = create<RecentReadingState>()(
   persist(
     (set) => ({
       items: [],
       historyClearedAt: 0,
       historyAccounts: {},
-      remember: (item) => set((state) => ({
-        items: [
-          { ...item, progress: Math.max(0, Math.min(100, item.progress)), updatedAt: Date.now() },
-          ...state.items.filter((candidate) => candidate.id !== item.id),
-        ].slice(0, 16),
-      })),
+      remember: (item) => set((state) => {
+        const targetKey = recentStorageIdentity(item);
+        return {
+          items: [
+            { ...item, progress: Math.max(0, Math.min(100, item.progress)), updatedAt: Date.now() },
+            ...state.items.filter((candidate) => recentStorageIdentity(candidate) !== targetKey),
+          ].slice(0, 16),
+        };
+      }),
     }),
-    { name: "jojo-recent-reading" },
+    {
+      name: "jojo-recent-reading",
+      merge: (saved, current) => {
+        const persisted = saved as Partial<RecentReadingState> | undefined;
+        return {
+          ...current,
+          ...persisted,
+          items: Array.isArray(persisted?.items) ? dedupeRecentReadingItems(persisted.items) : current.items,
+        };
+      },
+    },
   ),
 );
-
-function recordHref(item: RecentReadingItem): URL | undefined {
-  try { return new URL(item.href, "https://jojokanbao.cn"); } catch { return undefined; }
-}
 
 /** The chapter and in-chapter position to reopen a book at, when one was recorded. */
 export function recentBookResume(items: RecentReadingItem[], datasetId: string, itemKey: string) {
@@ -67,7 +107,7 @@ export function recentBookResume(items: RecentReadingItem[], datasetId: string, 
 /** The last page read in one issue, from the deep link kept in the record. */
 export function recentIssuePage(items: RecentReadingItem[], publication: string, issueId: string) {
   const item = items.find((candidate) => {
-    if (candidate.kind !== "periodical" || candidate.publicationId !== publication) return false;
+    if (candidate.kind !== "periodical" || periodicalKey(candidate) !== publication) return false;
     const parts = recordHref(candidate)?.pathname.split("/").filter(Boolean) ?? [];
     return (parts[0] === "archive" || parts[0] === "reader") && parts[2] === issueId;
   });
