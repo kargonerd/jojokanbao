@@ -1072,7 +1072,7 @@ describe("app library", () => {
     renderAt("/bookshelf");
     act(() => useAccountSessionStore.setState({ initialized: true, userId: "reader-1", displayName: "测试读者" }));
     const shelfLink = await screen.findByRole("link", { name: /人民日报/ });
-    expect(shelfLink.getAttribute("href")).toBe("/library/rmrb");
+    expect(shelfLink.getAttribute("href")).toBe("/library/rmrb?returnTo=%2Fbookshelf");
     expect(shelfLink.querySelector("img")?.getAttribute("src")).toContain("people-daily-brand");
 
     fireEvent.click(screen.getByRole("button", { name: "移出书架：人民日报" }));
@@ -1082,5 +1082,37 @@ describe("app library", () => {
       title: "人民日报",
       added: false,
     }));
+  });
+
+  it("opens periodicals from bookshelf on their detail page even when reading history exists", async () => {
+    shelfMocks.loadBookshelf.mockResolvedValue([
+      { datasetId: "rmrb", itemId: "periodical", title: "人民日报" },
+    ]);
+    useRecentReadingStore.setState({
+      items: [{
+        id: "periodical:rmrb",
+        kind: "periodical",
+        publicationId: "rmrb",
+        title: "人民日报",
+        subtitle: "1976 年 9 月 10 日 · 第 2 页",
+        href: "/archive/rmrb/19760910#page-2",
+        progress: 0,
+        updatedAt: Date.now(),
+      }],
+    });
+
+    renderAt("/bookshelf");
+    act(() => useAccountSessionStore.setState({ initialized: true, userId: "reader-1", displayName: "测试读者" }));
+
+    const shelfLink = await screen.findByRole("link", { name: /人民日报/ });
+    expect(shelfLink.getAttribute("href")).toBe("/library/rmrb?returnTo=%2Fbookshelf");
+    expect(shelfLink.textContent).toContain("上次读到 · 1976 年 9 月 10 日 · 第 2 页");
+
+    fireEvent.click(shelfLink);
+    await waitFor(() => expect(window.location.pathname).toBe("/library/rmrb"));
+    expect((await screen.findByRole("link", { name: "← 返回书架" })).getAttribute("href")).toBe("/bookshelf");
+    expect((await screen.findByRole("link", { name: "继续阅读" })).getAttribute("href")).toBe("/archive/rmrb/19760910#page-2");
+    expect(await screen.findByRole("textbox", { name: "选择日期" })).toBeTruthy();
+    expect(screen.getByText(/上次读到：1976 年 9 月 10 日 · 第 2 页/)).toBeTruthy();
   });
 });

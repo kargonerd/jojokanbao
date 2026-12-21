@@ -7,7 +7,7 @@ import { Link, useLocation } from "react-router-dom";
 import { LoadingSpinner } from "@jojo/ui";
 import { useAccountSessionStore } from "../account/session";
 import { loadBookshelf, setBookshelf, type BookshelfEntry } from "../rag/readerData";
-import { readerReturnState } from "../rag/readerNavigation";
+import { readerReturnState, withReaderReturnTo } from "../rag/readerNavigation";
 import { BookCover } from "./BookCover";
 import { bookCoverTone } from "./bookCatalog";
 import { PERIODICALS } from "./catalog";
@@ -149,10 +149,13 @@ export function BookshelfPage() {
               ? recentItems.find((candidate) => candidate.kind === "periodical" && candidate.publicationId === item.datasetId)
               : recentItems.find((candidate) => candidate.kind === "book" && candidate.datasetId === item.datasetId && candidate.itemKey === item.itemId);
             const cardHref = isPeriodical
-              ? (recent?.href ?? `/library/${encodeURIComponent(item.datasetId)}`)
+              ? withReaderReturnTo(
+                `/library/${encodeURIComponent(item.datasetId)}`,
+                `${location.pathname}${location.search}`,
+              )
               : (recent?.href ?? `/book/${encodeURIComponent(item.datasetId)}/${encodeURIComponent(item.itemId)}`);
             const subtitle = isPeriodical
-              ? (recent ? `继续阅读 · ${recent.subtitle}` : (catalogEntry?.yearsLabel || periodicalFallback?.years || "查看期次"))
+              ? (recent ? `上次读到 · ${recent.subtitle}` : (catalogEntry?.yearsLabel || periodicalFallback?.years || "查看期次"))
               : (recent && recent.progress > 0 ? `继续阅读 · ${Math.round(recent.progress)}%` : "开始阅读");
             return (
               <article key={key} className="bookshelf-card">
@@ -169,6 +172,7 @@ export function BookshelfPage() {
                     coverObject={catalogEntry?.coverObject}
                     coverSha256={catalogEntry?.coverSha256}
                     fallbackImage={periodicalFallback?.image}
+                    disableBookCoverLookup={isPeriodical}
                   />
                   <strong>{item.title}</strong>
                   <small>{subtitle}</small>
