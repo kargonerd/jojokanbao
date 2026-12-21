@@ -216,7 +216,11 @@ export function DatasetDetailView({
     return visibleItems.filter((item) => Number.isFinite(fuzzyBookTitleScore(item.title, volumeQuery)));
   }, [isPeriodical, visibleItems, volumeQuery]);
 
-  const backLabel = backHref.startsWith("/library") ? "← 返回资料库" : "← 返回";
+  const backLabel = backHref.startsWith("/bookshelf")
+    ? "← 返回书架"
+    : backHref.startsWith("/library")
+      ? "← 返回资料库"
+      : "← 返回";
 
   if (catalogLoading || !accountInitialized) {
     return (
@@ -284,6 +288,7 @@ export function DatasetDetailView({
     entry.authors?.length ? `编著：${entry.authors.join("、")}` : "",
     entry.publisher ? `出版：${entry.publisher}` : "",
     entry.yearsLabel || "",
+    isPeriodical && recentMatch?.subtitle ? `上次读到：${recentMatch.subtitle}` : "",
   ].filter(Boolean);
 
   return (
@@ -328,6 +333,7 @@ export function DatasetDetailView({
                 className="library-btn-primary"
                 to={primaryReadHref}
                 state={isPeriodical ? undefined : readerReturnState(returnHref)}
+                title={recentMatch?.subtitle ? `继续阅读：${recentMatch.subtitle}` : undefined}
               >
                 {primaryReadLabel}
               </Link>
