@@ -45,6 +45,9 @@ class ContentSearchTests(unittest.TestCase):
     def setUp(self):
         self.original_content_es = search_app.content_es
         self.original_content_index_name = search_app.content_index_name
+        environment = patch.dict("os.environ", {"CONTENT_SEARCH_EXPLICIT_DATASETS": ""})
+        environment.start()
+        self.addCleanup(environment.stop)
         self.fake_es = ContentSearchEs()
         search_app.content_es = self.fake_es
         search_app.content_index_name = "content-test"
@@ -94,8 +97,11 @@ class ContentSearchTests(unittest.TestCase):
             'match_phrase': {'title': {'query': '苹果', 'boost': 16}},
         })
         self.assertEqual(self.fake_es.body['_source'], [
-            'type', 'datasetId', 'itemId', 'title', 'content', 'date', 'source', 'metadata',
+            'type', 'datasetId', 'itemId', 'title', 'content', 'date', 'issueYear', 'source', 'metadata',
         ])
+        self.assertNotIn('must_not', self.fake_es.body['query']['bool'])
+        self.assertNotIn('issueYear', results[0])
+        self.assertNotIn('sort', self.fake_es.body)
         self.assertEqual(self.fake_es.body['from'], 0)
         self.assertEqual(self.fake_es.body['track_total_hits'], 10000)
 
@@ -121,8 +127,125 @@ class ContentSearchTests(unittest.TestCase):
         ])
         self.assertEqual(self.fake_es.body['sort'], [
             {'date': {'order': 'desc', 'missing': '_last'}},
+            {'issueYear': {'order': 'desc', 'missing': '_last', 'unmapped_type': 'integer'}},
+            {'itemId': {'order': 'desc'}},
             {'_score': {'order': 'desc'}},
         ])
+
+    def test_date_filter_keeps_exact_matches_and_falls_back_only_for_undated_magazines(self):
+        for types in ([], ['magazine'], ['newspaper', 'magazine']):
+            with self.subTest(types=types):
+                response = self.client.post('/content/search', json={
+                    'query': '教育',
+                    'types': types,
+                    'startDate': '1968-12-15',
+                    'endDate': '1970-01-02',
+                    'sort': 'timeAsc',
+                })
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self.fake_es.body['query']['bool']['filter'][-1], {
+                    'bool': {
+                        'should': [
+                            {'range': {'date': {'gte': '1968-12-15', 'lte': '1970-01-02'}}},
+                            {'bool': {
+                                'filter': [
+                                    {'term': {'type': 'magazine'}},
+                                    {'range': {'issueYear': {'gte': 1968, 'lte': 1970}}},
+                                ],
+                                'must_not': [{'exists': {'field': 'date'}}],
+                            }},
+                        ],
+                        'minimum_should_match': 1,
+                    },
+                })
+                expected_fields = (
+                    ['issueYear', 'date'] if types == ['magazine'] else ['date', 'issueYear']
+                )
+                self.assertEqual(
+                    [next(iter(clause)) for clause in self.fake_es.body['sort']],
+                    [*expected_fields, 'itemId', '_score'],
+                )
+
+    def test_magazine_time_sort_orders_dated_and_undated_issues_by_year(self):
+        hits = [
+            {
+                '_id': 'dated', '_score': 1,
+                '_source': {'type': 'magazine', 'datasetId': 'hq', 'itemId': 'hq:195801',
+                            'issueYear': 1958, 'date': '1958-06-01'},
+            },
+            {
+                '_id': 'undated', '_score': 2,
+                '_source': {'type': 'magazine', 'datasetId': 'hq', 'itemId': 'hq:197501',
+                            'issueYear': 1975},
+            },
+        ]
+
+        def search(*, index, body):
+            ordered = hits
+            for clause in reversed(body['sort']):
+                (field, options), = clause.items()
+                if field == '_score':
+                    ordered = sorted(ordered, key=lambda hit: hit['_score'], reverse=True)
+                    continue
+                present = [hit for hit in ordered if field in hit['_source']]
+                missing = [hit for hit in ordered if field not in hit['_source']]
+                ordered = sorted(present, key=lambda hit: hit['_source'][field],
+                                 reverse=options['order'] == 'desc') + missing
+            self.fake_es.body = body
+            return {'hits': {'total': {'value': len(hits)}, 'hits': ordered}}
+
+        for sort, direction, expected in (
+            ('timeAsc', 'asc', ['dated', 'undated']),
+            ('timeDesc', 'desc', ['undated', 'dated']),
+        ):
+            with self.subTest(sort=sort), patch.object(self.fake_es, 'search', side_effect=search):
+                response = self.client.post('/content/search', json={
+                    'query': '教育', 'types': ['magazine'], 'sort': sort,
+                })
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self.fake_es.body['sort'], [
+                    {'issueYear': {'order': direction, 'missing': '_last', 'unmapped_type': 'integer'}},
+                    {'date': {'order': direction, 'missing': '_last'}},
+                    {'itemId': {'order': direction}},
+                    {'_score': {'order': 'desc'}},
+                ])
+                results = response.get_json()['data']['results']
+                self.assertEqual([result['documentId'] for result in results], expected)
+
+    def test_explicit_dataset_protection_combines_with_revision_exclusions(self):
+        with patch.dict('os.environ', {'CONTENT_SEARCH_EXPLICIT_DATASETS': ' hq, ,rmhb,hq '}):
+            with patch.object(search_app.search_state, 'excluded_ids', return_value={'superseded'}):
+                for scope in ({}, {'datasetIds': []}, {'datasetIds': None}):
+                    with self.subTest(scope=scope):
+                        response = self.client.post('/content/search', json={'query': '教育', **scope})
+                        self.assertEqual(response.status_code, 200)
+                        query = self.fake_es.body['query']['bool']
+                        self.assertEqual(query['must_not'], [{'ids': {'values': ['superseded']}}])
+                        self.assertEqual(
+                            query['must'][0]['bool']['must_not'],
+                            [{'terms': {'datasetId': ['hq', 'rmhb']}}],
+                        )
+                self.client.post('/content/search', json={'query': '教育', 'datasetIds': ['hq']})
+                query = self.fake_es.body['query']['bool']
+                self.assertEqual(query['must_not'], [{'ids': {'values': ['superseded']}}])
+                self.assertNotIn('must_not', query['must'][0]['bool'])
+                self.assertEqual(query['must'][0]['bool']['filter'], [{'terms': {'datasetId': ['hq']}}])
+
+    def test_magazine_results_expose_issue_year_with_no_date(self):
+        with patch.object(self.fake_es, 'search', return_value={
+            'hits': {'total': {'value': 1}, 'hits': [{
+                '_id': 'magazine-article',
+                '_source': {'type': 'magazine', 'datasetId': 'hq', 'issueYear': 1968},
+            }]},
+        }), patch.dict('os.environ', {'CONTENT_SEARCH_EXPLICIT_DATASETS': 'hq'}):
+            response = self.client.post('/content/search', json={
+                'query': '教育', 'datasetIds': ['hq'], 'types': ['magazine'],
+            })
+        self.assertEqual(response.status_code, 200)
+        result, = response.get_json()['data']['results']
+        self.assertEqual(result['type'], 'magazine')
+        self.assertEqual(result['issueYear'], 1968)
+        self.assertNotIn('date', result)
 
     def test_quoted_query_degrades_to_an_exact_ordered_phrase(self):
         self.client.post('/content/search', json={'query': '“失踪”', 'size': 5})

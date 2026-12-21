@@ -1,9 +1,12 @@
-import { CONTENT_SEARCH_API } from "@jojo/content";
+import { CONTENT_SEARCH_API, archiveSearchScope, getArchiveSearchPublications } from "@jojo/content";
 
 export interface ArchiveSearchResult {
   title: string;
   content: string;
   date: string;
+  itemId: string;
+  type: string;
+  itemTitle: string;
   page: number;
   datasetId: string;
   documentId: string;
@@ -18,6 +21,8 @@ interface SearchArchiveOptions {
   keyword: string;
   page?: number;
   size?: number;
+  datasetIds?: readonly string[];
+  types?: readonly ("newspaper" | "magazine")[];
   // Inclusive bounds as `YYYY-MM-DD`, the format the unified endpoint expects.
   // Both must be present or both omitted.
   startDate?: string;
@@ -25,21 +30,21 @@ interface SearchArchiveOptions {
   signal?: AbortSignal;
 }
 
-// The unified endpoint keeps the printed page under `metadata.page`, unlike the
-// legacy archive endpoint which returned it at the top level.
-function readPage(metadata: unknown): number {
-  const value = (metadata ?? {}) as Record<string, unknown>;
-  return Math.max(0, Number(value.page) || 0);
-}
-
 export async function searchArchive({
   keyword,
   page = 1,
   size = 10,
+  datasetIds,
+  types,
   startDate,
   endDate,
   signal,
 }: SearchArchiveOptions): Promise<ArchiveSearchResponse> {
+  const scope = datasetIds?.length && types?.length
+    ? { datasetIds: [...new Set(datasetIds)], types: [...new Set(types)] }
+    : archiveSearchScope(getArchiveSearchPublications(
+      datasetIds?.join(",") ?? process.env.EXPO_PUBLIC_ARCHIVE_SEARCH_DATASETS,
+    ));
   const response = await fetch(CONTENT_SEARCH_API, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -47,7 +52,7 @@ export async function searchArchive({
       query: keyword.trim(),
       page,
       size,
-      types: ["newspaper", "magazine"],
+      ...scope,
       ...(startDate && endDate ? { startDate, endDate } : {}),
     }),
     signal,
@@ -64,13 +69,20 @@ export async function searchArchive({
   return {
     results: payload.data.results.map((item) => {
       const result = (item ?? {}) as Record<string, unknown>;
+      const metadata = (result.metadata ?? {}) as Record<string, unknown>;
+      const page = typeof metadata.page === "number" || typeof metadata.page === "string"
+        ? Number(metadata.page)
+        : 0;
       return {
         // The unified endpoint already returns plain text and exposes
         // highlighted fragments separately under `titleHighlights`/`highlights`.
         title: String(result.title ?? ""),
         content: String(result.content ?? ""),
         date: String(result.date ?? ""),
-        page: readPage(result.metadata),
+        itemId: String(result.itemId ?? ""),
+        type: String(result.type ?? ""),
+        itemTitle: String(metadata.itemTitle ?? ""),
+        page: Number.isSafeInteger(page) && page > 0 ? page : 0,
         datasetId: String(result.datasetId ?? "rmrb"),
         // Stable ES document id so load-more pages can dedupe hits that shift
         // between requests while the index keeps updating.

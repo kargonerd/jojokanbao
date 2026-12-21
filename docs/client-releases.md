@@ -93,6 +93,8 @@ GitHub Actions variables：
 - `DOWNLOAD_CDN_BASE`：可选，默认 `https://blacknews.jojokanbao.cn`
 - `VITE_SUPABASE_URL`
 - `VITE_SUPABASE_PUBLISHABLE_KEY`
+- `VITE_ARCHIVE_SEARCH_DATASETS`：可选，Web/Desktop 统一检索启用的报刊列表，默认 `rmrb`（启用《红旗》时设为 `rmrb,hq`）
+- `EXPO_PUBLIC_ARCHIVE_SEARCH_DATASETS`：可选，Mobile 统一检索启用的报刊列表，默认 `rmrb`（启用《红旗》时设为 `rmrb,hq`；EAS 云端原生打包需同时在对应 EAS environment 中配置）
 
 GitHub Actions secrets：
 

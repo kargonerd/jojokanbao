@@ -46,6 +46,7 @@ interface ChatState {
   selectNotebook: (id: string | null) => void;
   selectContentType: (contentType: RagContentType) => void;
   toggleNotebook: (id: string) => void;
+  selectMatchingNotebooks: (ids: string[]) => void;
   sendMessage: (question: string) => void;
   clearConversation: () => void;
 }
@@ -191,6 +192,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
     ));
   },
 
+  selectMatchingNotebooks: (ids) => {
+    if (get().streaming || get().historyLoading) return;
+    const validIds = new Set(scopeNotebooks(get().notebooks, get().contentType).map((item) => item.id));
+    const filtered = [...new Set(ids.filter((id) => validIds.has(id)))];
+    if (filtered.length === 0) return;
+    localStorage.removeItem(LAST_CONVERSATION_KEY);
+    set(freshScope(filtered, get().contentType));
+  },
+
   sendMessage: (question) => {
     const {
       notebooks,
@@ -203,7 +213,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const trimmedQuestion = question.trim();
     const availableIds = scopeNotebooks(notebooks, "all").map((notebook) => notebook.id);
     const datasetIds = selectedNotebookIds.filter((id) => availableIds.includes(id));
-    const contentType = selectedContentType(datasetIds);
+    const contentType = selectedContentType(datasetIds, notebooks);
     const scopeMode = allSourcesSelected(scopeNotebooks(notebooks, contentType).map((item) => item.id), datasetIds) ? "all" : "selected";
     if (!trimmedQuestion || !datasetIds.length || streaming || historyLoading) return;
     const newMessages = [

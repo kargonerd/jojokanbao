@@ -52,6 +52,23 @@ pnpm test:backend
 - 参数变更保留用户用量和业务状态。发布前核对部署目标的实际配置值，不用示例值覆盖线上配置。
 - 设计与使用文档直接描述当前结构、行为和操作方法；接入过程、已删除开关和新旧设计对比放在 PR 记录中。
 
+## 部署与发布约定
+
+- **Reader Web**（`deploy-web.yml`）：推送 `master` **仅自动部署 `preview`（Beta）**，不会自动发布生产 `reader.jojokanbao.cn`。线上发布需显式触发 `gh workflow run deploy-web.yml --ref master -f environment=production` 或推送 `reader-v*` / `reader-*` tag。
+- **Agent International**（`deploy-agent-international.yml`）：推送 `master` 仅自动部署 `preview`（Beta）；生产发布需显式触发 `environment=production` 或推送 `agent-v*` tag。
+- **Homepage**（`deploy-homepage.yml`）：推送 `master` 自动部署到生产 `jojokanbao.cn`。
+- **Desktop JS OTA**（`release-desktop-ota.yml`）：仅手动 `workflow_dispatch`，不会随 `master` 自动发布。改动仅涉及前端渲染层或共享包（不含 `frontend/desktop/electron` 原生外壳/IPC 协议变更）时，发布渲染层 OTA（`rollout_percentage` 支持 `10` / `25` / `50` / `100`）；涉及 Electron 原生变更时走 `desktop-v*` tag（`release-desktop.yml`）。
+- **Mobile OTA**（`release-mobile-ota.yml`）：仅手动 `workflow_dispatch`，不会随 `master` 自动发布，覆盖 Android 的 `standard` 与 `eink` 两个渠道（当前 iOS 发布与 OTA 停用）。新版本必须先以 `operation=publish` 灰度发布（`rollout_percentage` 不可直接为 `100`，仅允许 `5` / `10` / `25` / `50`），获取 `update_group_id` 后再以 `operation=adjust` 放量到 `100`；涉及原生模块、权限或 `app.json` 变更时须提版本并走 `mobile-v*` / `mobile-eink-v*` tag。
+- **Reader Search**（`release-search.yml`）：推送 `master` 提交上的 annotated tag `search-v*`，先验证 staging 再部署 production。
+- 涉及 Web/Desktop/Mobile 前端变更并要求「上线」时，合并 PR 后须同步确认是否发布 Reader 生产环境、Desktop OTA 与 Mobile OTA（`standard` + `eink`），不要把 `master` push 的 `preview` 成功误当成生产上线。详细步骤与回滚见 `.github/workflows/README.md` 与 `docs/client-releases.md`。
+
+## 本地密钥与破坏性命令
+
+- 真实密钥只放在仓库外，默认 `~/.config/jojokanbao/env`；仓库内 `.env` 是指向它的软链。误删或新建 worktree 后运行 `~/.config/jojokanbao/link-env.sh --all` 重建链接，不要用 `.env.example` 覆盖。
+- 不删除、不移动、不整体重写 `.env` / `.env.local`；需要新增配置时只追加缺失的键，并说明原因。
+- 不执行 `git clean -fdx`、`git reset --hard`、`git checkout -- .` 或删除未跟踪文件；清理构建产物使用 `git clean -fd`（不带 `-x`）。
+- 发现 `.env` 缺失时停止操作并报告。
+
 ## Agent 约定
 
 - Agent 是单一 `@jojo/agent` 包，通用运行层位于 `agent/src`，使用

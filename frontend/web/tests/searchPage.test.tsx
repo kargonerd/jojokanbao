@@ -73,19 +73,20 @@ function LocationProbe() {
   const navigate = useNavigate();
   return (
     <>
-      <output data-testid="location">{location.pathname}{location.search}</output>
+      <output data-testid="location">{location.pathname}{location.search}{location.hash}</output>
       <button type="button" data-testid="navigate-second-search" onClick={() => navigate("/search?keyword=第二&sort=timeDesc")}>切换测试地址</button>
       <button type="button" data-testid="navigate-back" onClick={() => navigate(-1)}>返回测试地址</button>
     </>
   );
 }
 
-function renderSearch(path = "/search") {
+function renderSearch(path = "/search", openResultsInNewTab = true) {
   window.history.replaceState({}, "", path);
   return render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
-        <Route path="/search" element={<SearchPage />} />
+        <Route path="/search" element={<SearchPage openResultsInNewTab={openResultsInNewTab} />} />
+        <Route path="/archive/:publication/:issueId" element={<h1>原刊阅读器</h1>} />
       </Routes>
       <LocationProbe />
     </MemoryRouter>,
@@ -112,6 +113,7 @@ function getLastRequestParams(): Record<string, unknown> {
 }
 
 beforeEach(() => {
+  vi.stubEnv("VITE_ARCHIVE_SEARCH_DATASETS", undefined);
   useAccountSessionStore.setState({ initialized: true, userId: null, displayName: null });
   vi.mocked(axios.get).mockReset();
   vi.mocked(axios.post).mockReset();
@@ -194,8 +196,8 @@ describe("SearchPage initial search", () => {
     expect(vi.mocked(axios.post).mock.calls[0]?.[1]).toMatchObject({
       query: "历史",
       types: ["book"],
-      sources: ["刘少奇论党的建设", "毛泽东选集"],
     });
+    expect(vi.mocked(axios.post).mock.calls[0]?.[1]).not.toHaveProperty("sources");
     expect(screen.getByTestId("location").textContent).toBe("/search?keyword=%E5%8E%86%E5%8F%B2&type=book");
   });
 
@@ -213,6 +215,166 @@ describe("SearchPage initial search", () => {
     });
     expect(screen.getByRole("combobox", { name: "排序" }).textContent).toContain("时间降序");
     expect(screen.getByRole("button", { name: "日期范围：1960-07-01 — 1994-07-01" })).toBeTruthy();
+  });
+});
+
+const magazineResult = {
+  type: "magazine",
+  datasetId: "hq",
+  itemId: "hq:196413",
+  title: "历史文献",
+  titleHighlights: ["<mark>历史</mark>文献"],
+  highlights: ["第一段<mark>重点内容</mark>"],
+  metadata: { itemTitle: "红旗 1964 年第 13 期", page: 3 },
+};
+
+describe("SearchPage archive datasets", () => {
+  it("normalizes a disabled magazine deep link before issuing a request", async () => {
+    renderSearch("/search?keyword=历史&dataset=hq");
+    await screen.findByRole("heading", { name: highlightedTitleName });
+
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    expect(getLastRequestParams()).toMatchObject({ datasetIds: ["rmrb"], types: ["newspaper"] });
+    expect(screen.getByTestId("location").textContent).toBe("/search?keyword=%E5%8E%86%E5%8F%B2");
+    const selector = screen.getByRole("combobox", { name: "选择报刊" });
+    expect(selector.textContent).toContain("全部报刊");
+    fireEvent.click(selector);
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["全部报刊", "人民日报"]);
+  });
+
+  it("derives the request scope and keeps sorting and date filters when switching publications", async () => {
+    vi.stubEnv("VITE_ARCHIVE_SEARCH_DATASETS", "rmrb,hq");
+    renderSearch("/search?keyword=历史&sort=match");
+    await screen.findByRole("heading", { name: highlightedTitleName });
+    const allPeriodicals = { datasetIds: ["rmrb", "hq"], types: ["newspaper", "magazine"] };
+    expect(getLastRequestParams()).toMatchObject(allPeriodicals);
+
+    const selector = screen.getByRole("combobox", { name: "选择报刊" });
+    fireEvent.click(selector);
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["全部报刊", "人民日报", "红旗"]);
+    fireEvent.click(screen.getByRole("option", { name: "红旗" }));
+    const magazineScope = { datasetIds: ["hq"], types: ["magazine"] };
+    expect(getLastRequestParams()).toMatchObject({ ...magazineScope, sort: "match" });
+    expect(screen.getByTestId("location").textContent).toContain("dataset=hq");
+    expect(screen.getByText(/《红旗》按卷期年份筛选/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "日期范围：选择日期范围" }));
+    fireEvent.click(screen.getByRole("button", { name: "大跃进" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "排序" }));
+    fireEvent.click(screen.getByRole("option", { name: "时间降序" }));
+    const range = { startDate: "1958-01-01", endDate: "1960-12-31" };
+    expect(getLastRequestParams()).toMatchObject({ ...magazineScope, ...range, sort: "timeDesc" });
+
+    fireEvent.click(selector);
+    fireEvent.click(screen.getByRole("option", { name: "全部报刊" }));
+    expect(getLastRequestParams()).toMatchObject({ ...allPeriodicals, ...range, sort: "timeDesc" });
+    expect(screen.queryByText(/《红旗》按卷期年份筛选/)).toBeNull();
+    await waitFor(() => expect(screen.queryByText(/搜索中/)).toBeNull());
+  });
+
+  it.each([
+    { config: " rmrb, ckxx, hq,rmrb,unknown,constructor ", datasetIds: ["rmrb", "ckxx", "hq"], types: ["newspaper", "magazine"] },
+    { config: "unknown,constructor", datasetIds: ["rmrb"], types: ["newspaper"] },
+  ])("validates and deduplicates configured publication IDs and types ($config)", async ({ config, datasetIds, types }) => {
+    vi.stubEnv("VITE_ARCHIVE_SEARCH_DATASETS", config);
+    renderSearch("/search?keyword=历史");
+    await screen.findByRole("heading", { name: highlightedTitleName });
+    expect(getLastRequestParams()).toMatchObject({ datasetIds, types });
+  });
+
+  it.each([
+    { metadata: magazineResult.metadata, issueLabel: "红旗 1964 年第 13 期", hash: "#page-3" },
+    { metadata: {}, issueLabel: "1964 年第 13 期", hash: "" },
+    { metadata: { page: 1.5 }, issueLabel: "1964 年第 13 期", hash: "" },
+  ])("opens a dateless magazine result at its issue and verified page ($hash)", async ({ metadata, issueLabel, hash }) => {
+    vi.stubEnv("VITE_ARCHIVE_SEARCH_DATASETS", "rmrb,hq");
+    vi.mocked(axios.post).mockResolvedValue({ data: { data: { total: 1, results: [{ ...magazineResult, metadata }] } } });
+    renderSearch("/search?keyword=历史&dataset=hq", false);
+
+    const link = await screen.findByRole("link", { name: /历史\s*文献/ });
+    expect(link.querySelector(".search-highlight")?.textContent).toBe("历史");
+    expect(screen.getByText("重点内容").classList.contains("search-highlight")).toBe(true);
+    expect(screen.getByText(issueLabel)).toBeTruthy();
+    expect(Boolean(screen.queryByText("第 3 页"))).toBe(Boolean(hash));
+    const href = new URL(link.getAttribute("href")!, "https://reader.test");
+    expect(href.searchParams.get("query")).toBe("历史");
+    expect(href.searchParams.get("title")).toBe("历史文献");
+    expect(href.searchParams.get("returnTo")).toBe("/search?keyword=历史&dataset=hq");
+
+    fireEvent.click(link);
+    expect(screen.getByRole("heading", { name: "原刊阅读器" })).toBeTruthy();
+    const location = new URL(screen.getByTestId("location").textContent!, "https://reader.test");
+    expect(location.pathname + location.hash).toBe(`/archive/hq/196413${hash}`);
+  });
+
+  it.each(["hq:1964-13", "rmrb:196413", "hq:19640101", "hq:extra:196413"])(
+    "rejects a malformed magazine item ID (%s)",
+    async (itemId) => {
+      vi.stubEnv("VITE_ARCHIVE_SEARCH_DATASETS", "rmrb,hq");
+      vi.mocked(axios.post).mockResolvedValue({ data: { data: { total: 1, results: [{ ...magazineResult, itemId, date: "1964-01-01" }] } } });
+      renderSearch("/search?keyword=历史&dataset=hq");
+      const link = await screen.findByRole("link", { name: /历史\s*文献/ });
+      expect(link.getAttribute("href")?.split("?")[0]).toBe("/library");
+    },
+  );
+
+  it("deep-links dynamic text magazine search hits by articleId and keeps same-issue results independently expandable", async () => {
+    vi.mocked(loadCatalog).mockResolvedValue({
+      ...searchCatalog,
+      datasets: [
+        ...searchCatalog.datasets,
+        {
+          datasetId: "qiushi",
+          type: "magazine",
+          title: "求是",
+          language: "zh-CN",
+          indexObject: "content/magazines/qiushi/index.jox",
+          capabilities: { pdf: false, text: true, search: true, ai: false },
+          periodical: { issueScheme: "group-issue", defaultItemKey: "2026-23" },
+        },
+      ],
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: {
+        data: {
+          total: 2,
+          results: [
+            {
+              type: "magazine",
+              datasetId: "qiushi",
+              itemId: "qiushi:2025-01",
+              title: "实施更加积极有为的宏观政策",
+              content: "第一篇文章正文。",
+              highlights: ["第一篇<mark>经济</mark>政策"],
+              metadata: { articleId: "article:4" },
+            },
+            {
+              type: "magazine",
+              datasetId: "qiushi",
+              itemId: "qiushi:2025-01",
+              title: "第二篇同期刊文章",
+              content: "第二篇文章正文。",
+              highlights: ["第二篇<mark>经济</mark>观察"],
+              metadata: { articleId: "article:5" },
+            },
+          ],
+        },
+      },
+    });
+    renderSearch("/search?keyword=经济", false);
+
+    const firstLink = await screen.findByRole("link", { name: /实施更加积极有为的宏观政策/ });
+    const firstHref = new URL(firstLink.getAttribute("href")!, "https://reader.test");
+    expect(firstHref.pathname).toBe("/archive/qiushi/2025-01");
+    expect(firstHref.searchParams.get("article")).toBe("article:4");
+    expect(firstHref.hash).toBe("");
+    expect(screen.getAllByText("2025 年第 1 期")).toHaveLength(2);
+
+    const expandButtons = screen.getAllByRole("button", { name: "显示全部" });
+    expect(expandButtons).toHaveLength(2);
+    fireEvent.click(expandButtons[0]!);
+    expect(screen.getAllByRole("button", { name: "收起" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "显示全部" })).toHaveLength(1);
   });
 });
 
@@ -243,8 +405,8 @@ describe("SearchPage results", () => {
     expect(vi.mocked(axios.post).mock.calls[0]?.[1]).toMatchObject({
       query: "历史",
       types: ["book"],
-      sources: ["刘少奇论党的建设", "毛泽东选集"],
     });
+    expect(vi.mocked(axios.post).mock.calls[0]?.[1]).not.toHaveProperty("sources");
   });
 
   it("recovers a scoped book query after catalog failure without searching unscoped sources", async () => {
@@ -293,14 +455,13 @@ describe("SearchPage results", () => {
     expect(screen.queryByText("搜索中…")).toBeNull();
   });
 
-  it("retains existing results and their numbering during a redesigned filter request", async () => {
+  it("retains existing results during a redesigned filter request", async () => {
     const pending = pendingSearchResponse();
     vi.mocked(axios.post)
       .mockImplementationOnce(() => searchResponse([{ ...defaultResult, title: "上次结果" }], 25))
       .mockReturnValueOnce(pending.promise);
     renderSearch("/search?keyword=历史&page=2");
     await screen.findByRole("heading", { name: "上次结果" });
-    expect(screen.getByText("11")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("combobox", { name: "排序" }));
     fireEvent.click(screen.getByRole("option", { name: "时间降序" }));
@@ -308,13 +469,11 @@ describe("SearchPage results", () => {
     expect(screen.getByText("搜索中，暂时保留上次结果…").getAttribute("role")).toBe("status");
     expect(screen.getByRole("region", { name: "搜索结果" }).getAttribute("aria-busy")).toBe("true");
     expect(screen.getByRole("heading", { name: "上次结果" })).toBeTruthy();
-    expect(screen.getByText("11")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "›" })).toBeNull();
 
     pending.resolve(await searchResponse([{ ...defaultResult, title: "排序后结果" }], 25));
     await screen.findByRole("heading", { name: "排序后结果" });
     expect(screen.queryByRole("heading", { name: "上次结果" })).toBeNull();
-    expect(screen.getByText("01")).toBeTruthy();
     expect(screen.getByRole("button", { name: "›" })).toBeTruthy();
     expect(screen.getByRole("region", { name: "搜索结果" }).getAttribute("aria-busy")).toBe("false");
   });
@@ -376,7 +535,6 @@ describe("SearchPage results", () => {
     expect(resultUrl.searchParams.get("searchPage")).toBe("5");
     expect(resultUrl.searchParams.get("returnTo")).toBe("/search?keyword=历史&page=2&sort=timeDesc&startDate=19660701&endDate=19660731");
     expect(screen.getByText("重点内容").className).toContain("search-highlight");
-    expect(screen.getByText("11")).toBeTruthy();
   });
 
   it("links the full source title even when search returns only a highlighted title fragment", async () => {
@@ -414,9 +572,9 @@ describe("SearchPage results", () => {
       query: "刘少奇",
       page: 1,
       size: 10,
-      sources: ["刘少奇论党的建设", "毛泽东选集"],
       types: ["book"],
     });
+    expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).not.toHaveProperty("sources");
     expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).not.toHaveProperty("startDate");
     expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).not.toHaveProperty("sort");
     expect(screen.queryByRole("button", { name: /日期范围/ })).toBeNull();
@@ -444,9 +602,9 @@ describe("SearchPage results", () => {
 
     await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
     expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).toMatchObject({
-      sources: ["刘少奇论党的建设", "毛泽东选集"],
       types: ["book"],
     });
+    expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).not.toHaveProperty("sources");
     const signedOutSelect = screen.getByRole("combobox", { name: "选择书籍" });
     fireEvent.click(signedOutSelect);
     expect(screen.queryByRole("option", { name: "登录后可见书籍" })).toBeNull();
@@ -459,9 +617,9 @@ describe("SearchPage results", () => {
 
     await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
     expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).toMatchObject({
-      sources: ["登录后可见书籍", "刘少奇论党的建设", "毛泽东选集"],
       types: ["book"],
     });
+    expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).not.toHaveProperty("sources");
     const signedInSelect = screen.getByRole("combobox", { name: "选择书籍" });
     fireEvent.click(signedInSelect);
     expect(await screen.findByRole("option", { name: "登录后可见书籍" })).toBeTruthy();
@@ -500,7 +658,7 @@ describe("SearchPage results", () => {
       page: 1,
       size: 10,
       types: ["book"],
-      sources: scope ? ["毛泽东选集"] : ["刘少奇论党的建设", "毛泽东选集"],
+      ...(scope ? { sources: ["毛泽东选集"] } : {}),
     });
     const resultUrl = new URL(heading.closest("a")!.getAttribute("href")!, "https://reader.test");
     expect(resultUrl.pathname).toBe("/book/mao-selected/volume-5");
@@ -606,16 +764,45 @@ describe("SearchPage results", () => {
     expect(screen.getByText(/<script>window.__searchXss = true<\/script>正文/)).toBeTruthy();
   });
 
-  it("expands a clamped result and removes the one-shot expand control", async () => {
+  it("expands a clamped result with keyword highlights, scrolls to the match, and collapses back", async () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    vi.mocked(axios.post).mockImplementation(() => Promise.resolve({ data: { data: {
+      total: 1,
+      results: [{
+        type: "newspaper",
+        datasetId: "rmrb",
+        itemId: "rmrb:19660701",
+        title: "革命历史文献",
+        content: "第一段\n报纸记录了历史事件的全过程。",
+        date: "1966-07-01",
+        source: "人民日报",
+        metadata: { page: 5 },
+        titleHighlights: ["革命<mark>历史</mark>文献"],
+        highlights: ["报纸记录了<mark>历史</mark>事件"],
+      }],
+    } } }));
     renderSearch("/search?keyword=历史");
     await screen.findByRole("heading", { name: highlightedTitleName });
     const expand = screen.getByRole("button", { name: "显示全部" });
-    const content = screen.getByText("重点内容").parentElement!;
+    const content = screen.getByText("历史", { selector: "span.search-highlight" }).parentElement!;
     expect(content.className).toContain("line-clamp-3");
 
     fireEvent.click(expand);
     expect(content.className).not.toContain("line-clamp-3");
     expect(screen.queryByRole("button", { name: "显示全部" })).toBeNull();
+    expect(screen.getByRole("button", { name: "收起" })).toBeTruthy();
+    expect(content.querySelector("span.search-highlight")?.textContent).toBe("历史");
+    expect(content.textContent).toContain("第一段");
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
+
+    fireEvent.click(screen.getByRole("button", { name: "收起" }));
+    expect(content.className).toContain("line-clamp-3");
+    expect(screen.getByRole("button", { name: "显示全部" })).toBeTruthy();
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
 
   it("shows an explicit empty result state", async () => {
@@ -827,6 +1014,147 @@ describe("SearchPage filters", () => {
     expect(screen.getByTestId("location").textContent).toContain("startDate=19460925&endDate=19600506");
   });
 
+  it("discovers searchable periodicals and adapts period shortcuts from catalog metadata", async () => {
+    vi.mocked(loadCatalog).mockResolvedValue({
+      formatVersion: "jojo-catalog/1",
+      revision: 2,
+      updatedAt: "2026-11-30T00:00:00Z",
+      datasets: [
+        ...searchCatalog.datasets,
+        {
+          datasetId: "rmrb",
+          type: "newspaper",
+          title: "人民日报",
+          language: "zh-CN",
+          indexObject: "newspapers/rmrb/index.jox",
+          yearRange: [1946, 2026],
+          sortWeight: 100,
+          capabilities: { pdf: true, text: true, search: true, ai: true },
+        },
+        {
+          datasetId: "xqn",
+          type: "magazine",
+          title: "新青年",
+          language: "zh-CN",
+          indexObject: "newspapers/xqn/index.jox",
+          yearRange: [1915, 1926],
+          sortWeight: 80,
+          capabilities: { pdf: true, text: true, search: true, ai: true },
+        },
+        {
+          datasetId: "ckxx",
+          type: "newspaper",
+          title: "参考消息",
+          language: "zh-CN",
+          indexObject: "newspapers/ckxx/index.jox",
+          yearRange: [1957, 2000],
+          capabilities: { pdf: true, text: false, search: false, ai: false },
+        },
+      ],
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: {
+        data: {
+          total: 1,
+          results: [{
+            type: "magazine",
+            datasetId: "xqn",
+            itemId: "xqn:191501",
+            source: "新青年",
+            title: "敬告青年",
+            content: "青年如初春",
+            date: "1915-09-15",
+            metadata: { page: 2 },
+          }],
+        },
+      },
+    });
+
+    renderSearch("/search?keyword=青年");
+
+    const heading = await screen.findByRole("heading", { name: "敬告青年" });
+    expect(vi.mocked(axios.post).mock.calls[0]?.[1]).toMatchObject({
+      datasetIds: ["rmrb", "xqn"],
+      types: ["newspaper", "magazine"],
+    });
+    expect(new URL(heading.closest("a")!.getAttribute("href")!, "https://reader.test").pathname).toBe("/archive/xqn/191501");
+    expect(screen.getByText("新青年", { selector: ".tag" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("combobox", { name: "选择报刊" }));
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["全部报刊", "人民日报", "新青年"]);
+    fireEvent.click(screen.getByRole("option", { name: "新青年" }));
+
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).toMatchObject({
+      datasetIds: ["xqn"],
+      types: ["magazine"],
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "日期范围：选择日期范围" }));
+    expect(screen.getByRole("button", { name: "建党与早期" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "改革开放新时期" })).toBeNull();
+  });
+
+  it("preserves VITE_ARCHIVE_SEARCH_DATASETS with uncurated catalog periodicals, ignores Times feeds, and hides unsearchable books", async () => {
+    vi.stubEnv("VITE_ARCHIVE_SEARCH_DATASETS", "rmrb,hq");
+    useAccountSessionStore.setState({ initialized: true, userId: "reader-1", displayName: "测试读者" });
+    vi.mocked(loadCatalog).mockResolvedValue({
+      formatVersion: "jojo-catalog/1",
+      revision: 3,
+      updatedAt: "2026-12-20T00:00:00Z",
+      datasets: [
+        ...searchCatalog.datasets,
+        {
+          datasetId: "pdf-only-book",
+          type: "book",
+          title: "纯影印画册",
+          language: "zh-CN",
+          indexObject: "books/pdf-only-book/index.jox",
+          capabilities: { pdf: true, ebook: false, text: false, search: false, ai: false },
+        },
+        {
+          datasetId: "rmrb",
+          type: "newspaper",
+          title: "人民日报",
+          language: "zh-CN",
+          indexObject: "content/newspapers/rmrb/index.jox",
+          aiEnabled: false,
+        },
+        {
+          datasetId: "hq",
+          type: "magazine",
+          title: "红旗",
+          language: "zh-CN",
+          indexObject: "content/newspapers/hq/index.jox",
+          aiEnabled: false,
+        },
+        {
+          datasetId: "news-ap",
+          type: "newspaper",
+          title: "AP News",
+          language: "en",
+          indexObject: "content/newspapers/ap/index.jox",
+          access: "authenticated",
+          capabilities: { text: true, search: true },
+        },
+      ],
+    });
+
+    renderSearch("/search?keyword=历史&dataset=hq");
+    await screen.findByRole("heading", { name: highlightedTitleName });
+
+    expect(getLastRequestParams()).toMatchObject({ datasetIds: ["hq"], types: ["magazine"] });
+    const periodicalSelect = screen.getByRole("combobox", { name: "选择报刊" });
+    fireEvent.click(periodicalSelect);
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["全部报刊", "红旗", "人民日报"]);
+    fireEvent.click(periodicalSelect);
+
+    fireEvent.click(screen.getByRole("tab", { name: "书籍" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "选择书籍" }));
+    expect(screen.queryByRole("option", { name: "纯影印画册" })).toBeNull();
+    expect(await screen.findByRole("option", { name: "毛泽东选集" })).toBeTruthy();
+  });
+
   it("applies a common historical period with one click", async () => {
     renderSearch("/search?keyword=历史");
     await screen.findByRole("heading", { name: highlightedTitleName });
@@ -863,7 +1191,6 @@ describe("SearchPage pagination", () => {
 
     await screen.findByRole("heading", { name: "第2页结果" });
     expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).toMatchObject({ query: "历史", page: 2, size: 10 });
-    expect(screen.getByText("11")).toBeTruthy();
     expect(screen.getByTestId("location").textContent).toBe("/search?keyword=%E5%8E%86%E5%8F%B2&page=2");
     expect(container.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "instant" });
   });
@@ -894,6 +1221,19 @@ describe("SearchPage desktop transport", () => {
     await waitFor(() => expect(search).toHaveBeenCalledTimes(1));
     expect(search.mock.calls[0]?.[0]).toMatchObject({ query: "大寨", page: 1, size: 10, types: ["newspaper"] });
     await screen.findByRole("heading", { name: highlightedTitleName });
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it("relays the enabled magazine scope through the same Electron transport", async () => {
+    vi.stubEnv("VITE_ARCHIVE_SEARCH_DATASETS", "rmrb,hq");
+    const search = vi.fn().mockResolvedValue({ ok: true, status: 200, data: { data: { total: 1, results: [magazineResult] } } });
+    Object.defineProperty(window, "jojoDesktop", { configurable: true, value: { appName: "jojo-desktop", search } });
+
+    renderSearch("/search?keyword=历史&dataset=hq");
+
+    await screen.findByRole("link", { name: /历史\s*文献/ });
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(search.mock.calls[0]?.[0]).toMatchObject({ query: "历史", datasetIds: ["hq"], types: ["magazine"] });
     expect(axios.post).not.toHaveBeenCalled();
   });
 

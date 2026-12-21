@@ -160,3 +160,35 @@ if (!('ImageData' in globalThis)) {
 if (!('Path2D' in globalThis)) {
   Object.defineProperty(globalThis, 'Path2D', { value: MockPath2D, writable: true });
 }
+
+// jsdom 26 replaces globalThis.AbortController with its own realm implementation while
+// leaving Node/undici's globalThis.Request intact; bridge foreign AbortSignals cleanly
+// for React Router 7 data-router navigation requests in unit tests.
+const realGlobal = Function('return globalThis')() as typeof globalThis;
+const NativeRequest = realGlobal.Request;
+const NativeAbortSignal = new NativeRequest('http://localhost').signal.constructor as typeof AbortSignal;
+class JsdomCompatibleRequest extends NativeRequest {
+  private readonly customSignal?: AbortSignal;
+  constructor(input: RequestInfo | URL, init?: RequestInit) {
+    if (init?.signal) {
+      try {
+        super(input, init);
+      } catch (err) {
+        if (!(err instanceof TypeError)) throw err;
+        const { signal, ...rest } = init;
+        super(input, signal.aborted ? { ...rest, signal: NativeAbortSignal.abort(signal.reason) } : rest);
+        this.customSignal = signal;
+      }
+    } else {
+      super(input, init);
+    }
+  }
+  override get signal(): AbortSignal {
+    return this.customSignal ?? super.signal;
+  }
+}
+for (const target of [realGlobal, globalThis, typeof window !== 'undefined' ? window : undefined]) {
+  if (target) {
+    Object.defineProperty(target, 'Request', { value: JsdomCompatibleRequest, configurable: true, writable: true });
+  }
+}

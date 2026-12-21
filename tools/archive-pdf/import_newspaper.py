@@ -26,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urljoin
+from urllib.parse import quote, urljoin, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "content-pipeline"))
 from jojo_format import _adaptive_calendar, _available_dates, _decode_jox, _transform_jox, _write_jox
@@ -56,7 +56,11 @@ def discover_source_pdfs(source_dir: Path) -> list[tuple[date, Path]]:
             y, m, d = (match.group(1), match.group(2), match.group(3)) if match.group(1) else (match.group(4), match.group(5), match.group(6))
             if y != year_dir.name:
                 continue
-            day = date(int(y), int(m), int(d))
+            try:
+                day = date(int(y), int(m), int(d))
+            except ValueError as err:
+                print(f"Warning: skipping invalid calendar date {entry}: {err}", file=sys.stderr, flush=True)
+                continue
             if day in discovered:
                 raise ValueError(f"Duplicate PDF for {day.isoformat()}: {discovered[day]} and {entry}")
             discovered[day] = entry
@@ -520,7 +524,42 @@ def rclone_cache_flags(remote: str, cache: str) -> list[str]:
     ]
 
 
-def rclone_copy(src: Path, dst: str, *, immutable: bool, filters: list[str] | None = None, transfers: int = 24) -> None:
+def load_b2_routes(path: Path) -> list[dict[str, str]]:
+    """Load verified loopback Clash HTTP proxies from b2_proxy.py routes.json."""
+    rows = json.loads(path.read_text(encoding="utf-8")).get("routes", [])
+    if not rows:
+        raise ValueError(f"No routes found in {path}")
+    routes: list[dict[str, str]] = []
+    for row in rows:
+        proxy = str(row["proxy"])
+        parsed = urlsplit(proxy)
+        if parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or not parsed.port:
+            raise ValueError(f"Only loopback HTTP proxies are supported: {proxy}")
+        routes.append({"id": str(row["id"]), "proxy": proxy})
+    return routes
+
+
+def proxy_env(proxy_url: str | None) -> dict[str, str]:
+    env = dict(os.environ)
+    for key in ("http_proxy", "https_proxy", "all_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+        env.pop(key, None)
+    if proxy_url:
+        env["HTTP_PROXY"] = proxy_url
+        env["HTTPS_PROXY"] = proxy_url
+    return env
+
+
+def rclone_copy(
+    src: Path,
+    dst: str,
+    *,
+    immutable: bool,
+    filters: list[str] | None = None,
+    transfers: int = 24,
+    checkers: int = 32,
+    extra_args: list[str] | None = None,
+    env: dict[str, str] | None = None,
+) -> None:
     cache = IMMUTABLE_CACHE if immutable else MUTABLE_CACHE
     cmd = [
         "rclone",
@@ -531,7 +570,7 @@ def rclone_copy(src: Path, dst: str, *, immutable: bool, filters: list[str] | No
         "--transfers",
         str(transfers),
         "--checkers",
-        "32",
+        str(checkers),
         "--retries",
         "5",
         "--low-level-retries",
@@ -542,12 +581,13 @@ def rclone_copy(src: Path, dst: str, *, immutable: bool, filters: list[str] | No
         *rclone_cache_flags(dst, cache),
         *(["--immutable", "--checksum"] if immutable else ["--ignore-times", "--checksum"]),
         *(filters or []),
+        *(extra_args or []),
     ]
     print("$ " + " ".join(cmd), flush=True)
-    subprocess.run(cmd, check=True)
+    subprocess.run(cmd, check=True, env=env)
 
 
-def rclone_copyto(src: Path, dst: str, *, immutable: bool = False) -> None:
+def rclone_copyto(src: Path, dst: str, *, immutable: bool = False, env: dict[str, str] | None = None) -> None:
     cache = IMMUTABLE_CACHE if immutable else MUTABLE_CACHE
     cmd = [
         "rclone",
@@ -563,7 +603,88 @@ def rclone_copyto(src: Path, dst: str, *, immutable: bool = False) -> None:
         *(["--immutable", "--checksum"] if immutable else ["--ignore-times"]),
     ]
     print("$ " + " ".join(cmd), flush=True)
-    subprocess.run(cmd, check=True)
+    subprocess.run(cmd, check=True, env=env)
+
+
+def rclone_list_files(remote_dir: str, *, include_pattern: str, env: dict[str, str] | None = None) -> set[str]:
+    result = subprocess.run(
+        ["rclone", "lsf", "-R", "--files-only", "--include", include_pattern, remote_dir],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    if result.returncode != 0:
+        return set()
+    return {line.strip() for line in result.stdout.splitlines() if line.strip()}
+
+
+def rclone_copy_sharded(
+    src: Path,
+    dst: str,
+    *,
+    rel_paths: list[str],
+    routes: list[dict[str, str]],
+    work_dir: Path,
+    stage_name: str,
+    immutable: bool,
+    transfers_per_route: int = 4,
+) -> None:
+    """Upload rel_paths concurrently across verified local proxy routes, retrying failed shards on healthy routes."""
+    if not rel_paths:
+        print(f"{stage_name}: nothing to upload.", flush=True)
+        return
+    shards_dir = work_dir / "b2-shards"
+    shards_dir.mkdir(parents=True, exist_ok=True)
+    pending = list(rel_paths)
+    healthy = list(routes)
+
+    for round_idx in range(1, 4):
+        buckets: list[list[str]] = [[] for _ in healthy]
+        for idx, rel in enumerate(pending):
+            buckets[idx % len(healthy)].append(rel)
+        active = [(route, bucket) for route, bucket in zip(healthy, buckets) if bucket]
+        print(
+            f"{stage_name} (round {round_idx}): {len(pending)} files across {len(active)} routes "
+            f"({transfers_per_route} transfers/route)",
+            flush=True,
+        )
+
+        def run_shard(pair: tuple[dict[str, str], list[str]]) -> tuple[dict[str, str], list[str], Exception | None]:
+            route, files = pair
+            shard_file = shards_dir / f"{stage_name}-r{round_idx}-{route['id']}.txt"
+            shard_file.write_text("\n".join(files) + "\n", encoding="utf-8")
+            try:
+                rclone_copy(
+                    src,
+                    dst,
+                    immutable=immutable,
+                    transfers=transfers_per_route,
+                    checkers=max(8, transfers_per_route * 2),
+                    extra_args=["--files-from", str(shard_file), "--no-traverse"],
+                    env=proxy_env(route["proxy"]),
+                )
+                return route, files, None
+            except Exception as err:
+                print(f"Route {route['id']} shard failed ({len(files)} files): {err}", file=sys.stderr, flush=True)
+                return route, files, err
+
+        failed_files: list[str] = []
+        next_healthy: list[dict[str, str]] = []
+        with ThreadPoolExecutor(max_workers=len(active)) as pool:
+            for route, files, err in pool.map(run_shard, active):
+                if err is None:
+                    next_healthy.append(route)
+                else:
+                    failed_files.extend(files)
+
+        if not failed_files:
+            return
+        if not next_healthy:
+            raise RuntimeError(f"{stage_name}: all {len(active)} routes failed")
+        pending = failed_files
+        healthy = next_healthy
+    raise RuntimeError(f"{stage_name}: {len(pending)} files still failed after retries")
 
 
 def update_catalog(
@@ -573,11 +694,12 @@ def update_catalog(
     remote: str,
     work_dir: Path,
     dry_run: bool = False,
+    env: dict[str, str] | None = None,
 ) -> Path:
     remote = remote.rstrip("/")
     remote_catalog = work_dir / "remote" / "catalog.jox"
     remote_catalog.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["rclone", "copyto", f"{remote}/catalog.jox", str(remote_catalog), "--retries", "3"], check=True)
+    subprocess.run(["rclone", "copyto", f"{remote}/catalog.jox", str(remote_catalog), "--retries", "3"], check=True, env=env)
     catalog = _decode_jox(remote_catalog, "catalog.jox")
     if catalog.get("formatVersion") != "jojo-catalog/1" or not isinstance(catalog.get("datasets"), list):
         raise ValueError("Unexpected remote catalog.jox format")
@@ -605,42 +727,99 @@ def update_catalog(
     if not any(d.get("datasetId") == dataset_id for d in decoded["datasets"]):
         raise RuntimeError("Catalog round-trip verification failed")
     if not dry_run:
-        rclone_copyto(out, f"{remote}/catalog.jox", immutable=False)
+        rclone_copyto(out, f"{remote}/catalog.jox", immutable=False, env=env)
     print(f"Catalog updated with {dataset_id} ({len(datasets)} datasets, rev {catalog['revision']})", flush=True)
     return out
 
 
-def publish_b2(*, dataset_id: str, pub_title: str, work_dir: Path, remote: str = DEFAULT_REMOTE, skip_catalog: bool = False) -> None:
+def publish_b2(
+    *,
+    dataset_id: str,
+    pub_title: str,
+    work_dir: Path,
+    remote: str = DEFAULT_REMOTE,
+    skip_catalog: bool = False,
+    b2_routes: Path | None = None,
+) -> None:
     remote = remote.rstrip("/")
     delivery_root = work_dir / "delivery"
     items_local = delivery_root / "content" / "newspapers" / dataset_id / "items"
     items_remote = f"{remote}/content/newspapers/{dataset_id}/items"
     index_key = f"content/newspapers/{dataset_id}/index.jox"
+    routes = load_b2_routes(b2_routes) if b2_routes else None
+    primary_env = proxy_env(routes[0]["proxy"]) if routes else None
 
-    print("1/4 Uploading immutable Jox PDF assets...", flush=True)
-    rclone_copy(
-        items_local,
-        items_remote,
-        immutable=True,
-        filters=["--filter", "+ **/*.pdf.jox", "--filter", "- **"],
-        transfers=24,
-    )
+    if routes:
+        prefix = f"content/newspapers/{dataset_id}/items/"
+        summary_path = work_dir / "stage-summary.json"
+        if summary_path.is_file():
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            all_pdfs = [r["asset"].removeprefix(prefix) for r in summary["records"]]
+            all_manifests = [r["manifest"].removeprefix(prefix) for r in summary["records"]]
+        else:
+            all_pdfs = sorted(p.relative_to(items_local).as_posix() for p in items_local.rglob("*.pdf.jox"))
+            all_manifests = sorted(p.relative_to(items_local).as_posix() for p in items_local.rglob("manifest.jox"))
 
-    print("2/4 Uploading item manifests...", flush=True)
-    rclone_copy(
-        items_local,
-        items_remote,
-        immutable=False,
-        filters=["--filter", "+ **/manifest.jox", "--filter", "- **"],
-        transfers=32,
-    )
+        print(f"1/4 Checking existing remote Jox PDFs via {routes[0]['id']}...", flush=True)
+        existing_pdfs = rclone_list_files(items_remote, include_pattern="*.pdf.jox", env=primary_env)
+        remaining_pdfs = [rel for rel in all_pdfs if rel not in existing_pdfs]
+        print(f"1/4 Uploading {len(remaining_pdfs)}/{len(all_pdfs)} immutable Jox PDF assets across {len(routes)} routes...", flush=True)
+        rclone_copy_sharded(
+            items_local,
+            items_remote,
+            rel_paths=remaining_pdfs,
+            routes=routes,
+            work_dir=work_dir,
+            stage_name="pdfs",
+            immutable=True,
+            transfers_per_route=4,
+        )
+        print("1/4 Verifying all immutable Jox PDFs on remote...", flush=True)
+        rclone_copy(
+            items_local,
+            items_remote,
+            immutable=True,
+            filters=["--filter", "+ **/*.pdf.jox", "--filter", "- **"],
+            transfers=16,
+            env=primary_env,
+        )
+
+        print(f"2/4 Uploading {len(all_manifests)} item manifests across {len(routes)} routes...", flush=True)
+        rclone_copy_sharded(
+            items_local,
+            items_remote,
+            rel_paths=all_manifests,
+            routes=routes,
+            work_dir=work_dir,
+            stage_name="manifests",
+            immutable=False,
+            transfers_per_route=8,
+        )
+    else:
+        print("1/4 Uploading immutable Jox PDF assets...", flush=True)
+        rclone_copy(
+            items_local,
+            items_remote,
+            immutable=True,
+            filters=["--filter", "+ **/*.pdf.jox", "--filter", "- **"],
+            transfers=24,
+        )
+
+        print("2/4 Uploading item manifests...", flush=True)
+        rclone_copy(
+            items_local,
+            items_remote,
+            immutable=False,
+            filters=["--filter", "+ **/manifest.jox", "--filter", "- **"],
+            transfers=32,
+        )
 
     print("3/4 Uploading dataset index.jox...", flush=True)
-    rclone_copyto(delivery_root / index_key, f"{remote}/{index_key}", immutable=False)
+    rclone_copyto(delivery_root / index_key, f"{remote}/{index_key}", immutable=False, env=primary_env)
 
     if not skip_catalog:
         print("4/4 Updating catalog.jox...", flush=True)
-        update_catalog(dataset_id=dataset_id, pub_title=pub_title, remote=remote, work_dir=work_dir)
+        update_catalog(dataset_id=dataset_id, pub_title=pub_title, remote=remote, work_dir=work_dir, env=primary_env)
 
 
 def verify_cdn(*, dataset_id: str, work_dir: Path, origin: str = DEFAULT_CDN, sample_count: int = 10) -> None:
@@ -651,6 +830,7 @@ def verify_cdn(*, dataset_id: str, work_dir: Path, origin: str = DEFAULT_CDN, sa
     origin = origin.rstrip("/") + "/"
 
     with requests.Session() as session:
+        session.headers.update({"User-Agent": "JOJO-Verify/1.0"})
         def fetch_jox(key: str) -> dict[str, Any]:
             resp = session.get(urljoin(origin, key), headers={"Cache-Control": "no-cache"}, timeout=30)
             resp.raise_for_status()
@@ -721,6 +901,7 @@ def parse_args() -> argparse.Namespace:
     add_common(p_b2)
     p_b2.add_argument("--remote", default=DEFAULT_REMOTE)
     p_b2.add_argument("--skip-catalog", action="store_true")
+    p_b2.add_argument("--b2-routes", type=Path, default=None)
 
     p_cat = sub.add_parser("update-catalog")
     add_common(p_cat)
@@ -754,7 +935,14 @@ def main() -> None:
     elif args.command == "publish-hf":
         publish_hf(dataset_id=args.dataset_id, pub_title=args.title, work_dir=work_dir, repo=args.repo)
     elif args.command == "publish-b2":
-        publish_b2(dataset_id=args.dataset_id, pub_title=args.title, work_dir=work_dir, remote=args.remote, skip_catalog=args.skip_catalog)
+        publish_b2(
+            dataset_id=args.dataset_id,
+            pub_title=args.title,
+            work_dir=work_dir,
+            remote=args.remote,
+            skip_catalog=args.skip_catalog,
+            b2_routes=args.b2_routes,
+        )
     elif args.command == "update-catalog":
         update_catalog(dataset_id=args.dataset_id, pub_title=args.title, remote=args.remote, work_dir=work_dir, dry_run=args.dry_run)
     elif args.command == "verify":

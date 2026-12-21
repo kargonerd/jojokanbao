@@ -21,7 +21,7 @@ test.beforeEach(async ({ page }) => {
     const publication = key.split("/")[2] ?? "rmrb";
     let value: unknown;
     if (key === "catalog.jox") {
-      value = { formatVersion: "jojo-catalog/1", datasets: ["rmrb", "ckxx", "whb", "hq", "rmhb", "sjzs"].map(datasetId => ({ datasetId, indexObject: `content/newspapers/${datasetId}/index.jox` })) };
+      value = { formatVersion: "jojo-catalog/1", datasets: ["rmrb", "ckxx", "whb", "jfjb", "hq", "rmhb", "sjzs"].map(datasetId => ({ datasetId, indexObject: `content/newspapers/${datasetId}/index.jox` })) };
     } else if (key.endsWith("/index.jox")) {
       value = { formatVersion: "jojo-delivery-index/1", datasetId: publication,
         itemPath: "items/{YYYY}/{MM}/{YYYY-MM-DD}/manifest.jox",
@@ -537,7 +537,7 @@ test("mobile PDF slots omit text layers, keep their page ratio, and evict distan
   await expect(qualitySlider).toHaveAttribute("max", "3");
   const defaultQualityWidth = await page.locator("#page-6 canvas").evaluate((canvas) => (canvas as HTMLCanvasElement).width);
   await qualitySlider.fill("1");
-  await expect(page.getByText("清晰度 (1)")).toBeVisible();
+  await expect(page.getByText("标准", { exact: true })).toBeVisible();
   await expect.poll(() => page.locator("#page-6 canvas").evaluate((canvas) => (canvas as HTMLCanvasElement).width)).toBeLessThan(defaultQualityWidth);
   const lowQualityWidth = await page.locator("#page-6 canvas").evaluate((canvas) => (canvas as HTMLCanvasElement).width);
   await qualitySlider.fill("3");

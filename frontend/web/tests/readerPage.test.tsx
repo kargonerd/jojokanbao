@@ -561,12 +561,14 @@ describe("ReaderPage toolbar interactions", () => {
     expect(clarity.value).toBe("2");
     expect(clarity.min).toBe("1");
     expect(clarity.max).toBe("3");
+    expect(screen.getByText("高清")).toBeTruthy();
+    expect(screen.queryByText(/清晰度\s*\(/)).toBeNull();
     fireEvent.change(clarity, { target: { value: "1" } });
     expect(latestViewerProps().quality).toBe(1);
-    expect(screen.getByText("清晰度 (1)")).toBeTruthy();
+    expect(screen.getByText("标准")).toBeTruthy();
     fireEvent.change(clarity, { target: { value: "3" } });
     expect(latestViewerProps().quality).toBe(3);
-    expect(screen.getByText("清晰度 (3)")).toBeTruthy();
+    expect(screen.getByText("超清")).toBeTruthy();
 
     const zoom = screen.getByRole("slider", { name: "页面缩放" }) as HTMLInputElement;
     expect(zoom.step).toBe("0.25");

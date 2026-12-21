@@ -1,8 +1,11 @@
 import {
   ARCHIVE_PUBLICATION_BY_ID,
   ARCHIVE_PUBLICATION_NAMES,
+  archiveMagazineIssueId,
+  formatArchiveIssueLabel,
   isLibrarySourceEnabled,
   searchResultTitle,
+  supportsJojoDatasetSearch,
   toSearchApiDate,
   type ArchivePublicationName,
 } from "@jojo/content";
@@ -25,6 +28,7 @@ import { IS_EINK_RELEASE } from "../config/appVariant";
 import { impactHaptic } from "../lib/haptics";
 import { REMOVE_CLIPPED_SUBVIEWS } from "../lib/nativePerformance";
 import { loadMobileBooks, type MobileBook } from "../lib/books";
+import { loadMobilePeriodicals, type MobilePeriodical } from "../lib/periodicals";
 import { searchArchive, searchBooks, type ArchiveSearchResult, type BookSearchResult } from "../lib/search";
 import type { RootStackParamList } from "../navigation/types";
 import { useMobileStore } from "../store/mobileStore";
@@ -41,7 +45,7 @@ const SEARCH_SCOPES: readonly { value: SearchScope; label: string }[] = [
 ];
 
 function isBookResult(item: SearchListItem): item is BookSearchResult {
-  return (item as BookSearchResult).itemId !== undefined;
+  return "chapterId" in item;
 }
 
 function isPeriodicalResult(item: SearchListItem): item is ArchiveSearchResult {
@@ -51,7 +55,7 @@ function isPeriodicalResult(item: SearchListItem): item is ArchiveSearchResult {
 // Load-more appends pages while the index keeps changing, so hits that shift
 // across page boundaries must not show up twice.
 function periodicalKey(item: ArchiveSearchResult) {
-  return item.documentId || `${item.datasetId}:${item.date}:${item.page}:${item.title}`;
+  return item.documentId || `${item.datasetId}:${item.itemId || item.date}:${item.page}:${item.title}`;
 }
 
 function bookKey(item: BookSearchResult) {
@@ -72,55 +76,97 @@ interface PageBatch {
 
 // Results carry their own dataset id, so a periodical added to the content
 // index renders under its real name without another client change.
-function publicationOf(datasetId: string) {
-  return ARCHIVE_PUBLICATION_NAMES.includes(datasetId as ArchivePublicationName)
-    ? ARCHIVE_PUBLICATION_BY_ID[datasetId as ArchivePublicationName]
-    : ARCHIVE_PUBLICATION_BY_ID.rmrb;
+function publicationOf(datasetId: string, periodicals?: readonly MobilePeriodical[]) {
+  const dynamicMatch = periodicals?.find((item) => item.datasetId === datasetId || item.id === datasetId);
+  if (dynamicMatch) {
+    return {
+      id: dynamicMatch.datasetId,
+      title: dynamicMatch.title,
+      type: dynamicMatch.type,
+      isLegacy: ARCHIVE_PUBLICATION_NAMES.includes(datasetId as ArchivePublicationName),
+    };
+  }
+  if (ARCHIVE_PUBLICATION_NAMES.includes(datasetId as ArchivePublicationName)) {
+    const known = ARCHIVE_PUBLICATION_BY_ID[datasetId as ArchivePublicationName];
+    return {
+      id: datasetId,
+      title: known.title,
+      type: known.type,
+      isLegacy: true,
+    };
+  }
+  return {
+    id: datasetId || "rmrb",
+    title: datasetId || ARCHIVE_PUBLICATION_BY_ID.rmrb.title,
+    type: "newspaper" as const,
+    isLegacy: false,
+  };
 }
 
 const SearchResultRow = memo(function SearchResultRow({
   item,
   index,
   theme,
+  periodicals,
   expanded,
   onToggleExpanded,
-  onPress,
+  onOpenIssue,
 }: {
   item: ArchiveSearchResult;
   index: number;
   theme: MobileTheme;
+  periodicals?: readonly MobilePeriodical[];
   expanded: boolean;
   onToggleExpanded: () => void;
-  onPress: () => void;
+  onOpenIssue: (publication: string, issueId: string, publicationTitle?: string) => void;
 }) {
+  const publication = publicationOf(item.datasetId, periodicals);
+  const dynamicMeta = periodicals?.find((entry) => entry.datasetId === item.datasetId || entry.id === item.datasetId);
+  const hasPdf = dynamicMeta?.capabilities?.pdf !== false;
+  const openActionLabel = hasPdf ? "查看原版 PDF" : "阅读原文";
+  const magazine = item.type === "magazine" || publication.type === "magazine";
+  const issueId = magazine && publication.isLegacy
+    ? archiveMagazineIssueId(publication.id as ArchivePublicationName, item.itemId)
+    : magazine
+      ? (item.itemId.includes(":") ? item.itemId.slice(item.itemId.indexOf(":") + 1) : item.itemId)
+      : item.date.replaceAll("-", "");
+  const issueLabel = magazine
+    ? item.itemTitle || (issueId ? formatArchiveIssueLabel(issueId) : "")
+    : item.date;
+  const onPress = issueId
+    ? () => onOpenIssue(publication.id, issueId, publication.isLegacy ? undefined : publication.title)
+    : undefined;
+
   return (
     <View style={[styles.result, { borderBottomColor: theme.rule }]}>
       <Text style={[styles.resultIndex, { color: theme.red, borderBottomColor: theme.red, fontFamily: theme.sans }]}>
         {String(index + 1).padStart(2, "0")}
       </Text>
       <View style={styles.resultCopy}>
-        <Pressable accessibilityRole="button" accessibilityLabel={`查看原版 PDF：${item.title || "未命名文章"}`} onPress={onPress}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`${openActionLabel}：${item.title || "未命名文章"}`} disabled={!onPress} onPress={onPress}>
           <Text style={[styles.resultTitle, { color: theme.ink, fontFamily: theme.serif }]}>{item.title || "未命名文章"}</Text>
         </Pressable>
         <View style={styles.tags}>
-          <Text style={[styles.tag, { color: theme.red, borderColor: theme.rule, fontFamily: theme.sans }]}>{publicationOf(item.datasetId).title}</Text>
-          <Text style={[styles.tag, { color: theme.muted, borderColor: theme.rule, fontFamily: theme.sans }]}>{item.date}</Text>
-          {item.page > 0 ? <Text style={[styles.tag, { color: theme.muted, borderColor: theme.rule, fontFamily: theme.sans }]}>第 {item.page} 版</Text> : null}
+          <Text style={[styles.tag, { color: theme.red, borderColor: theme.rule, fontFamily: theme.sans }]}>{publication.title}</Text>
+          {issueLabel ? <Text style={[styles.tag, { color: theme.muted, borderColor: theme.rule, fontFamily: theme.sans }]}>{issueLabel}</Text> : null}
+          {item.page > 0 ? <Text style={[styles.tag, { color: theme.muted, borderColor: theme.rule, fontFamily: theme.sans }]}>{`第 ${item.page} ${magazine ? "页" : "版"}`}</Text> : null}
         </View>
         <Text
           selectable={expanded}
           style={[styles.resultText, { color: expanded ? theme.ink : theme.muted, fontFamily: theme.serif }]}
           numberOfLines={expanded ? undefined : 3}
-        >{item.content.trim() ? item.content : "暂无文字内容，可查看原版 PDF。"}</Text>
+        >{item.content.trim() ? item.content : onPress ? (hasPdf ? "暂无文字内容，可查看原版 PDF。" : "暂无文字摘录，可打开原文阅读。") : "暂无文字内容。"}</Text>
         <View style={styles.resultActions}>
           {item.content.trim() ? (
             <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={onToggleExpanded} style={styles.resultAction}>
               <Text style={[styles.resultActionText, { color: theme.red, fontFamily: theme.sans }]}>{expanded ? "收起全文" : "显示全文"}</Text>
             </Pressable>
           ) : null}
-          <Pressable accessibilityRole="button" onPress={onPress} style={styles.resultAction}>
-            <Text style={[styles.resultActionText, { color: theme.red, fontFamily: theme.sans }]}>查看原版 PDF</Text>
-          </Pressable>
+          {onPress ? (
+            <Pressable accessibilityRole="button" onPress={onPress} style={styles.resultAction}>
+              <Text style={[styles.resultActionText, { color: theme.red, fontFamily: theme.sans }]}>{openActionLabel}</Text>
+            </Pressable>
+          ) : null}
         </View>
       </View>
     </View>
@@ -177,6 +223,7 @@ export function SearchScreen() {
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [dateRange, setDateRange] = useState<SearchDateRange>(EMPTY_SEARCH_DATE_RANGE);
   const [results, setResults] = useState<ArchiveSearchResult[]>([]);
+  const [periodicals, setPeriodicals] = useState<MobilePeriodical[]>([]);
   const [bookResults, setBookResults] = useState<BookSearchResult[]>([]);
   const [visibleBooks, setVisibleBooks] = useState<MobileBook[]>([]);
   const [booksReady, setBooksReady] = useState(false);
@@ -198,6 +245,16 @@ export function SearchScreen() {
   dateRangeRef.current = dateRange;
   const booksRef = useRef(visibleBooks);
   booksRef.current = visibleBooks;
+  const periodicalsRef = useRef(periodicals);
+  periodicalsRef.current = periodicals;
+
+  useEffect(() => {
+    let active = true;
+    void loadMobilePeriodicals()
+      .then((items) => { if (active) setPeriodicals(items); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
 
   // Book search needs the delivery catalog for its source filter and for
   // resolving each result's canonical dataset; it stays lazy until needed.
@@ -218,11 +275,18 @@ export function SearchScreen() {
 
   async function fetchPeriodicalPage(keyword: string, nextPage: number, signal: AbortSignal): Promise<PageBatch> {
     const { startDate, endDate } = dateRangeRef.current;
+    const searchable = periodicalsRef.current.filter((entry) => supportsJojoDatasetSearch(entry));
     const response = await searchArchive({
       keyword,
       page: nextPage,
       size: PAGE_SIZE,
       signal,
+      ...(searchable.length > 0
+        ? {
+          datasetIds: searchable.map((entry) => entry.datasetId),
+          types: [...new Set(searchable.map((entry) => entry.type))],
+        }
+        : {}),
       ...(startDate && endDate ? { startDate: toSearchApiDate(startDate), endDate: toSearchApiDate(endDate) } : {}),
     });
     return { batch: response.results, total: response.total, reachedEnd: response.results.length < PAGE_SIZE };
@@ -434,7 +498,7 @@ export function SearchScreen() {
           extraData={expandedResults}
           keyExtractor={(item, index) => isBookResult(item)
             ? `${item.datasetId}:${item.itemId}:${item.chapterId}:${index}`
-            : `${item.datasetId}:${item.date}:${item.page}:${index}`}
+            : `${item.datasetId}:${item.itemId || item.date}:${item.page}:${index}`}
           renderItem={({ item, index }) => isBookResult(item) ? (
             <BookResultRow
               item={item}
@@ -447,6 +511,7 @@ export function SearchScreen() {
               item={item}
               index={(page - 1) * PAGE_SIZE + index}
               theme={theme}
+              periodicals={periodicals}
               expanded={expandedResults.has(index)}
               onToggleExpanded={() => setExpandedResults((previous) => {
                 const next = new Set(previous);
@@ -454,9 +519,10 @@ export function SearchScreen() {
                 else next.add(index);
                 return next;
               })}
-              onPress={() => navigation.navigate("Reader", {
-                publication: publicationOf(item.datasetId).id,
-                issueId: item.date.replaceAll("-", ""),
+              onOpenIssue={(publication, issueId, publicationTitle) => navigation.navigate("Reader", {
+                publication,
+                ...(publicationTitle ? { publicationTitle } : {}),
+                issueId,
                 page: item.page || undefined,
                 searchQuery: submittedQuery,
                 searchTitle: searchResultTitle(item.title),

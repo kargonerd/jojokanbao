@@ -30,6 +30,13 @@ pnpm notices:check
 - <https://github.com/mozilla/pdf.js>
 - <https://www.apache.org/licenses/LICENSE-2.0>
 
+### PDFium 与 PdfiumAndroid
+
+Android 原生报刊 PDF 阅读器通过 Gradle 依赖 `io.legere:pdfiumandroid`（Apache License 2.0）调用 Chromium `PDFium`（BSD-3-Clause）完成本地分块渲染与文字定位；iOS 原生阅读器直接调用系统内置 `PDFKit` 框架：
+
+- <https://github.com/oothp/PdfiumAndroid>
+- <https://pdfium.googlesource.com/pdfium/>
+
 ## Python 依赖
 
 Python 依赖及版本范围记录在 `backend/requirements*.txt`、各 `tools/` 子项目和
@@ -44,6 +51,14 @@ JOJO、JOJO 看报的名称和品牌素材不因源代码许可证而授予商�
 相关报刊名称、版面和图像的权利属于各自权利人，不在 AGPL 源代码许可范围内。
 用户通过本项目访问、导入或生成的报刊、书籍和其他内容也不因使用本软件而改变其
 原有权利归属。
+
+### 《红旗》档案
+
+《红旗》规范导入工具和数据整理参考 [Oranger579/hongqi-archive](https://github.com/Oranger579/hongqi-archive)，
+其代码采用 MIT 许可证。历史报刊文本及原刊扫描来源包括
+[banned-historical-archives2](https://github.com/banned-historical-archives/banned-historical-archives2)。
+OCR 整理文本可能存在误差，正式引用请核对原刊扫描件。历史史料保留各自适用的权利声明，
+本项目不以 AGPL 或 MIT 重新许可这些史料。
 
 如果新增需要随源码或构建产物分发的第三方代码、字体、图像或数据，请在合并前
 确认再分发权限，并同步更新本文件。

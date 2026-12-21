@@ -76,11 +76,12 @@ jobs:
         id: edgeone_deploy
         continue-on-error: true
         run: |
-          set -o pipefail
-          pnpm dlx edgeone@1.6.26 makers deploy "$EDGEONE_UPLOAD_FROM_PATH" \
-            --name "$EDGEONE_PROJECT_NAME" \
-            --token "$EDGEONE_API_TOKEN" \
-            --env "$EDGEONE_DEPLOY_ENV" 2>&1 | tee "$RUNNER_TEMP/edgeone-deploy.log"
+          node infrastructure/edgeone/deploy-with-retry.mjs \
+            --log-file "$RUNNER_TEMP/edgeone-deploy.log" -- \
+            pnpm dlx edgeone@1.6.26 makers deploy "$EDGEONE_UPLOAD_FROM_PATH" \
+              --name "$EDGEONE_PROJECT_NAME" \
+              --token "$EDGEONE_API_TOKEN" \
+              --env "$EDGEONE_DEPLOY_ENV"
 
       - name: Diagnose failed EdgeOne deployment
         if: steps.edgeone_deploy.outcome == 'failure'

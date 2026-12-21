@@ -7,6 +7,40 @@ export type JojoPublicationStatus = "draft" | "published";
 export type JojoContentAccess = "public" | "authenticated";
 export type JojoContentState = "available" | "missing";
 export type JojoArticleContentState = JojoContentState | "rejected";
+export type JojoItemReadingMode = "pdf" | "text" | "ebook";
+
+export type JojoContentNatureTag = "报纸" | "期刊" | "图书";
+export type JojoThemeTag =
+  | "马列毛经典"
+  | "哲学"
+  | "政治经济学"
+  | "党史文献"
+  | "人物传记"
+  | "文学";
+
+export interface JojoDatasetTags {
+  /** Content form filters such as 报纸, 期刊, 图书. */
+  types?: string[];
+  /** Library category filters (0 or more). */
+  themes?: string[];
+  /** Display-only tags (never used for filtering). */
+  labels?: string[];
+}
+
+export interface JojoDatasetCapabilities {
+  pdf?: boolean;
+  text?: boolean;
+  ebook?: boolean;
+  search?: boolean;
+  ai?: boolean;
+}
+
+export interface JojoPeriodicalDisplayConfig {
+  issueScheme: "calendar-date" | "group-issue";
+  defaultItemKey?: string;
+  resolutionControl?: boolean;
+  enableTextLayer?: boolean;
+}
 
 export interface JojoAdaptiveCalendarMembers {
   months?: string[];
@@ -38,6 +72,17 @@ export interface JojoCatalogEntry {
   type: JojoDatasetType;
   title: string;
   language: string;
+  description?: string;
+  authors?: string[];
+  publisher?: string;
+  yearsLabel?: string;
+  yearRange?: [number, number | null];
+  coverObject?: string;
+  coverSha256?: string;
+  sortWeight?: number;
+  tags?: JojoDatasetTags;
+  capabilities?: JojoDatasetCapabilities;
+  periodical?: JojoPeriodicalDisplayConfig;
   itemCount?: number;
   indexObject: string;
   /** Only an explicit true exposes this Dataset to AI retrieval. */
@@ -60,6 +105,10 @@ export interface JojoDatasetItemSummary {
   type: JojoItemType;
   order: number;
   title: string;
+  groupLabel?: string;
+  issueLabel?: string;
+  publishedDate?: string;
+  availability?: JojoItemAvailability;
   manifestObject: string;
   publicationStatus?: JojoPublicationStatus;
   access?: JojoContentAccess;
@@ -74,6 +123,16 @@ export interface JojoDatasetIndex {
   title: string;
   language: string;
   description?: string;
+  authors?: string[];
+  publisher?: string;
+  yearsLabel?: string;
+  yearRange?: [number, number | null];
+  coverObject?: string;
+  coverSha256?: string;
+  sortWeight?: number;
+  tags?: JojoDatasetTags;
+  capabilities?: JojoDatasetCapabilities;
+  periodical?: JojoPeriodicalDisplayConfig;
   /** Only an explicit true exposes this Dataset to AI retrieval. */
   aiEnabled?: boolean;
   publicationStatus?: JojoPublicationStatus;
@@ -96,6 +155,14 @@ export interface JojoCanonicalDataset {
   access?: JojoContentAccess;
   librarySource?: LibrarySourceId;
   description?: string;
+  authors?: string[];
+  publisher?: string;
+  yearsLabel?: string;
+  yearRange?: [number, number | null];
+  sortWeight?: number;
+  tags?: JojoDatasetTags;
+  capabilities?: JojoDatasetCapabilities;
+  periodical?: JojoPeriodicalDisplayConfig;
   itemPath: string;
   availability?: JojoPeriodicalAvailability;
   items?: JojoDatasetItemSummary[];
@@ -133,6 +200,9 @@ export interface JojoArticleDescriptor {
   id: string;
   order: number;
   title: string;
+  authors?: string[];
+  page?: number;
+  pageLabel?: string;
   characterCount: number;
   status: JojoArticleContentState;
   object: string | null;
@@ -218,7 +288,9 @@ export interface JojoItemManifest {
     schema: "jojo-content/book/1" | "jojo-content/newspaper/1" | "jojo-content/magazine/1";
     toc?: JojoTocNode[];
     chapters?: JojoChapterDescriptor[];
+    pages?: JojoCanonicalPage[];
     articles?: JojoArticleDescriptor[];
+    placements?: JojoCanonicalPlacement[];
   };
   contentStats: JojoContentStats;
   search?: JojoBookSearchDescriptor;

@@ -38,7 +38,7 @@ test.describe("JOJO Web", () => {
 
   test("production CSS keeps component-specific input states", async ({ page }) => {
     await page.goto("/");
-    const homeSearch = page.getByPlaceholder("搜索书名");
+    const homeSearch = page.getByPlaceholder("搜索报刊、书名");
     await expect(homeSearch).toHaveCSS("border-top-width", "0px");
     await expect(homeSearch).toHaveCSS("border-right-width", "0px");
     await expect(homeSearch).toHaveCSS("border-bottom-width", "0px");

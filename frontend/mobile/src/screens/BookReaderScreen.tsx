@@ -1,13 +1,23 @@
-import { libraryBookPolicy, isLibrarySourceEnabled } from "@jojo/content";
+import {
+  ARCHIVE_CDN_ORIGIN,
+  ARCHIVE_WEB_ORIGIN,
+  libraryBookPolicy,
+  isLibrarySourceEnabled,
+  resolveItemReadingModes,
+  bookProgressPercent,
+  estimatedReadingMinutes,
+  formatReadingTime,
+  type SpeechLocation,
+  type SpeechReadingPosition,
+} from "@jojo/content";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { bookProgressPercent, estimatedReadingMinutes, formatReadingTime, type SpeechLocation, type SpeechReadingPosition } from "@jojo/content";
 import { createReadingAttempt } from "@jojo/analytics";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useIsFocused } from "@react-navigation/native";
 import { StatusBar } from "expo-status-bar";
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, FlatList, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { mobileBookshelfContains, setMobileBookshelf } from "../account/accountData";
@@ -82,6 +92,12 @@ const useCursorPages = createUseCursorPages({ useCallback, useEffect, useRef, us
 type Props = NativeStackScreenProps<RootStackParamList, "BookReader">;
 type ReaderTool = "toc" | "search" | "ai" | "progress" | "notes" | "text";
 type AiMessage = { role: "user" | "assistant"; content: string; references?: MobileBookAgentReference[] };
+function safeHost(value: string): string {
+  try { return new URL(value).host; } catch { return ""; }
+}
+
+const configuredPdfReaderOrigin = process.env.EXPO_PUBLIC_READER_BASE?.trim() || ARCHIVE_WEB_ORIGIN;
+
 function displayAiAnswer(content: string, references?: MobileBookAgentReference[]): string {
   const available = new Set((references ?? []).flatMap((reference) => reference.citationId ? [reference.citationId] : []));
   const numbers = new Map<string, number>();
@@ -159,7 +175,15 @@ export function BookReaderScreen({ route, navigation }: Props) {
   const claimLegacyBookAnnotations = useMobileStore((state) => state.claimLegacyBookAnnotations);
 
   const theme = useMemo(() => readerTheme(bookPaperColor), [bookPaperColor]);
+  const pdfWebViewRef = useRef<WebView>(null);
+  const allowedPdfHosts = useMemo(
+    () => new Set([safeHost(configuredPdfReaderOrigin), safeHost(ARCHIVE_CDN_ORIGIN)]),
+    [],
+  );
   const [loaded, setLoaded] = useState<LoadedMobileBookItem>();
+  const [pdfReaderUrl, setPdfReaderUrl] = useState("");
+  const [pdfReaderLoading, setPdfReaderLoading] = useState(false);
+  const [pdfReaderError, setPdfReaderError] = useState("");
   const [chapter, setChapter] = useState<LoadedMobileBookChapter>();
   const [activeChapterId, setActiveChapterId] = useState("");
   const [itemLoading, setItemLoading] = useState(true);
@@ -338,6 +362,9 @@ export function BookReaderScreen({ route, navigation }: Props) {
       setConversationId(undefined);
     }
     setLoaded(undefined);
+    setPdfReaderUrl("");
+    setPdfReaderLoading(false);
+    setPdfReaderError("");
     setChapter(undefined);
     scrollGenerationRef.current += 1;
     scrollSeekRef.current += 1;
@@ -350,6 +377,14 @@ export function BookReaderScreen({ route, navigation }: Props) {
     void loadMobileBookItem(datasetId, itemKey, controller.signal)
       .then((value) => {
         if (!active) return;
+        const modes = resolveItemReadingModes(value.manifest);
+        if (!modes.ebook && (modes.pdf || modes.text)) {
+          setLoaded(value);
+          setPdfReaderError("");
+          setPdfReaderLoading(true);
+          setPdfReaderUrl(`${configuredPdfReaderOrigin.replace(/\/+$/, "")}/book/${encodeURIComponent(datasetId)}/${encodeURIComponent(itemKey)}`);
+          return;
+        }
         const savedBook = !initialChapterId && !initialAnchorId && !initialText
           ? useMobileStore.getState().recentBooks.find((candidate) => (
             candidate.datasetId === datasetId && candidate.itemKey === itemKey
@@ -1054,6 +1089,103 @@ export function BookReaderScreen({ route, navigation }: Props) {
 
   const sheetBottom = insets.bottom + 64;
   if (loaded && !isLibrarySourceEnabled(libraryBookPolicy(loaded.book, loaded.volume, loaded.manifest).librarySource, librarySources)) return <SafeAreaView><Text>这本书的书源已关闭</Text><Pressable onPress={() => navigation.navigate("Settings", { section: "library" })}><Text>前往资料库设置 →</Text></Pressable></SafeAreaView>;
+  if (pdfReaderUrl) {
+    const pdfTheme = mobileTheme;
+    return (
+      <SafeAreaView edges={["top", "bottom"]} style={[styles.safe, { backgroundColor: pdfTheme.paper }]}>
+        {focused ? <StatusBar style="dark" /> : null}
+        <ReaderEnvironment />
+        <View style={{ flexDirection: "row", alignItems: "center", height: 52, paddingHorizontal: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: pdfTheme.ruleDark, backgroundColor: pdfTheme.paper }}>
+          <Pressable accessibilityRole="button" accessibilityLabel="返回" hitSlop={10} onPress={() => navigation.goBack()} style={{ width: 40, height: 44, alignItems: "center", justifyContent: "center" }}>
+            <Ionicons name="chevron-back" size={24} color={pdfTheme.ink} />
+          </Pressable>
+          <Text numberOfLines={1} style={{ flex: 1, fontSize: 15, fontWeight: "900", color: pdfTheme.ink, fontFamily: pdfTheme.serif }}>{title || loaded?.manifest.title || bookTitle}</Text>
+          <Pressable accessibilityRole="link" accessibilityLabel="在浏览器中打开" hitSlop={8} onPress={() => void Linking.openURL(pdfReaderUrl)} style={{ width: 40, height: 44, alignItems: "center", justifyContent: "center" }}>
+            <Ionicons name="open-outline" size={20} color={pdfTheme.ink} />
+          </Pressable>
+        </View>
+        <View style={{ flex: 1 }}>
+          <WebView
+            ref={pdfWebViewRef}
+            source={{ uri: pdfReaderUrl }}
+            originWhitelist={["https://*", "http://*"]}
+            javaScriptEnabled
+            domStorageEnabled
+            sharedCookiesEnabled
+            thirdPartyCookiesEnabled={false}
+            setSupportMultipleWindows={false}
+            overScrollMode={IS_EINK_RELEASE ? "never" : "always"}
+            contentInsetAdjustmentBehavior="never"
+            applicationNameForUserAgent="JOJOKanbaoMobile/1.0"
+            onShouldStartLoadWithRequest={(request) => {
+              if (request.url === "about:blank") return true;
+              if (allowedPdfHosts.has(safeHost(request.url))) return true;
+              void Linking.openURL(request.url);
+              return false;
+            }}
+            onLoadStart={() => {
+              setPdfReaderLoading(true);
+              setPdfReaderError("");
+            }}
+            onLoadEnd={() => {
+              setPdfReaderLoading(false);
+              readingAttempt.loaded();
+            }}
+            onError={() => {
+              setPdfReaderLoading(false);
+              setPdfReaderError("无法加载书籍内容");
+              readingAttempt.failed();
+            }}
+            onHttpError={() => {
+              setPdfReaderLoading(false);
+              setPdfReaderError("无法加载书籍内容");
+              readingAttempt.failed();
+            }}
+            renderError={() => (
+              <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, backgroundColor: pdfTheme.paper }}>
+                <Ionicons name="cloud-offline-outline" size={34} color={pdfTheme.red} />
+                <Text style={{ marginTop: 14, fontSize: 18, fontWeight: "900", color: pdfTheme.ink, fontFamily: pdfTheme.serif }}>无法加载书籍内容</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setPdfReaderError("");
+                    setPdfReaderLoading(true);
+                    pdfWebViewRef.current?.reload();
+                  }}
+                  style={{ marginTop: 20, borderWidth: 1, borderColor: pdfTheme.red, paddingHorizontal: 22, paddingVertical: 11 }}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: "900", color: pdfTheme.red, fontFamily: pdfTheme.sans }}>重新加载</Text>
+                </Pressable>
+              </View>
+            )}
+            style={{ flex: 1, backgroundColor: pdfTheme.paper }}
+          />
+          {pdfReaderError ? (
+            <View style={{ ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center", padding: 32, backgroundColor: pdfTheme.paper }}>
+              <Ionicons name="cloud-offline-outline" size={34} color={pdfTheme.red} />
+              <Text accessibilityRole="alert" style={{ marginTop: 14, fontSize: 18, fontWeight: "900", color: pdfTheme.ink, fontFamily: pdfTheme.serif }}>{pdfReaderError}</Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setPdfReaderError("");
+                  setPdfReaderLoading(true);
+                  pdfWebViewRef.current?.reload();
+                }}
+                style={{ marginTop: 20, borderWidth: 1, borderColor: pdfTheme.red, paddingHorizontal: 22, paddingVertical: 11 }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: "900", color: pdfTheme.red, fontFamily: pdfTheme.sans }}>重新加载</Text>
+              </Pressable>
+            </View>
+          ) : pdfReaderLoading ? (
+            <View pointerEvents="none" style={{ ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center", gap: 10, backgroundColor: pdfTheme.paper }}>
+              {IS_EINK_RELEASE ? null : <ActivityIndicator color={pdfTheme.red} />}
+              <Text style={{ fontSize: 11, fontWeight: "700", color: pdfTheme.muted, fontFamily: pdfTheme.sans }}>正在加载书籍内容</Text>
+            </View>
+          ) : null}
+        </View>
+      </SafeAreaView>
+    );
+  }
   return (
     <SafeAreaView edges={["top", "bottom"]} style={[styles.safe, { backgroundColor: theme.paper }]}>
       {focused ? <StatusBar style={!IS_EINK_RELEASE && bookPaperColor === "dark" ? "light" : "dark"} /> : null}

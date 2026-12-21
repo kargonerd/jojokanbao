@@ -1,4 +1,9 @@
-import type { JojoAdaptiveCalendar, JojoAdaptiveCalendarMembers } from "./types";
+import type {
+  JojoAdaptiveCalendar,
+  JojoAdaptiveCalendarMembers,
+  JojoDatasetItemSummary,
+  JojoDatasetType,
+} from "./types";
 
 export const ARCHIVE_WEB_ORIGIN = "https://reader.jojokanbao.cn";
 export const ARCHIVE_CDN_ORIGIN = "https://blacknews.jojokanbao.cn";
@@ -6,7 +11,7 @@ export const ARCHIVE_CDN_ORIGIN = "https://blacknews.jojokanbao.cn";
 // `/content/search` endpoint; every client now goes through CONTENT_SEARCH_API.
 export const CONTENT_SEARCH_API = "https://s1.jojokanbao.cn/content/search";
 
-export const ARCHIVE_PUBLICATION_NAMES = ["rmrb", "ckxx", "whb", "hq", "rmhb", "sjzs"] as const;
+export const ARCHIVE_PUBLICATION_NAMES = ["rmrb", "ckxx", "whb", "jfjb", "hq", "rmhb", "sjzs"] as const;
 export type ArchivePublicationName = (typeof ARCHIVE_PUBLICATION_NAMES)[number];
 
 export interface ArchivePublicationSummary {
@@ -23,6 +28,7 @@ export const ARCHIVE_PUBLICATIONS = [
   { id: "rmrb", title: "人民日报", englishTitle: "PEOPLE'S DAILY", years: "1946 — 至今", kind: "报纸", type: "newspaper", defaultIssueId: "19760910" },
   { id: "ckxx", title: "参考消息", englishTitle: "REFERENCE NEWS", years: "1957 — 1998", kind: "报纸", type: "newspaper", defaultIssueId: "19760910" },
   { id: "whb", title: "文汇报", englishTitle: "WEN HUI BAO", years: "1938 — 1999", kind: "报纸", type: "newspaper", defaultIssueId: "19760910" },
+  { id: "jfjb", title: "解放军报", englishTitle: "JIEFANGJUN BAO", years: "1956 — 2014", kind: "报纸", type: "newspaper", defaultIssueId: "19760910" },
   { id: "hq", title: "红旗", englishTitle: "RED FLAG", years: "1958 — 1988", kind: "杂志", type: "magazine", defaultIssueId: "196419" },
   { id: "rmhb", title: "人民画报", englishTitle: "CHINA PICTORIAL", years: "1950 — 1976", kind: "杂志", type: "magazine", defaultIssueId: "197292" },
   { id: "sjzs", title: "世界知识", englishTitle: "WORLD AFFAIRS", years: "1934 — 2025", kind: "杂志", type: "magazine", defaultIssueId: "196513" },
@@ -32,32 +38,92 @@ export const ARCHIVE_PUBLICATION_BY_ID = Object.fromEntries(
   ARCHIVE_PUBLICATIONS.map((publication) => [publication.id, publication]),
 ) as Record<ArchivePublicationName, ArchivePublicationSummary>;
 
+export function isValidDatasetId(value: string): boolean {
+  return /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
+}
+
+export function isValidIssueKey(value: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(value);
+}
+
+export function getArchiveSearchPublications(config?: string): ArchivePublicationSummary[] {
+  const ids = [...new Set(config?.split(",").map((id) => id.trim()))];
+  const publications = ids
+    .filter((id): id is ArchivePublicationName => Object.prototype.hasOwnProperty.call(ARCHIVE_PUBLICATION_BY_ID, id))
+    .map((id) => ARCHIVE_PUBLICATION_BY_ID[id]);
+  return publications.length ? publications : [ARCHIVE_PUBLICATION_BY_ID.rmrb];
+}
+
+export function archiveSearchScope(publications: readonly ArchivePublicationSummary[]) {
+  return {
+    datasetIds: publications.map((publication) => publication.id),
+    types: [...new Set(publications.map((publication) => publication.type))],
+  };
+}
+
 export function archiveWebIssueUrl(
-  publication: ArchivePublicationName,
+  publication: string,
   issueId: string,
   page?: number,
   origin = ARCHIVE_WEB_ORIGIN,
 ): string {
   const base = origin.replace(/\/$/, "");
+  if (!issueId) {
+    return `${base}/archive/${encodeURIComponent(publication)}`;
+  }
   const hash = page && page > 0 ? `#page-${Math.floor(page)}` : "";
-  return `${base}/archive/${publication}/${issueId}${hash}`;
+  return `${base}/archive/${encodeURIComponent(publication)}/${encodeURIComponent(issueId)}${hash}`;
 }
 
-export function formatArchiveIssueLabel(issueId: string): string {
+export function formatArchiveIssueLabel(
+  issueId: string,
+  item?: Pick<JojoDatasetItemSummary, "groupLabel" | "issueLabel" | "title">,
+): string {
+  if (item?.issueLabel) {
+    return [item.groupLabel, item.issueLabel].filter(Boolean).join(" ");
+  }
   if (/^\d{8}$/.test(issueId)) {
     return `${issueId.slice(0, 4)} 年 ${Number(issueId.slice(4, 6))} 月 ${Number(issueId.slice(6, 8))} 日`;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(issueId)) {
+    return `${issueId.slice(0, 4)} 年 ${Number(issueId.slice(5, 7))} 月 ${Number(issueId.slice(8, 10))} 日`;
   }
   if (/^\d{6}$/.test(issueId)) {
     const sequence = Number(issueId.slice(4));
     return `${issueId.slice(0, 4)} 年${sequence > 90 ? `增刊 ${sequence % 90}` : `第 ${sequence} 期`}`;
   }
-  return issueId;
+  const dashedIssue = /^(\d{4})-(\d{1,3})$/.exec(issueId);
+  if (dashedIssue) {
+    const sequence = Number(dashedIssue[2]);
+    return `${dashedIssue[1]} 年${sequence > 90 ? `增刊 ${sequence % 90}` : `第 ${sequence} 期`}`;
+  }
+  const specialIssue = /^(\d{4})-special-(\d+)$/i.exec(issueId);
+  if (specialIssue) {
+    return `${specialIssue[1]} 年增刊 ${Number(specialIssue[2])}`;
+  }
+  return item?.title || issueId;
 }
 
-export function isArchiveIssueId(publication: ArchivePublicationName, issueId: string): boolean {
-  return ARCHIVE_PUBLICATION_BY_ID[publication].type === "newspaper"
-    ? /^\d{8}$/.test(issueId)
-    : /^\d{6}$/.test(issueId);
+export function isArchiveIssueId(
+  publication: string,
+  issueId: string,
+  typeHint?: JojoDatasetType,
+): boolean {
+  if (!isValidIssueKey(issueId)) return false;
+  if (publication in ARCHIVE_PUBLICATION_BY_ID && !typeHint) {
+    return ARCHIVE_PUBLICATION_BY_ID[publication as ArchivePublicationName].type === "newspaper"
+      ? /^\d{8}$/.test(issueId)
+      : /^\d{6}$/.test(issueId);
+  }
+  if (typeHint === "newspaper") return /^\d{8}$/.test(issueId) || /^\d{4}-\d{2}-\d{2}$/.test(issueId) || isValidIssueKey(issueId);
+  return true;
+}
+
+export function archiveMagazineIssueId(publication: ArchivePublicationName, itemId: string): string | undefined {
+  const prefix = `${publication}:`;
+  if (ARCHIVE_PUBLICATION_BY_ID[publication].type !== "magazine" || !itemId.startsWith(prefix)) return undefined;
+  const issueId = itemId.slice(prefix.length);
+  return isArchiveIssueId(publication, issueId) ? issueId : undefined;
 }
 
 export function dateToIssueId(date: Date): string {
@@ -235,7 +301,7 @@ export function formatArchiveMagazineSeq(seq: number): string {
 }
 
 export function isArchivePageOutlineAvailable(
-  publication: ArchivePublicationName,
+  publication: string,
   issueId: string,
 ): boolean {
   if (publication !== "rmrb" || !/^\d{8}$/.test(issueId)) return false;

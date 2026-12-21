@@ -3,7 +3,7 @@ import { browserContentCache, CONTENT_CACHE_BYTES, CONTENT_CACHE_ENTRIES } from 
 
 afterEach(() => vi.unstubAllGlobals());
 describe("browser persistent CDN cache", () => {
-  it("survives a new cache consumer, expires stale files and bounds total bytes", async () => {
+  it("survives a new cache consumer, keeps expired files for revalidation and bounds total bytes", async () => {
     const entries = new Map<string, Response>();
     const key = (request: string | Request) => typeof request === "string" ? request : request.url;
     vi.stubGlobal("caches", { open: async () => ({
@@ -20,8 +20,16 @@ describe("browser persistent CDN cache", () => {
     await store.set("https://cdn.test/cover", { bytes: new Uint8Array([1, 2]), expiresAt });
     expect(entries.has("https://cdn.test/old")).toBe(false);
     expect((await browserContentCache().get("https://cdn.test/cover"))?.bytes).toEqual(new Uint8Array([1, 2]));
-    await store.set("https://cdn.test/stale", { bytes: new Uint8Array([3]), expiresAt: Date.now() - 1 });
-    expect(await store.get("https://cdn.test/stale")).toBeUndefined();
+    const staleExpiresAt = Date.now() - 1;
+    entries.set("https://cdn.test/stale", new Response(new Uint8Array([3]), { headers: {
+      "content-length": "1", "x-jojo-expires": String(staleExpiresAt),
+    } }));
+    expect(await store.get("https://cdn.test/stale")).toEqual({
+      bytes: new Uint8Array([3]),
+      expiresAt: staleExpiresAt,
+    });
+    await store.set("https://cdn.test/after-stale", { bytes: new Uint8Array([4]), expiresAt });
+    expect(entries.has("https://cdn.test/stale")).toBe(false);
     for (let i = 0; i < CONTENT_CACHE_ENTRIES; i++) entries.set(`https://cdn.test/small-${i}`, new Response(null, { headers: {
       "content-length": "1", "x-jojo-expires": String(expiresAt),
     } }));

@@ -2,10 +2,9 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import DateTimePicker, { type DateTimePickerEvent } from "@react-native-community/datetimepicker";
 import { createReadingAttempt } from "@jojo/analytics";
 import {
+  ARCHIVE_CDN_ORIGIN,
   ARCHIVE_EARLIEST_ISSUE_ID,
-  ARCHIVE_PUBLICATION_BY_ID,
   ARCHIVE_WEB_ORIGIN,
-  JOJO_AI_PERIODICAL_IDS,
   archiveWebIssueUrl,
   dateToIssueId,
   formatArchiveIssueLabel,
@@ -15,9 +14,7 @@ import {
   toSearchApiDate,
   withSearchLocation,
   type ArchivePdfSource,
-  type ArchivePublicationName,
 } from "@jojo/content";
-import { readerExplanationRequest } from "@jojo/ui/reader-explanation";
 import * as Clipboard from "expo-clipboard";
 import { useFocusEffect } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -39,6 +36,7 @@ import {
   type LayoutRectangle,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import {
   JojoPdfView,
   exportArchivePdfToCacheAsync,
@@ -47,11 +45,9 @@ import {
   type JojoPdfViewHandle,
   type NativePdfOutlineNode,
 } from "../../modules/jojo-pdf/src";
-import { useMobileAuthStore } from "../account/auth";
 import { ReaderEnvironment } from "../components/ReaderEnvironment";
 import { ReaderSelectionToolbar } from "../components/ReaderSelectionToolbar";
 import { ReaderSlider } from "../components/ReaderSlider";
-import { TimesExplanationPanel } from "../components/TimesExplanationPanel";
 import { IS_EINK_RELEASE } from "../config/appVariant";
 import {
   filterMobilePageOutline,
@@ -59,26 +55,44 @@ import {
   isMobileNewspaperDateAvailable,
   loadMobileArchiveIssueOptions,
   loadMobileArchivePdf,
+  resolveMobilePickerKind,
+  resolveMobilePublicationTitle,
   stepAdjacentNewspaperIssue,
   validateMobileArchiveIssue,
   type MobileArchiveIssueOptions,
+  type MobileArchivePdfResolution,
   type MobileOutlineItem,
 } from "../lib/archivePdf";
 import { impactHaptic, selectionHaptic } from "../lib/haptics";
-import { askMobileLibraryAgent } from "../lib/libraryAgent";
-import { saveExportedPdfFile } from "../lib/pdfDownloadReceive";
-import type { MobileTimesExplanationMetadata, MobileTimesTextAnchor } from "../lib/timesAgent";
-import { useReaderExplanation } from "../lib/useReaderExplanation";
+import { PdfDownloadAssembler, parsePdfDownloadMessage, saveExportedPdfFile } from "../lib/pdfDownloadReceive";
+import { parseArchiveReaderUrl, readerAppearanceScript, readerBootstrapScript } from "../lib/readerBridge";
 import type { RootStackParamList } from "../navigation/types";
 import { useReadingProgress } from "../reading/useReadingProgress";
 import { useMobileStore } from "../store/mobileStore";
 import { mobileTheme } from "../theme/tokens";
 
 type ReaderScreenProps = NativeStackScreenProps<RootStackParamList, "Reader">;
+type WebFallbackMessage =
+  | { type: "page"; current: number; total: number; url?: string }
+  | { type: "ready" | "url"; url?: string };
 
 const configuredReaderOrigin = process.env.EXPO_PUBLIC_READER_BASE?.trim() || ARCHIVE_WEB_ORIGIN;
 const DEFAULT_ZOOM = 1.75;
 const DEFAULT_CLARITY = 2;
+
+const CLARITY_OPTIONS = [
+  { value: 1, label: "标准" },
+  { value: 2, label: "高清" },
+  { value: 3, label: "超清" },
+] as const;
+
+function safeHost(value: string): string {
+  try {
+    return new URL(value).host;
+  } catch {
+    return "";
+  }
+}
 
 function OutlineTreeRow({
   item,
@@ -173,13 +187,20 @@ function OutlineTreeRow({
 
 export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
   const pdfRef = useRef<JojoPdfViewHandle>(null);
-  const user = useMobileAuthStore((state) => state.user);
+  const webViewRef = useRef<WebView>(null);
+  const pdfDownloadAssembler = useRef(new PdfDownloadAssembler());
+  const allowedHosts = useMemo(
+    () => new Set([safeHost(configuredReaderOrigin), safeHost(ARCHIVE_CDN_ORIGIN)]),
+    [],
+  );
+
   const hapticsEnabled = useMobileStore((state) => state.hapticsEnabled);
+  const textScale = useMobileStore((state) => state.textScale);
   const rememberIssue = useMobileStore((state) => state.rememberIssue);
   const readingProgress = useReadingProgress(rememberIssue);
   const theme = mobileTheme;
 
-  const [publication, setPublication] = useState<ArchivePublicationName>(route.params.publication);
+  const [publication, setPublication] = useState<string>(route.params.publication);
   const [issueId, setIssueId] = useState<string>(route.params.issueId);
   const [switchedManually, setSwitchedManually] = useState(false);
 
@@ -217,9 +238,10 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
   const [zoom, setZoom] = useState(1);
   const [clarity, setClarity] = useState(DEFAULT_CLARITY);
 
-  const [pdfSource, setPdfSource] = useState<ArchivePdfSource | null>(null);
+  const [resolvedSource, setResolvedSource] = useState<MobileArchivePdfResolution | null>(null);
   const [sourceLoading, setSourceLoading] = useState(true);
   const [pdfReady, setPdfReady] = useState(false);
+  const [webFallbackLoading, setWebFallbackLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
 
@@ -235,6 +257,8 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [yearSheetOpen, setYearSheetOpen] = useState(false);
   const [seqSheetOpen, setSeqSheetOpen] = useState(false);
+  const [groupSheetOpen, setGroupSheetOpen] = useState(false);
+  const [selectedGroupLabel, setSelectedGroupLabel] = useState("");
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [jumpInput, setJumpInput] = useState(String(initialTargetPage));
@@ -242,43 +266,29 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
   const [downloading, setDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
 
-  const publicationInfo = ARCHIVE_PUBLICATION_BY_ID[publication];
-  const isMagazine = publicationInfo.type === "magazine";
-  const hasClarityControl = publication === "rmrb";
+  const pdfSource: ArchivePdfSource | null =
+    resolvedSource && resolvedSource.mode !== "web" && resolvedSource.url
+      ? { url: resolvedSource.url, objectKey: resolvedSource.objectKey }
+      : null;
+  const isWebFallback = resolvedSource?.mode === "web";
 
-  const explanationChat = useReaderExplanation<MobileTimesTextAnchor & { page?: number }, MobileTimesExplanationMetadata>(
-    (anchor, callbacks, request) => {
-      const baseContext = [
-        `报刊：《${publicationInfo.title}》${formatArchiveIssueLabel(issueId)}${anchor.page ? ` 第 ${anchor.page} 页` : ""}`,
-        `选中片段：\n“${anchor.quote}”`,
-        "请结合历史背景与馆藏原文，准确、简明地解释这段文字的背景与含义。",
-      ].join("\n\n");
-      const built = readerExplanationRequest(baseContext, request);
-      const isSupportedPeriodical = (JOJO_AI_PERIODICAL_IDS as readonly string[]).includes(publication);
-      let fullAnswer = "";
-      return askMobileLibraryAgent(
-        {
-          contentType: "periodical",
-          question: built.message,
-          datasetIds: isSupportedPeriodical ? [publication] : [...JOJO_AI_PERIODICAL_IDS],
-          scopeMode: isSupportedPeriodical ? "selected" : "all",
-          conversationId: request.conversationId,
-          history: built.history,
-        },
-        {
-          onActivity: (activity) => callbacks.onStatus(activity.message),
-          onChunk: (delta) => {
-            fullAnswer += delta;
-            callbacks.onChunk(delta);
-          },
-          onDone: () => callbacks.onDone({ imageCount: 0 }, fullAnswer),
-          onError: (msg) => callbacks.onError(msg),
-        },
-      );
-    },
-    `${publication}:${issueId}:${retryToken}`,
+  const publicationTitle = resolveMobilePublicationTitle(
+    publication,
+    publication === route.params.publication ? route.params.publicationTitle : undefined,
+    resolvedSource?.datasetTitle ?? issueOptions?.datasetTitle,
   );
-  const explanation = explanationChat.conversation;
+  const pickerKind = resolveMobilePickerKind(publication, issueOptions);
+  const hasClarityControl = issueOptions?.resolutionControl ?? (publication === "rmrb");
+
+  const issueGroups = issueOptions?.groups ?? [];
+  const currentGroupItem = useMemo(
+    () => resolvedSource?.item ?? issueGroups.flatMap((group) => group.items).find((item) => item.itemKey === issueId),
+    [issueGroups, issueId, resolvedSource?.item],
+  );
+  const formattedIssueSubtitle = useMemo(
+    () => formatArchiveIssueLabel(issueId, currentGroupItem),
+    [currentGroupItem, issueId],
+  );
 
   const readingAttempt = useRef({
     key: `${publication}:${issueId}`,
@@ -293,12 +303,27 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
     return readingAttempt.current.attempt;
   }
 
+  useEffect(() => () => pdfDownloadAssembler.current.dispose(), []);
+
+  useEffect(() => {
+    if (isWebFallback) {
+      webViewRef.current?.injectJavaScript(readerAppearanceScript({ eInkRelease: IS_EINK_RELEASE, textScale }));
+    }
+  }, [isWebFallback, textScale]);
+
   // Sync if navigation pushes updated route params into the same mounted screen.
   useEffect(() => {
     setPublication(route.params.publication);
     setIssueId(route.params.issueId);
     setSwitchedManually(false);
-  }, [route.params.publication, route.params.issueId, route.params.page, route.params.searchQuery, route.params.searchTitle, route.params.searchQuote]);
+  }, [
+    route.params.publication,
+    route.params.issueId,
+    route.params.page,
+    route.params.searchQuery,
+    route.params.searchTitle,
+    route.params.searchQuote,
+  ]);
 
   useFocusEffect(
     useCallback(() => {
@@ -327,10 +352,11 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
     [issueId, issueOptions, publication],
   );
 
-  // Resolve Jox PDF asset URL and objectKey from Delivery manifest.
+  // Resolve Jox PDF asset URL (or text/ebook Web fallback) from Delivery manifest.
   useEffect(() => {
-    setPdfSource(null);
+    setResolvedSource(null);
     setPdfReady(false);
+    setWebFallbackLoading(true);
     setTotalPages(0);
     setRawOutline([]);
     setSearchResult(null);
@@ -356,7 +382,7 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
     void loadMobileArchivePdf(publication, issueId, controller.signal)
       .then((source) => {
         if (controller.signal.aborted) return;
-        setPdfSource(source);
+        setResolvedSource(source);
         setSourceLoading(false);
       })
       .catch((err: unknown) => {
@@ -388,7 +414,7 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
   );
 
   const shareWebUrl = useMemo(() => {
-    const base = archiveWebIssueUrl(publication, issueId, currentPage, configuredReaderOrigin);
+    const base = archiveWebIssueUrl(publication, issueId, pdfSource ? currentPage : undefined, configuredReaderOrigin);
     if (!searchActive) return base;
     return withSearchLocation(base, {
       query: searchQuery,
@@ -396,7 +422,17 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
       quote: route.params.searchQuote,
       page: route.params.page,
     });
-  }, [currentPage, issueId, publication, route.params.page, route.params.searchQuote, route.params.searchTitle, searchActive, searchQuery]);
+  }, [
+    currentPage,
+    issueId,
+    pdfSource,
+    publication,
+    route.params.page,
+    route.params.searchQuote,
+    route.params.searchTitle,
+    searchActive,
+    searchQuery,
+  ]);
 
   function switchIssue(nextIssueId: string) {
     if (!nextIssueId || nextIssueId === issueId) return;
@@ -404,6 +440,7 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
     setDatePickerOpen(false);
     setYearSheetOpen(false);
     setSeqSheetOpen(false);
+    setGroupSheetOpen(false);
     setOutlineOpen(false);
     setSettingsOpen(false);
     setSwitchedManually(true);
@@ -442,11 +479,67 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
       readingProgress.schedule({
         publication,
         issueId,
-        title: publicationInfo.title,
-        subtitle: formatArchiveIssueLabel(issueId),
+        title: publicationTitle,
+        subtitle: formattedIssueSubtitle,
         currentPage: safePage,
         totalPages: numPages,
       });
+    }
+  }
+
+  function handleWebFallbackMessage(event: WebViewMessageEvent) {
+    try {
+      const pdfMessage = parsePdfDownloadMessage(event.nativeEvent.data);
+      if (pdfMessage) {
+        pdfDownloadAssembler.current.handle(pdfMessage);
+        return;
+      }
+      const message = JSON.parse(event.nativeEvent.data) as WebFallbackMessage;
+      const parsed = message.url ? parseArchiveReaderUrl(message.url) : null;
+      const activePub = parsed?.publication ?? publication;
+      const activeIssue = parsed?.issueId ?? issueId;
+      const activeTitle = resolveMobilePublicationTitle(
+        activePub,
+        activePub === route.params.publication ? route.params.publicationTitle : undefined,
+        activePub === publication ? (resolvedSource?.datasetTitle ?? issueOptions?.datasetTitle) : undefined,
+      );
+      if (parsed && (parsed.publication !== publication || parsed.issueId !== issueId)) {
+        setSwitchedManually(true);
+        setPublication(parsed.publication);
+        setIssueId(parsed.issueId);
+      }
+      if (message.type === "ready") {
+        setWebFallbackLoading(false);
+        attemptFor(activePub, activeIssue).loaded();
+        if (activeIssue) {
+          readingProgress.schedule({
+            publication: activePub,
+            issueId: activeIssue,
+            title: activeTitle,
+            subtitle: formatArchiveIssueLabel(activeIssue),
+            currentPage: 1,
+            totalPages: 0,
+          });
+        }
+      } else if (message.type === "page") {
+        setWebFallbackLoading(false);
+        const current = Math.max(1, message.current);
+        setCurrentPage(current);
+        if (message.total > 0) {
+          setTotalPages(message.total);
+          attemptFor(activePub, activeIssue).loaded();
+          readingProgress.schedule({
+            publication: activePub,
+            issueId: activeIssue,
+            title: activeTitle,
+            subtitle: formatArchiveIssueLabel(activeIssue),
+            currentPage: current,
+            totalPages: message.total,
+          });
+        }
+      }
+    } catch {
+      // Ignore third-party WebView scripts.
     }
   }
 
@@ -508,8 +601,8 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
   async function shareIssue() {
     void impactHaptic(hapticsEnabled);
     await Share.share({
-      title: `${publicationInfo.title} · ${formatArchiveIssueLabel(issueId)}`,
-      message: `${publicationInfo.title} · ${formatArchiveIssueLabel(issueId)}\n${shareWebUrl}`,
+      title: `${publicationTitle} · ${formattedIssueSubtitle}`,
+      message: `${publicationTitle} · ${formattedIssueSubtitle}\n${shareWebUrl}`,
       url: shareWebUrl,
     });
   }
@@ -527,19 +620,6 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
     setReaderNotice("已复制选中文字");
   }
 
-  function handleExplainSelection() {
-    if (!selection?.text) return;
-    void selectionHaptic(hapticsEnabled);
-    const quote = selection.text;
-    const page = selection.page;
-    clearPdfSelection();
-    if (!user) {
-      navigation.navigate("Account");
-      return;
-    }
-    explanationChat.start({ quote, page });
-  }
-
   function handleReportSelection() {
     if (!selection?.text) return;
     void selectionHaptic(hapticsEnabled);
@@ -552,7 +632,7 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
         quote,
         contentType: "periodical",
         contentId: `${publication}:${issueId}`,
-        contentTitle: `${publicationInfo.title} · ${formatArchiveIssueLabel(issueId)}`,
+        contentTitle: `${publicationTitle} · ${formattedIssueSubtitle}`,
         section: `第 ${page} 页`,
       },
     });
@@ -561,8 +641,21 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
   const magazineYear = issueId.slice(0, 4);
   const magazineSeq = Number(issueId.slice(4, 6)) || 1;
   const magazineSeqList = issueOptions?.yearSeqMap[magazineYear] ?? [];
+  const activeGroupLabel = issueGroups.some((group) => group.groupLabel === selectedGroupLabel)
+    ? selectedGroupLabel
+    : (currentGroupItem?.groupLabel ?? issueGroups[0]?.groupLabel ?? "");
+  const activeGroupItems = issueGroups.find((group) => group.groupLabel === activeGroupLabel)?.items ?? [];
+  const groupButtonLabel = currentGroupItem
+    ? (issueGroups.length > 1
+        ? `${currentGroupItem.groupLabel} · ${currentGroupItem.issueLabel}`
+        : (currentGroupItem.issueLabel ?? issueId))
+    : issueId;
+
   const restricted = isMobileAccessRestrictedError(error);
-  const showLoadingOverlay = !routeError && !error && (sourceLoading || (Boolean(pdfSource) && !pdfReady));
+  const showLoadingOverlay =
+    !routeError
+    && !error
+    && (sourceLoading || (Boolean(pdfSource) && !pdfReady) || (isWebFallback && webFallbackLoading));
   const minCalendarDate = issueIdToDate(ARCHIVE_EARLIEST_ISSUE_ID);
   const maxCalendarDate = issueIdToDate(getLatestRmrbAvailableDate());
 
@@ -581,10 +674,10 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
         </Pressable>
         <View style={styles.headerCopy}>
           <Text style={[styles.headerTitle, { color: theme.ink, fontFamily: theme.serif }]} numberOfLines={1}>
-            {publicationInfo.title}
+            {publicationTitle}
           </Text>
           <Text style={[styles.headerMeta, { color: theme.muted, fontFamily: theme.sans }]} numberOfLines={1}>
-            {formatArchiveIssueLabel(issueId)}{totalPages ? ` · ${currentPage}/${totalPages}` : ""}
+            {formattedIssueSubtitle}{totalPages ? ` · ${currentPage}/${totalPages}` : ""}
           </Text>
         </View>
         <Pressable
@@ -607,130 +700,149 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
         </Pressable>
       </View>
 
-      {/* Native Periodical Controls Toolbar */}
-      <View style={[styles.toolbar, { borderBottomColor: theme.ruleDark, backgroundColor: theme.paper }]}>
-        {isMagazine ? (
-          <View style={styles.issuePickers}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`选择年份：${magazineYear}年`}
-              onPress={() => setYearSheetOpen(true)}
-              style={[styles.pickerButton, { borderColor: theme.ruleDark }]}
-            >
-              <Text style={[styles.pickerButtonText, { color: theme.ink, fontFamily: theme.sans }]}>
-                {magazineYear}年
-              </Text>
-              <Ionicons name="chevron-down" size={12} color={theme.muted} />
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`选择期数：${formatArchiveMagazineSeq(magazineSeq)}`}
-              onPress={() => setSeqSheetOpen(true)}
-              style={[styles.pickerButton, { borderColor: theme.ruleDark }]}
-            >
-              <Text style={[styles.pickerButtonText, { color: theme.ink, fontFamily: theme.sans }]}>
-                {formatArchiveMagazineSeq(magazineSeq)}
-              </Text>
-              <Ionicons name="chevron-down" size={12} color={theme.muted} />
-            </Pressable>
-          </View>
-        ) : (
-          <View style={styles.issuePickers}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="前一期"
-              onPress={() => handleStepDay(-1)}
-              style={[styles.stepButton, { borderColor: theme.ruleDark }]}
-            >
-              <Ionicons name="chevron-back" size={14} color={theme.ink} />
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`选择日期：${toSearchApiDate(issueId)}`}
-              onPress={() => setDatePickerOpen((prev) => !prev)}
-              style={[styles.pickerButton, { borderColor: theme.ruleDark }]}
-            >
-              <Text style={[styles.pickerButtonText, { color: theme.ink, fontFamily: theme.sans }]}>
-                {toSearchApiDate(issueId)}
-              </Text>
-              <Ionicons name="calendar-outline" size={13} color={theme.red} />
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="后一期"
-              onPress={() => handleStepDay(1)}
-              style={[styles.stepButton, { borderColor: theme.ruleDark }]}
-            >
-              <Ionicons name="chevron-forward" size={14} color={theme.ink} />
-            </Pressable>
-          </View>
-        )}
-
-        <View style={styles.toolbarActions}>
-          {pdfSource ? (
-            <>
+      {/* Native Periodical Controls Toolbar (hidden when embedded WebView handles its own toolbar) */}
+      {!isWebFallback ? (
+        <View style={[styles.toolbar, { borderBottomColor: theme.ruleDark, backgroundColor: theme.paper }]}>
+          {pickerKind === "group-issue" ? (
+            <View style={styles.issuePickers}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={zoom > 1.05 ? "还原页面缩放" : "开启页面放大"}
-                onPress={handleToggleZoom}
-                style={[
-                  styles.toolChip,
-                  {
-                    borderColor: zoom > 1.05 ? theme.red : theme.ruleDark,
-                    backgroundColor: zoom > 1.05 ? theme.red : theme.paper,
-                  },
-                ]}
+                accessibilityLabel={`选择期次：${groupButtonLabel}`}
+                onPress={() => {
+                  setSelectedGroupLabel(currentGroupItem?.groupLabel ?? issueGroups[0]?.groupLabel ?? "");
+                  setGroupSheetOpen(true);
+                }}
+                style={[styles.pickerButton, { borderColor: theme.ruleDark }]}
               >
-                <Ionicons name="search-outline" size={14} color={zoom > 1.05 ? theme.inverse : theme.ink} />
+                <Text style={[styles.pickerButtonText, { color: theme.ink, fontFamily: theme.sans }]} numberOfLines={1}>
+                  {groupButtonLabel}
+                </Text>
+                <Ionicons name="chevron-down" size={12} color={theme.muted} />
               </Pressable>
+            </View>
+          ) : pickerKind === "year-seq" ? (
+            <View style={styles.issuePickers}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`选择年份：${magazineYear}年`}
+                onPress={() => setYearSheetOpen(true)}
+                style={[styles.pickerButton, { borderColor: theme.ruleDark }]}
+              >
+                <Text style={[styles.pickerButtonText, { color: theme.ink, fontFamily: theme.sans }]}>
+                  {magazineYear}年
+                </Text>
+                <Ionicons name="chevron-down" size={12} color={theme.muted} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`选择期数：${formatArchiveMagazineSeq(magazineSeq)}`}
+                onPress={() => setSeqSheetOpen(true)}
+                style={[styles.pickerButton, { borderColor: theme.ruleDark }]}
+              >
+                <Text style={[styles.pickerButtonText, { color: theme.ink, fontFamily: theme.sans }]}>
+                  {formatArchiveMagazineSeq(magazineSeq)}
+                </Text>
+                <Ionicons name="chevron-down" size={12} color={theme.muted} />
+              </Pressable>
+            </View>
+          ) : (
+            <View style={styles.issuePickers}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="前一期"
+                onPress={() => handleStepDay(-1)}
+                style={[styles.stepButton, { borderColor: theme.ruleDark }]}
+              >
+                <Ionicons name="chevron-back" size={14} color={theme.ink} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`选择日期：${toSearchApiDate(issueId)}`}
+                onPress={() => setDatePickerOpen((prev) => !prev)}
+                style={[styles.pickerButton, { borderColor: theme.ruleDark }]}
+              >
+                <Text style={[styles.pickerButtonText, { color: theme.ink, fontFamily: theme.sans }]}>
+                  {toSearchApiDate(issueId)}
+                </Text>
+                <Ionicons name="calendar-outline" size={13} color={theme.red} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="后一期"
+                onPress={() => handleStepDay(1)}
+                style={[styles.stepButton, { borderColor: theme.ruleDark }]}
+              >
+                <Ionicons name="chevron-forward" size={14} color={theme.ink} />
+              </Pressable>
+            </View>
+          )}
 
-              {outlineItems.length > 0 ? (
+          <View style={styles.toolbarActions}>
+            {pdfSource ? (
+              <>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="目录"
-                  onPress={() => setOutlineOpen(true)}
+                  accessibilityLabel={zoom > 1.05 ? "还原页面缩放" : "开启页面放大"}
+                  onPress={handleToggleZoom}
+                  style={[
+                    styles.toolChip,
+                    {
+                      borderColor: zoom > 1.05 ? theme.red : theme.ruleDark,
+                      backgroundColor: zoom > 1.05 ? theme.red : theme.paper,
+                    },
+                  ]}
+                >
+                  <Ionicons name="search-outline" size={14} color={zoom > 1.05 ? theme.inverse : theme.ink} />
+                </Pressable>
+
+                {outlineItems.length > 0 ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="目录"
+                    onPress={() => setOutlineOpen(true)}
+                    style={[styles.toolChip, { borderColor: theme.ruleDark }]}
+                  >
+                    <Ionicons name="list-outline" size={15} color={theme.ink} />
+                  </Pressable>
+                ) : null}
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    downloading
+                      ? downloadProgress !== null
+                        ? `下载中 ${downloadProgress}%`
+                        : "下载中"
+                      : "下载 PDF"
+                  }
+                  disabled={downloading}
+                  onPress={() => void handleDownloadPdf()}
+                  style={[styles.toolChip, { borderColor: theme.ruleDark, opacity: downloading ? 0.65 : 1 }]}
+                >
+                  {downloading && downloadProgress !== null ? (
+                    <Text style={[styles.progressLabel, { color: theme.red, fontFamily: theme.sans }]}>
+                      {downloadProgress}%
+                    </Text>
+                  ) : (
+                    <Ionicons name="download-outline" size={15} color={theme.red} />
+                  )}
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="设置"
+                  onPress={() => setSettingsOpen(true)}
                   style={[styles.toolChip, { borderColor: theme.ruleDark }]}
                 >
-                  <Ionicons name="list-outline" size={15} color={theme.ink} />
+                  <Ionicons name="settings-outline" size={14} color={theme.ink} />
                 </Pressable>
-              ) : null}
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={
-                  downloading
-                    ? downloadProgress !== null
-                      ? `下载中 ${downloadProgress}%`
-                      : "下载中"
-                    : "下载 PDF"
-                }
-                disabled={downloading}
-                onPress={() => void handleDownloadPdf()}
-                style={[styles.toolChip, { borderColor: theme.ruleDark, opacity: downloading ? 0.65 : 1 }]}
-              >
-                {downloading && downloadProgress !== null ? (
-                  <Text style={[styles.progressLabel, { color: theme.red, fontFamily: theme.sans }]}>
-                    {downloadProgress}%
-                  </Text>
-                ) : (
-                  <Ionicons name="download-outline" size={15} color={theme.red} />
-                )}
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="设置"
-                onPress={() => setSettingsOpen(true)}
-                style={[styles.toolChip, { borderColor: theme.ruleDark }]}
-              >
-                <Ionicons name="settings-outline" size={14} color={theme.ink} />
-              </Pressable>
-            </>
-          ) : null}
+              </>
+            ) : null}
+          </View>
         </View>
-      </View>
+      ) : null}
 
-      {datePickerOpen && !isMagazine ? (
+      {datePickerOpen && pickerKind === "date" && !isWebFallback ? (
         <View style={[styles.inlineDatePicker, { borderBottomColor: theme.rule, backgroundColor: theme.paper }]}>
           <DateTimePicker
             value={issueIdToDate(issueId)}
@@ -781,6 +893,48 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
               <Text style={[styles.retryText, { color: theme.red, fontFamily: theme.sans }]}>重新加载</Text>
             </Pressable>
           </View>
+        ) : isWebFallback ? (
+          <WebView
+            ref={webViewRef}
+            testID="pdf-webview"
+            source={{ uri: shareWebUrl }}
+            originWhitelist={["https://*", "http://*"]}
+            javaScriptEnabled
+            domStorageEnabled
+            sharedCookiesEnabled
+            thirdPartyCookiesEnabled={false}
+            setSupportMultipleWindows={false}
+            overScrollMode={IS_EINK_RELEASE ? "never" : "always"}
+            contentInsetAdjustmentBehavior="never"
+            applicationNameForUserAgent="JOJOKanbaoMobile/1.0"
+            injectedJavaScriptBeforeContentLoaded={readerBootstrapScript({
+              eInkRelease: IS_EINK_RELEASE,
+              textScale,
+            })}
+            onShouldStartLoadWithRequest={(request) => {
+              if (request.url === "about:blank") return true;
+              if (allowedHosts.has(safeHost(request.url))) return true;
+              void Linking.openURL(request.url);
+              return false;
+            }}
+            onLoadStart={() => setWebFallbackLoading(true)}
+            onLoadEnd={() => {
+              setWebFallbackLoading(false);
+              webViewRef.current?.injectJavaScript(readerAppearanceScript({ eInkRelease: IS_EINK_RELEASE, textScale }));
+            }}
+            onMessage={handleWebFallbackMessage}
+            onError={() => {
+              setWebFallbackLoading(false);
+              setError("无法加载报刊内容");
+              attemptFor(publication, issueId).failed();
+            }}
+            onHttpError={() => {
+              setWebFallbackLoading(false);
+              setError("无法加载报刊内容");
+              attemptFor(publication, issueId).failed();
+            }}
+            style={[styles.pdfView, { backgroundColor: theme.paper }]}
+          />
         ) : pdfSource ? (
           <JojoPdfView
             ref={pdfRef}
@@ -838,7 +992,7 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
           />
         ) : null}
 
-        {searchActive && !searchResult && !routeError && !error ? (
+        {pdfSource && searchActive && !searchResult && !routeError && !error ? (
           <View
             pointerEvents="none"
             accessibilityRole="text"
@@ -850,7 +1004,7 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
           </View>
         ) : null}
 
-        {showBackTop && !showLoadingOverlay ? (
+        {pdfSource && showBackTop && !showLoadingOverlay ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="回到顶部"
@@ -868,20 +1022,23 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
           <View pointerEvents="none" style={[styles.loading, { backgroundColor: theme.paper }]}>
             {IS_EINK_RELEASE ? null : <ActivityIndicator color={theme.red} />}
             <Text style={[styles.loadingText, { color: theme.muted, fontFamily: theme.sans }]}>
-              {sourceLoading ? "正在加载 PDF 文档" : `正在加载第 ${initialTargetPage} 页`}
+              {sourceLoading
+                ? "正在加载报刊内容"
+                : isWebFallback
+                  ? "正在加载报刊内容"
+                  : `正在加载第 ${initialTargetPage} 页`}
             </Text>
           </View>
         ) : null}
       </View>
 
-      {selection && !explanation && !outlineOpen && !settingsOpen && !yearSheetOpen && !seqSheetOpen ? (
+      {selection && !outlineOpen && !settingsOpen && !yearSheetOpen && !seqSheetOpen && !groupSheetOpen ? (
         <ReaderSelectionToolbar
           selection={selection}
           frame={readerFrame}
           theme={theme}
           eInk={IS_EINK_RELEASE}
           onCopy={handleCopySelection}
-          onExplain={handleExplainSelection}
           onReport={handleReportSelection}
         />
       ) : null}
@@ -999,20 +1156,16 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
               {hasClarityControl ? (
                 <View style={styles.settingBlock}>
                   <Text style={[styles.settingLabel, { color: theme.muted, fontFamily: theme.sans }]}>
-                    清晰度 ({clarity})
+                    清晰度
                   </Text>
                   <View style={styles.segmentedRow}>
-                    {[
-                      { value: 1, label: "1 标准" },
-                      { value: 2, label: "2 高清" },
-                      { value: 3, label: "3 超清" },
-                    ].map((opt) => {
+                    {CLARITY_OPTIONS.map((opt) => {
                       const active = clarity === opt.value;
                       return (
                         <Pressable
                           key={opt.value}
                           accessibilityRole="button"
-                          accessibilityLabel={`清晰度 ${opt.value}`}
+                          accessibilityLabel={opt.label}
                           accessibilityState={{ selected: active }}
                           onPress={() => {
                             void selectionHaptic(hapticsEnabled);
@@ -1170,24 +1323,77 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
         </View>
       </Modal>
 
-      {/* AI Explanation Panel */}
+      {/* Group / Issue Picker Sheet for dynamic periodicals */}
       <Modal
-        visible={Boolean(explanation)}
+        visible={groupSheetOpen}
         transparent
-        animationType={IS_EINK_RELEASE ? "none" : "slide"}
-        onRequestClose={explanationChat.close}
+        animationType={IS_EINK_RELEASE ? "none" : "fade"}
+        onRequestClose={() => setGroupSheetOpen(false)}
         statusBarTranslucent
       >
-        {explanation ? (
-          <TimesExplanationPanel
-            key={explanation.conversationId}
-            {...explanation}
-            onClose={explanationChat.close}
-            onRetry={explanationChat.retry}
-            onAsk={explanationChat.ask}
-            onStop={explanationChat.stop}
-          />
-        ) : null}
+        <View style={styles.modalRoot}>
+          <Pressable onPress={() => setGroupSheetOpen(false)} style={styles.modalBackdrop} />
+          <SafeAreaView edges={["bottom"]} style={[styles.sheet, { backgroundColor: theme.paper, borderTopColor: theme.ruleDark }]}>
+            <View style={[styles.sheetHeader, { borderBottomColor: theme.ruleDark }]}>
+              <Text style={[styles.sheetTitle, { color: theme.ink, fontFamily: theme.serif }]}>选择期次</Text>
+              <Pressable onPress={() => setGroupSheetOpen(false)}>
+                <Ionicons name="close" size={22} color={theme.ink} />
+              </Pressable>
+            </View>
+            <View style={styles.groupColumns}>
+              {issueGroups.length > 1 ? (
+                <ScrollView style={[styles.groupSidebar, { borderRightColor: theme.rule }]}>
+                  {issueGroups.map((group) => {
+                    const active = group.groupLabel === activeGroupLabel;
+                    return (
+                      <Pressable
+                        key={group.groupLabel}
+                        accessibilityRole="button"
+                        accessibilityLabel={group.groupLabel}
+                        accessibilityState={{ selected: active }}
+                        onPress={() => setSelectedGroupLabel(group.groupLabel)}
+                        style={[
+                          styles.groupTab,
+                          { backgroundColor: active ? theme.red : theme.paper, borderBottomColor: theme.rule },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.groupTabText,
+                            { color: active ? theme.inverse : theme.ink, fontFamily: theme.sans },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {group.groupLabel}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              ) : null}
+              <ScrollView style={styles.groupList} contentContainerStyle={styles.sheetScroll}>
+                {activeGroupItems.map((item) => {
+                  const selected = item.itemKey === issueId;
+                  return (
+                    <Pressable
+                      key={item.itemKey}
+                      accessibilityRole="button"
+                      accessibilityLabel={item.issueLabel}
+                      accessibilityState={{ selected }}
+                      onPress={() => switchIssue(item.itemKey)}
+                      style={[styles.pickerOption, { borderBottomColor: theme.rule }]}
+                    >
+                      <Text style={[styles.pickerOptionText, { color: selected ? theme.red : theme.ink, fontFamily: theme.serif }]}>
+                        {item.issueLabel}
+                      </Text>
+                      {selected ? <Ionicons name="checkmark" size={18} color={theme.red} /> : null}
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          </SafeAreaView>
+        </View>
       </Modal>
     </SafeAreaView>
   );
@@ -1203,7 +1409,7 @@ const styles = StyleSheet.create({
   toolbar: { height: 44, borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 10, gap: 8 },
   issuePickers: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 },
   stepButton: { width: 30, height: 30, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  pickerButton: { height: 30, borderWidth: 1, paddingHorizontal: 9, flexDirection: "row", alignItems: "center", gap: 5 },
+  pickerButton: { height: 30, borderWidth: 1, paddingHorizontal: 9, flexDirection: "row", alignItems: "center", gap: 5, maxWidth: 210 },
   pickerButtonText: { fontSize: 12, fontWeight: "800" },
   toolbarActions: { flexDirection: "row", alignItems: "center", gap: 6 },
   toolChip: { minWidth: 32, height: 30, borderWidth: 1, paddingHorizontal: 8, alignItems: "center", justifyContent: "center" },
@@ -1252,4 +1458,9 @@ const styles = StyleSheet.create({
   einkHint: { marginTop: 6, fontSize: 11, lineHeight: 17 },
   pickerOption: { minHeight: 46, borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   pickerOptionText: { fontSize: 14, fontWeight: "800" },
+  groupColumns: { flexDirection: "row", maxHeight: 380 },
+  groupSidebar: { width: 118, borderRightWidth: StyleSheet.hairlineWidth },
+  groupTab: { minHeight: 42, paddingHorizontal: 12, justifyContent: "center", borderBottomWidth: StyleSheet.hairlineWidth },
+  groupTabText: { fontSize: 12, fontWeight: "800" },
+  groupList: { flex: 1 },
 });

@@ -18,6 +18,7 @@ vi.mock("../config/appVariant", () => ({ get IS_EINK_RELEASE() { return mocks.eI
 vi.mock("../components/PeriodicalCoverCard", () => ({ publicationImages: {} }));
 vi.mock("../components/ScreenHeader", () => ({ ScreenHeader: "header" }));
 vi.mock("../lib/books", () => ({ loadMobileBooks: mocks.loadBooks, loadMobileBookCover: mocks.loadCover, cachedMobileBookCover: () => "", fuzzyBookTitleScore: () => 0 }));
+vi.mock("../lib/periodicals", () => ({ loadMobilePeriodicals: async () => [] }));
 vi.mock("../account/auth", () => ({ useMobileAuthStore: (select: (state: unknown) => unknown) => select({ user: { id: "reader" } }) }));
 vi.mock("../lib/haptics", () => ({ impactHaptic: vi.fn() }));
 vi.mock("../store/mobileStore", () => ({ useMobileStore: (select: (state: unknown) => unknown) => select({ hapticsEnabled: false,

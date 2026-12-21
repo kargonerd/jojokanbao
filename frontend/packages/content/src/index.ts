@@ -1,5 +1,6 @@
 export * from "./archive";
 export * from "./annotation-types";
+export * from "./catalog-tags";
 export * from "./support";
 export * from "./archive-delivery";
 export * from "./book-search";

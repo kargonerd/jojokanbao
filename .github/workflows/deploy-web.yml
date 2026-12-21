@@ -71,6 +71,7 @@ jobs:
       VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
       VITE_CONTENT_CDN_BASE: ${{ vars.VITE_CONTENT_CDN_BASE || 'https://blacknews.jojokanbao.cn/' }}
       VITE_RELEASE_CDN_BASE: ${{ vars.DOWNLOAD_CDN_BASE || 'https://blacknews.jojokanbao.cn' }}/releases
+      VITE_ARCHIVE_SEARCH_DATASETS: ${{ vars.VITE_ARCHIVE_SEARCH_DATASETS || 'rmrb' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
@@ -117,7 +118,7 @@ jobs:
           find .edgeone/web-deploy/.edgeone -name "*.map" -delete
 
       - name: Test reader runtime deployment check
-        run: node --test infrastructure/edgeone/check-reader-runtime.test.mjs
+        run: node --test infrastructure/edgeone/check-reader-runtime.test.mjs infrastructure/edgeone/deploy-with-retry.test.mjs infrastructure/edgeone/edgeone-fetch-retry.test.mjs
 
       - name: Check deployed reader database contract
         if: github.event_name != 'pull_request'
@@ -132,7 +133,12 @@ jobs:
         # Upload the verified Build Output, not raw sources which would be pruned again.
         run: |
           test -n "$EDGEONE_API_TOKEN" || (echo "EDGEONE_API_TOKEN is not configured" >&2 && exit 1)
-          pnpm dlx edgeone@1.6.14 makers deploy ./.edgeone/ --name "$EDGEONE_PROJECT_NAME" --token "$EDGEONE_API_TOKEN" --env "$EDGEONE_DEPLOY_ENV"
+          node "$GITHUB_WORKSPACE/infrastructure/edgeone/deploy-with-retry.mjs" \
+            --allow-deploy-success-warning -- \
+            pnpm dlx edgeone@1.6.14 makers deploy ./.edgeone/ \
+              --name "$EDGEONE_PROJECT_NAME" \
+              --token "$EDGEONE_API_TOKEN" \
+              --env "$EDGEONE_DEPLOY_ENV"
 
       - name: Verify deployed web assets
         if: ${{ github.event_name != 'pull_request' && steps.runtime_contract.outputs.ready == 'true' && (inputs.verify_base_url != '' || (env.EDGEONE_DEPLOY_ENV == 'preview' && vars.EDGEONE_BETA_BASE_URL != '') || (env.EDGEONE_DEPLOY_ENV == 'production' && vars.EDGEONE_READER_BASE_URL != '')) }}

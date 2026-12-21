@@ -25,7 +25,9 @@ import { useAccountSessionStore } from "../account/session";
 import { browserOfflineBookIdentity } from "../offline/identity";
 
 const CONTENT_CDN = import.meta.env.VITE_CONTENT_CDN_BASE || "https://blacknews.jojokanbao.cn/";
-const client = new JoxClient(CONTENT_CDN, fetch, new ResourceCache(browserContentCache()));
+const client = new JoxClient(CONTENT_CDN, fetch, new ResourceCache(browserContentCache(), undefined, { staleWhileRevalidate: true }));
+const publicCoverSnapshots = new ResourceCache(browserContentCache(), undefined, { staleWhileRevalidate: true });
+const PUBLIC_COVER_SNAPSHOT_TTL = 7 * 86400_000;
 let catalogPromise: Promise<JojoCatalog> | undefined;
 const bookSearchPromises = new Map<string, Promise<JojoBookSearchIndex>>();
 const bookCoverPromises = new Map<string, Promise<string | undefined>>();
@@ -46,7 +48,7 @@ export interface LoadedItem extends LoadedDataset {
 }
 
 export function loadCatalog(): Promise<JojoCatalog> {
-  catalogPromise ??= client.fetchJson<JojoCatalog>("catalog.jox", undefined, "no-store")
+  catalogPromise ??= client.fetchJson<JojoCatalog>("catalog.jox")
     .then(asJojoCatalog)
     .catch((error: unknown) => {
       catalogPromise = undefined;
@@ -131,21 +133,92 @@ export async function prefetchBookChapters(loaded: LoadedItem, chapterId: string
   }
 }
 
+class NonPublicCoverError extends Error {
+  constructor(readonly url: string) {
+    super("Cover is not public");
+  }
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x2000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x2000));
+  }
+  return btoa(binary);
+}
+
+function publicCoverSnapshotKey(datasetId: string, itemKey?: string): string {
+  return `https://jojo.invalid/library-cover/${encodeURIComponent(datasetId)}/${encodeURIComponent(itemKey ?? "")}`;
+}
+
+async function isPublicLibraryDataset(datasetId: string): Promise<boolean> {
+  try {
+    const catalog = await loadCatalog();
+    const entry = catalog.datasets.find((candidate) => candidate.datasetId === datasetId);
+    if (!entry) return false;
+    const policy = libraryBookPolicy(entry);
+    return policy.access === "public" && policy.publicationStatus !== "draft";
+  } catch {
+    return false;
+  }
+}
+
+async function resolveBookCover(datasetId: string, itemKey?: string) {
+  let key = itemKey;
+  if (!key) {
+    const dataset = await loadDataset(datasetId);
+    key = dataset.index.items.find((item) => item.publicationStatus !== "draft")?.itemKey;
+  }
+  if (!key) return undefined;
+  const loaded = await loadItem(datasetId, key);
+  const cover = loaded.manifest.assets.find((asset) => asset.type === "image" && asset.role === "cover");
+  if (!cover) return undefined;
+  const { access } = libraryBookPolicy(loaded.entry, loaded.index, loaded.item, loaded.manifest);
+  return { loaded, cover, access };
+}
+
+async function loadPublicCoverSnapshot(datasetId: string, itemKey: string | undefined, snapshotKey: string): Promise<Uint8Array> {
+  const resolved = await resolveBookCover(datasetId, itemKey);
+  if (!resolved) return new Uint8Array();
+  const { loaded, cover, access } = resolved;
+  assertLoadedAccess(loaded);
+  const bytes = await loaded.client.fetchDecodedBytes(
+    resolveJoxObject(loaded.manifestObject, cover.object),
+    undefined,
+    cover.sha256,
+  );
+  assertLoadedAccess(loaded);
+  const url = `data:${cover.mediaType};base64,${bytesToBase64(bytes)}`;
+  // Never put protected cover bytes into the shared public snapshot cache.
+  if (access !== "public") {
+    await publicCoverSnapshots.delete(snapshotKey);
+    throw new NonPublicCoverError(url);
+  }
+  return new TextEncoder().encode(url);
+}
+
 export function loadBookCoverUrl(datasetId: string, itemKey?: string): Promise<string | undefined> {
   const cacheKey = `${useAccountSessionStore.getState().userId ?? "public"}:${datasetId}:${itemKey ?? ""}`;
   const cached = bookCoverPromises.get(cacheKey);
   if (cached) return cached;
 
   const promise = (async () => {
-    let key = itemKey;
-    if (!key) {
-      const dataset = await loadDataset(datasetId);
-      key = dataset.index.items.find((item) => item.publicationStatus !== "draft")?.itemKey;
+    if (await isPublicLibraryDataset(datasetId)) {
+      const snapshotKey = publicCoverSnapshotKey(datasetId, itemKey);
+      try {
+        const snapshot = await publicCoverSnapshots.get(
+          snapshotKey,
+          PUBLIC_COVER_SNAPSHOT_TTL,
+          () => loadPublicCoverSnapshot(datasetId, itemKey, snapshotKey),
+        );
+        return snapshot.length ? new TextDecoder().decode(snapshot) : undefined;
+      } catch (error) {
+        if (error instanceof NonPublicCoverError) return error.url;
+        throw error;
+      }
     }
-    if (!key) return undefined;
-    const loaded = await loadItem(datasetId, key);
-    const cover = loaded.manifest.assets.find((asset) => asset.type === "image" && asset.role === "cover");
-    return cover ? loadAssetUrl(loaded, cover.id) : undefined;
+    const resolved = await resolveBookCover(datasetId, itemKey);
+    return resolved ? loadAssetUrl(resolved.loaded, resolved.cover.id) : undefined;
   })().catch((error: unknown) => {
     bookCoverPromises.delete(cacheKey);
     throw error;

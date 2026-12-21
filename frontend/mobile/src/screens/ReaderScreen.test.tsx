@@ -20,7 +20,6 @@ const mocks = vi.hoisted(() => ({
   scrollToTop: vi.fn(async () => undefined),
   clearSelection: vi.fn(async () => undefined),
   setClipboardString: vi.fn(async () => true),
-  user: null as { id: string } | null,
 }));
 
 vi.mock("react-native", () => ({
@@ -47,14 +46,18 @@ vi.mock("@react-navigation/native", async () => {
   return { useFocusEffect: (callback: () => () => void) => useEffect(callback, [callback]) };
 });
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "main" }));
+vi.mock("react-native-webview", async () => {
+  const { createElement, forwardRef, useImperativeHandle } = await import("react");
+  return {
+    WebView: forwardRef((props: Record<string, unknown>, ref) => {
+      useImperativeHandle(ref, () => ({ injectJavaScript: vi.fn() }));
+      return createElement("article", { ...props, testID: "pdf-webview" });
+    }),
+  };
+});
 vi.mock("../config/appVariant", () => ({ get IS_EINK_RELEASE() { return mocks.eInk; } }));
 vi.mock("../components/ReaderEnvironment", () => ({ ReaderEnvironment: () => null }));
-vi.mock("../components/TimesExplanationPanel", () => ({ TimesExplanationPanel: () => null }));
-vi.mock("../lib/libraryAgent", () => ({ askMobileLibraryAgent: vi.fn(() => () => undefined) }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: mocks.setClipboardString }));
-vi.mock("../account/auth", () => ({
-  useMobileAuthStore: (select: (state: { user: { id: string } | null }) => unknown) => select({ user: mocks.user }),
-}));
 vi.mock("../lib/haptics", () => ({ impactHaptic: vi.fn(), selectionHaptic: vi.fn() }));
 vi.mock("../store/mobileStore", () => ({
   useMobileStore: Object.assign(
@@ -62,9 +65,13 @@ vi.mock("../store/mobileStore", () => ({
     { getState: () => mocks.state },
   ),
 }));
-vi.mock("../lib/pdfDownloadReceive", () => ({
-  saveExportedPdfFile: mocks.saveExportedPdfFile,
-}));
+vi.mock("../lib/pdfDownloadReceive", async () => {
+  const actual = await vi.importActual<typeof import("../lib/pdfDownloadReceive")>("../lib/pdfDownloadReceive");
+  return {
+    ...actual,
+    saveExportedPdfFile: mocks.saveExportedPdfFile,
+  };
+});
 vi.mock("../../modules/jojo-pdf/src", async () => {
   const { createElement, forwardRef, useImperativeHandle } = await import("react");
   return {
@@ -91,6 +98,7 @@ vi.mock("../lib/archivePdf", async () => {
 
 let view: ReactTestRenderer;
 const pdfView = () => view.root.findByProps({ testID: "jojo-pdf-view" });
+const webview = () => view.root.findByProps({ testID: "pdf-webview" });
 
 async function emitPage(page: number, numPages = 8, showBackTop = page > 1) {
   await act(async () => {
@@ -117,7 +125,7 @@ beforeEach(() => {
 async function renderReader(params: Record<string, unknown> = {}) {
   const props = {
     route: { params: { publication: "rmrb", issueId: "20260906", ...params } },
-    navigation: { goBack: vi.fn() },
+    navigation: { goBack: vi.fn(), navigate: vi.fn() },
   } as unknown as ComponentProps<typeof ReaderScreen>;
   await act(async () => {
     view = create(<ReaderScreen {...props} />);
@@ -294,7 +302,7 @@ it("exports decrypted PDF bytes natively with progress updates", async () => {
   expect(mocks.saveExportedPdfFile).toHaveBeenCalledWith("file:///cache/rmrb-20260906.pdf", "rmrb-20260906.pdf");
 });
 
-it("displays ReaderSelectionToolbar for native PDF selections and copies or reports cleanly", async () => {
+it("displays ReaderSelectionToolbar with 复制 and 纠错 only (no AI 解释), and switches clarity labels without 1/2/3 digits", async () => {
   const navigate = vi.fn();
   await act(async () => {
     view = create(
@@ -307,7 +315,6 @@ it("displays ReaderSelectionToolbar for native PDF selections and copies or repo
   await act(async () => {});
   await emitPage(3, 8, true);
 
-  // Report viewer frame layout so ReaderSelectionToolbar can position itself.
   const shell = view.root.findAll((node) => typeof node.props.onLayout === "function")[0]!;
   await act(async () => {
     shell.props.onLayout({ nativeEvent: { layout: { x: 0, y: 100, width: 390, height: 700 } } });
@@ -322,7 +329,7 @@ it("displays ReaderSelectionToolbar for native PDF selections and copies or repo
   });
 
   const copyBtn = view.root.findByProps({ accessibilityLabel: "复制" });
-  expect(view.root.findByProps({ accessibilityLabel: "AI 解释" })).toBeTruthy();
+  expect(view.root.findAllByProps({ accessibilityLabel: "AI 解释" })).toHaveLength(0);
   expect(view.root.findByProps({ accessibilityLabel: "纠错" })).toBeTruthy();
 
   await act(async () => {
@@ -331,7 +338,6 @@ it("displays ReaderSelectionToolbar for native PDF selections and copies or repo
   expect(mocks.setClipboardString).toHaveBeenCalledWith("从严管党治党，筑牢执政根基");
   expect(mocks.clearSelection).toHaveBeenCalled();
 
-  // Trigger selection again and tap 纠错.
   await act(async () => {
     pdfView().props.onSelectionChanged({
       nativeEvent: {
@@ -354,6 +360,62 @@ it("displays ReaderSelectionToolbar for native PDF selections and copies or repo
         contentType: "periodical",
         section: "第 3 页",
       }),
+    }),
+  );
+
+  // Open settings and check clarity labels ("标准", "高清", "超清" without numeric prefixes).
+  await act(async () => {
+    view.root.findByProps({ accessibilityLabel: "设置" }).props.onPress();
+  });
+  const spanTexts = view.root.findAllByType("span").map((node) =>
+    Array.isArray(node.props.children) ? node.props.children.join("") : String(node.props.children ?? ""),
+  );
+  expect(spanTexts).toContain("清晰度");
+  expect(spanTexts).toContain("标准");
+  expect(spanTexts).toContain("高清");
+  expect(spanTexts).toContain("超清");
+  expect(spanTexts.some((txt) => /1\s*标准|2\s*高清|3\s*超清|清晰度\s*\(/.test(txt))).toBe(false);
+
+  await act(async () => {
+    view.root.findByProps({ accessibilityLabel: "超清" }).props.onPress();
+  });
+  expect(pdfView().props.quality).toBe(3);
+});
+
+it("records reading history on ready messages from text-only periodical readers", async () => {
+  mocks.loadMobileArchivePdf.mockResolvedValueOnce({
+    url: "",
+    objectKey: "",
+    mode: "web",
+    datasetTitle: "求是",
+  });
+  mocks.loadMobileArchiveIssueOptions.mockResolvedValueOnce({
+    years: [],
+    yearSeqMap: {},
+    groups: [],
+    pdfCalendar: null,
+    datasetType: "magazine",
+    datasetTitle: "求是",
+    pickerKind: "group-issue",
+  });
+
+  await renderReader({ publication: "qiushi", issueId: "2025-01", publicationTitle: "求是" });
+  await act(async () =>
+    webview().props.onMessage({
+      nativeEvent: {
+        data: JSON.stringify({ type: "ready", url: "https://reader.jojokanbao.cn/archive/qiushi/2025-01" }),
+      },
+    }),
+  );
+  await act(async () => {
+    vi.advanceTimersByTime(650);
+  });
+  expect(mocks.state.rememberIssue).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      publication: "qiushi",
+      issueId: "2025-01",
+      title: "求是",
+      subtitle: "2025 年第 1 期",
     }),
   );
 });

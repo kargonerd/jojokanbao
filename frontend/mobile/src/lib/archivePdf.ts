@@ -1,36 +1,58 @@
 import {
-  ARCHIVE_CDN_ORIGIN,
   ARCHIVE_PUBLICATION_BY_ID,
-  JoxClient,
-  ResourceCache,
+  fetchArchiveDatasetIndex,
   isAdaptiveCalendarDateAvailable,
   isArchiveNewspaperIssueAvailable,
   isArchivePageOutlineAvailable,
-  loadArchiveIssueKeys,
-  loadArchivePdf,
-  loadArchivePdfCalendar,
+  isValidIssueKey,
+  loadArchiveIssueEntries,
+  loadArchiveIssueManifest,
   normalizeArchivePageOutlineTitle,
+  type ArchiveIssueEntry,
   type ArchivePdfSource,
   type ArchivePublicationName,
   type JojoAdaptiveCalendar,
+  type JojoDatasetItemSummary,
+  type JojoPeriodicalDisplayConfig,
 } from "@jojo/content";
 import type { NativePdfOutlineNode } from "../../modules/jojo-pdf/src";
-import { mobileContentCache } from "./contentCache";
+import { contentClient } from "./contentClient";
 
-const CONTENT_CDN = process.env.EXPO_PUBLIC_CONTENT_CDN_BASE?.trim()
-  || `${ARCHIVE_CDN_ORIGIN}/`;
+export const mobileArchiveClient = contentClient;
 
-export const mobileArchiveClient = new JoxClient(
-  CONTENT_CDN,
-  (input, init) => fetch(input, init),
-  new ResourceCache(mobileContentCache(), undefined, { staleWhileRevalidate: true }),
-);
+export interface MobileArchiveIssueGroup {
+  groupLabel: string;
+  items: ArchiveIssueEntry[];
+}
+
+export type MobilePickerKind = "date" | "year-seq" | "group-issue";
 
 export interface MobileArchiveIssueOptions {
   years: string[];
   yearSeqMap: Record<string, number[]>;
+  groups?: MobileArchiveIssueGroup[];
   pdfCalendar: JojoAdaptiveCalendar | null;
+  textCalendar?: JojoAdaptiveCalendar | null;
+  datasetType?: "newspaper" | "magazine";
+  datasetTitle?: string;
+  issueScheme?: JojoPeriodicalDisplayConfig["issueScheme"];
+  pickerKind?: MobilePickerKind;
+  resolutionControl?: boolean;
 }
+
+export type MobileArchivePdfResolution =
+  | (ArchivePdfSource & {
+      mode?: "pdf";
+      item?: JojoDatasetItemSummary;
+      datasetTitle?: string;
+    })
+  | {
+      url: "";
+      objectKey: "";
+      mode: "web";
+      item?: JojoDatasetItemSummary;
+      datasetTitle?: string;
+    };
 
 export interface MobileOutlineItem {
   title: string;
@@ -54,61 +76,197 @@ export function isValidCalendarIssueId(value: string): boolean {
   return parsed.getFullYear() === year && parsed.getMonth() === month - 1 && parsed.getDate() === day;
 }
 
+export function resolveMobilePublicationTitle(
+  publicationId: string,
+  fallbackTitle?: string,
+  datasetTitle?: string,
+): string {
+  if (datasetTitle) return datasetTitle;
+  if (fallbackTitle) return fallbackTitle;
+  if (publicationId in ARCHIVE_PUBLICATION_BY_ID) {
+    return ARCHIVE_PUBLICATION_BY_ID[publicationId as ArchivePublicationName].title;
+  }
+  return publicationId;
+}
+
+export function resolveMobilePickerKind(
+  publication: string,
+  options?: MobileArchiveIssueOptions | null,
+): MobilePickerKind {
+  if (options?.pickerKind) return options.pickerKind;
+  if (options?.groups && options.groups.length > 0) {
+    const allSixDigit = options.groups.every((group) =>
+      group.items.every((item) => /^\d{6}$/.test(item.itemKey)),
+    );
+    if (!allSixDigit || options.issueScheme === "group-issue") {
+      return "group-issue";
+    }
+  }
+  const known = publication in ARCHIVE_PUBLICATION_BY_ID
+    ? ARCHIVE_PUBLICATION_BY_ID[publication as ArchivePublicationName]
+    : undefined;
+  const type = options?.datasetType ?? known?.type ?? "magazine";
+  return type === "magazine" ? "year-seq" : "date";
+}
+
 export function validateMobileArchiveIssue(
-  publication: ArchivePublicationName,
+  publication: string,
   issueId: string,
   options?: MobileArchiveIssueOptions | null,
 ): string | null {
-  const pub = ARCHIVE_PUBLICATION_BY_ID[publication];
-  const expectedShape = pub.type === "magazine" ? /^\d{6}$/.test(issueId) : /^\d{8}$/.test(issueId);
-  if (!expectedShape) return "链接中的日期或期数格式不正确。";
-  if (pub.type === "newspaper" && !isValidCalendarIssueId(issueId)) {
-    return "链接中的日期不是有效日期。";
+  if (!publication) return "链接中的报刊名称缺失。";
+  const known = publication in ARCHIVE_PUBLICATION_BY_ID
+    ? ARCHIVE_PUBLICATION_BY_ID[publication as ArchivePublicationName]
+    : undefined;
+
+  if (!known && !options) {
+    return isValidIssueKey(issueId) ? null : "链接中的日期或期数格式不正确。";
   }
-  if (pub.type === "magazine" && options && Object.keys(options.yearSeqMap).length > 0) {
-    const year = issueId.slice(0, 4);
-    const seq = Number(issueId.slice(4, 6));
-    if (!options.yearSeqMap[year]?.includes(seq)) {
-      return "该年份没有对应的杂志期数。";
+
+  const pickerKind = resolveMobilePickerKind(publication, options);
+  if (pickerKind === "group-issue") {
+    if (!isValidIssueKey(issueId)) return "链接中的期号格式不正确。";
+    const groups = options?.groups ?? [];
+    if (groups.length > 0 && !groups.some((group) => group.items.some((item) => item.itemKey === issueId))) {
+      return "该报刊没有对应的期次。";
     }
+    return null;
   }
+
+  if (pickerKind === "year-seq") {
+    if (!/^\d{6}$/.test(issueId)) return "链接中的日期或期数格式不正确。";
+    if (options && Object.keys(options.yearSeqMap).length > 0) {
+      const year = issueId.slice(0, 4);
+      const seq = Number(issueId.slice(4, 6));
+      if (!options.yearSeqMap[year]?.includes(seq)) {
+        return "该年份没有对应的杂志期数。";
+      }
+    }
+    return null;
+  }
+
+  if (!/^\d{8}$/.test(issueId)) return "链接中的日期或期数格式不正确。";
+  if (!isValidCalendarIssueId(issueId)) return "链接中的日期不是有效日期。";
   return null;
 }
 
 export async function loadMobileArchivePdf(
-  publication: ArchivePublicationName,
+  publication: string,
   issueId: string,
   signal?: AbortSignal,
-): Promise<ArchivePdfSource> {
-  return loadArchivePdf(mobileArchiveClient, publication, issueId, signal);
+): Promise<MobileArchivePdfResolution> {
+  const loaded = await loadArchiveIssueManifest(mobileArchiveClient, publication, issueId, signal);
+  const datasetTitle = loaded.entry.title || loaded.index.title;
+  if (loaded.pdfSource) {
+    return {
+      ...loaded.pdfSource,
+      mode: "pdf",
+      item: loaded.item,
+      datasetTitle,
+    };
+  }
+  if (loaded.modes.text || loaded.modes.ebook) {
+    return {
+      url: "",
+      objectKey: "",
+      mode: "web",
+      item: loaded.item,
+      datasetTitle,
+    };
+  }
+  throw new Error("该期报刊暂无 PDF");
+}
+
+function groupsFromIssueEntries(entries: ArchiveIssueEntry[]): MobileArchiveIssueGroup[] {
+  const byGroup = new Map<string, ArchiveIssueEntry[]>();
+  for (const item of entries) {
+    const group = byGroup.get(item.groupLabel) ?? [];
+    group.push(item);
+    byGroup.set(item.groupLabel, group);
+  }
+  return Array.from(byGroup.entries()).map(([groupLabel, items]) => ({ groupLabel, items }));
 }
 
 export async function loadMobileArchiveIssueOptions(
-  publication: ArchivePublicationName,
+  publication: string,
   signal?: AbortSignal,
 ): Promise<MobileArchiveIssueOptions> {
-  const pub = ARCHIVE_PUBLICATION_BY_ID[publication];
-  if (pub.type === "newspaper") {
-    const pdfCalendar = await loadArchivePdfCalendar(mobileArchiveClient, publication, signal);
-    return { years: [], yearSeqMap: {}, pdfCalendar };
+  const { entry, index } = await fetchArchiveDatasetIndex(mobileArchiveClient, publication, signal);
+  const known = publication in ARCHIVE_PUBLICATION_BY_ID
+    ? ARCHIVE_PUBLICATION_BY_ID[publication as ArchivePublicationName]
+    : undefined;
+  const rawType = entry.type ?? index.type;
+  const datasetType: "newspaper" | "magazine" =
+    rawType === "newspaper" || rawType === "magazine"
+      ? rawType
+      : known?.type ?? "magazine";
+  const datasetTitle = entry.title || index.title || known?.title;
+  const periodical = index.availability && "formatVersion" in index.availability
+    ? index.availability
+    : null;
+  const pdfCalendar = periodical?.pdf?.format === "adaptive-calendar/1" ? periodical.pdf : null;
+  const textCalendar = periodical?.text?.format === "adaptive-calendar/1" ? periodical.text : null;
+  const issueScheme = entry.periodical?.issueScheme ?? index.periodical?.issueScheme;
+  const resolutionControl = entry.periodical?.resolutionControl ?? index.periodical?.resolutionControl ?? (publication === "rmrb");
+
+  if (datasetType === "newspaper" && (pdfCalendar || textCalendar)) {
+    return {
+      years: [],
+      yearSeqMap: {},
+      groups: [],
+      pdfCalendar,
+      textCalendar,
+      datasetType,
+      datasetTitle,
+      issueScheme: issueScheme ?? "calendar-date",
+      pickerKind: "date",
+      resolutionControl,
+    };
   }
-  const keys = await loadArchiveIssueKeys(mobileArchiveClient, publication, signal);
+
+  const entries = await loadArchiveIssueEntries(mobileArchiveClient, publication, signal);
   const yearSeqMap: Record<string, number[]> = {};
-  for (const key of keys) {
-    if (!/^\d{6}$/.test(key)) continue;
-    const year = key.slice(0, 4);
-    const seq = Number(key.slice(4, 6));
-    (yearSeqMap[year] ??= []).push(seq);
+  for (const item of entries) {
+    if (!/^\d{6}$/.test(item.itemKey)) continue;
+    const year = item.itemKey.slice(0, 4);
+    const seq = Number(item.itemKey.slice(4, 6));
+    const list = yearSeqMap[year] ?? (yearSeqMap[year] = []);
+    if (!list.includes(seq)) list.push(seq);
   }
   for (const list of Object.values(yearSeqMap)) {
     list.sort((a, b) => a - b);
   }
   const years = Object.keys(yearSeqMap).sort();
-  return { years, yearSeqMap, pdfCalendar: null };
+  const groups = groupsFromIssueEntries(entries);
+  const allLegacySixDigit = groups.length > 0
+    && groups.every((group) => group.items.every((item) => /^\d{6}$/.test(item.itemKey)));
+  const isCalendarNewspaper = datasetType === "newspaper"
+    && Boolean(index.itemPath?.includes("{YYYY-MM-DD}"))
+    && issueScheme !== "group-issue";
+  const pickerKind: MobilePickerKind =
+    groups.length > 0 && issueScheme !== "calendar-date" && !isCalendarNewspaper
+      && (datasetType !== "magazine" || !allLegacySixDigit || issueScheme === "group-issue")
+      ? "group-issue"
+      : datasetType === "magazine"
+        ? "year-seq"
+        : "date";
+
+  return {
+    years,
+    yearSeqMap,
+    groups,
+    pdfCalendar,
+    textCalendar,
+    datasetType,
+    datasetTitle,
+    issueScheme,
+    pickerKind,
+    resolutionControl,
+  };
 }
 
 export function isMobileNewspaperDateAvailable(
-  publication: ArchivePublicationName,
+  publication: string,
   issueId: string,
   calendar: JojoAdaptiveCalendar | null,
 ): boolean {
@@ -121,7 +279,7 @@ export function isMobileNewspaperDateAvailable(
 }
 
 export function stepAdjacentNewspaperIssue(
-  publication: ArchivePublicationName,
+  publication: string,
   currentIssueId: string,
   deltaDays: -1 | 1,
   calendar: JojoAdaptiveCalendar | null,
@@ -180,7 +338,7 @@ function normalizeEditionOutlineTree(nodes: NativePdfOutlineNode[]): MobileOutli
 }
 
 export function filterMobilePageOutline(
-  publication: ArchivePublicationName,
+  publication: string,
   issueId: string,
   nodes: NativePdfOutlineNode[],
 ): MobileOutlineItem[] {

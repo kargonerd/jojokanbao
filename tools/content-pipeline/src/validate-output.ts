@@ -67,6 +67,13 @@ export async function validatePipelineOutput(rootDirectory: string): Promise<Val
     knownObjects.add(entry.indexObject);
     const index = asJojoDatasetIndex(await jsonObject(root, entry.indexObject));
     if (index.datasetId !== entry.datasetId) errors.push(`${entry.indexObject}: datasetId 不一致`);
+    if (entry.coverObject) {
+      try {
+        await protectedBytes(root, entry.coverObject);
+      } catch {
+        errors.push(`${entry.coverObject}: Catalog 封面对象不存在`);
+      }
+    }
     for (const item of index.items ?? []) {
       items += 1;
       const manifestObject = resolveJoxObject(entry.indexObject, item.manifestObject);
@@ -97,6 +104,18 @@ export async function validatePipelineOutput(rootDirectory: string): Promise<Val
         if (digest(clear) !== chapter.sha256) errors.push(`${object}: SHA-256 不一致`);
         const fragment = asJojoFragment(JSON.parse(Buffer.from(clear).toString("utf8")));
         if (fragment.fragmentId !== chapter.id || fragment.itemId !== manifest.itemId) errors.push(`${object}: Fragment 身份不一致`);
+      }
+      for (const article of manifest.content.articles ?? []) {
+        if (article.status !== "available" || !article.object) continue;
+        fragments += 1;
+        const object = resolveJoxObject(manifestObject, article.object);
+        knownObjects.add(object);
+        const compressed = await clearBytes(root, object);
+        const clear = new Uint8Array(gunzipSync(compressed));
+        if (article.size !== undefined && clear.length !== article.size) errors.push(`${object}: size 不一致`);
+        if (article.sha256 !== undefined && digest(clear) !== article.sha256) errors.push(`${object}: SHA-256 不一致`);
+        const fragment = asJojoFragment(JSON.parse(Buffer.from(clear).toString("utf8")));
+        if (fragment.fragmentId !== article.id || fragment.itemId !== manifest.itemId) errors.push(`${object}: Fragment 身份不一致`);
       }
       for (const asset of manifest.assets) {
         assets += 1;

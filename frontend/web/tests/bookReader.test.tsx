@@ -1606,8 +1606,10 @@ describe("BookReader", () => {
       // and click "纠错" via mouse: mouse click must open FeedbackDialog without getting swallowed.
       const copyButton = screen.getByRole("button", { name: "复制" });
       fireEvent.pointerDown(copyButton, { pointerType: "touch" });
-      await waitFor(() => expect(writeText).toHaveBeenCalled());
-      expect(screen.queryByRole("toolbar", { name: "选中文字工具" })).toBeNull();
+      await waitFor(() => {
+        expect(writeText).toHaveBeenCalled();
+        expect(screen.queryByRole("toolbar", { name: "选中文字工具" })).toBeNull();
+      });
 
       await new Promise((resolve) => setTimeout(resolve, 400));
       fireEvent.mouseDown(target, { button: 0, detail: 2, clientX: 260, clientY: 235 });

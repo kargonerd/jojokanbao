@@ -103,6 +103,7 @@ jobs:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_POSTHOG_TOKEN: ${{ vars.POSTHOG_PROJECT_TOKEN }}
           VITE_POSTHOG_HOST: ${{ vars.POSTHOG_API_HOST }}
+          VITE_ARCHIVE_SEARCH_DATASETS: ${{ vars.VITE_ARCHIVE_SEARCH_DATASETS || 'rmrb' }}
         run: pnpm --filter @jojo/desktop build
 
       - name: Pack and sign renderer OTA bundle
@@ -144,6 +145,7 @@ jobs:
 
           downloaded="$RUNNER_TEMP/desktop-ota/downloaded.tar.gz"
           curl --http1.1 --fail --location --retry 5 --retry-all-errors --connect-timeout 30 --max-time 300 \
+            -A "JOJO-Verify/1.0" \
             --output "$downloaded" "${{ steps.meta.outputs.bundle_url }}?release=$GITHUB_SHA"
           node tools/release/desktop-ota.mjs verify \
             --manifest "$RUNNER_TEMP/desktop-ota/latest.json" \
@@ -167,7 +169,7 @@ jobs:
           fi
 
           for attempt in $(seq 1 12); do
-            if curl --fail --silent --show-error -H "Cache-Control: no-cache" "${manifest_url}?release=${GITHUB_SHA}_${attempt}" -o "$RUNNER_TEMP/desktop-ota/cdn-latest.json"; then
+            if curl --fail --silent --show-error -A "JOJO-Verify/1.0" -H "Cache-Control: no-cache" "${manifest_url}?release=${GITHUB_SHA}_${attempt}" -o "$RUNNER_TEMP/desktop-ota/cdn-latest.json"; then
               if node tools/release/desktop-ota.mjs verify \
                 --manifest "$RUNNER_TEMP/desktop-ota/cdn-latest.json" \
                 --public-key frontend/desktop/electron/ota-public-key.pem \
