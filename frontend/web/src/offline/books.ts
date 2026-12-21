@@ -6,16 +6,45 @@ import { browserOfflineBookRepository } from "./repository";
 import { supportsOfflineBooks } from "./platform";
 import { browserOfflineBookIdentity } from "./identity";
 
+const fallbackHeldLocks = new Set<string>();
+const fallbackLockQueues = new Map<string, Promise<void>>();
+
+async function runWithFallbackLock(
+  name: string,
+  task: () => Promise<void>,
+  ifAvailable: boolean,
+): Promise<void> {
+  if (ifAvailable && fallbackHeldLocks.has(name)) return;
+  const previous = fallbackLockQueues.get(name) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const queued = previous.then(() => gate);
+  fallbackLockQueues.set(name, queued);
+  await previous;
+  fallbackHeldLocks.add(name);
+  try {
+    await task();
+  } finally {
+    fallbackHeldLocks.delete(name);
+    release();
+    if (fallbackLockQueues.get(name) === queued) fallbackLockQueues.delete(name);
+  }
+}
+
 export const offlineBooks = new OfflineBookLibrary({
   repository: browserOfflineBookRepository,
   baseUrl: import.meta.env.VITE_CONTENT_CDN_BASE || "https://blacknews.jojokanbao.cn/",
   identity: browserOfflineBookIdentity,
   librarySources: () => useLibraryPreferencesStore.getState().enabledSources,
   downloadIdentity: () => useAccountSessionStore.getState(),
-  canDownload: () => supportsOfflineBooks() && Boolean(navigator.locks),
+  canDownload: () => supportsOfflineBooks() && Boolean(globalThis.indexedDB) && Boolean(globalThis.crypto?.subtle),
   lock: async (datasetId, task, ifAvailable = false) => {
-    if (!navigator.locks) { if (!ifAvailable) await task(); return; }
-    await navigator.locks.request(`jojo-offline-books:${datasetId}`, { mode: "exclusive", ifAvailable }, async (lock) => { if (lock) await task(); });
+    const lockName = `jojo-offline-books:${datasetId}`;
+    if (!navigator.locks) {
+      await runWithFallbackLock(lockName, task, ifAvailable);
+      return;
+    }
+    await navigator.locks.request(lockName, { mode: "exclusive", ifAvailable }, async (lock) => { if (lock) await task(); });
   },
   digest: async (bytes) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes.slice().buffer))].map((byte) => byte.toString(16).padStart(2, "0")).join(""),
 });

@@ -1,6 +1,7 @@
 .client-download-page {
   width: min(860px, calc(100% - 48px));
   min-height: calc(100vh - 64px);
+  min-height: calc(var(--app-viewport-height) - 64px);
   margin: 0 auto;
   padding: clamp(28px, 5vh, 48px) 0 32px;
   font-family: var(--font-sans);
@@ -161,6 +162,69 @@
   letter-spacing: .06em;
 }
 
+.iphone-install-subtitle {
+  margin: 12px 0 0 !important;
+  color: var(--app-gray);
+  font-size: 13px !important;
+  line-height: 1.7 !important;
+}
+
+.iphone-install-inapp,
+.iphone-install-installed {
+  margin-top: 24px;
+  border: 1px solid var(--app-line);
+  border-left: 3px solid var(--color-red);
+  padding: 16px 18px;
+  background: #faf8f6;
+}
+
+.iphone-install-inapp strong {
+  display: block;
+  color: var(--color-red);
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.iphone-install-inapp p,
+.iphone-install-installed p {
+  margin: 6px 0 0;
+  color: var(--color-ink);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.iphone-install-installed p {
+  margin-top: 0;
+}
+
+.iphone-install-installed a {
+  display: inline-block;
+  margin-top: 10px;
+  border-bottom: 1px solid currentColor;
+  color: var(--color-red);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.iphone-install-copy {
+  margin-top: 12px;
+  border: 1px solid var(--color-red);
+  padding: 7px 14px;
+  color: var(--color-red);
+  background: var(--color-paper);
+  font: 700 12px/1.4 var(--font-sans);
+  cursor: pointer;
+}
+
+.iphone-install-copy:hover,
+.iphone-install-copy:focus-visible {
+  color: var(--color-paper);
+  background: var(--color-red);
+  outline: 0;
+}
+
 .web-app-install ol {
   margin: 0;
   padding: 0;
@@ -202,6 +266,9 @@
 
 .web-app-standalone-only { display: none; }
 
+html[data-standalone="true"] .web-app-browser-only { display: none; }
+html[data-standalone="true"] .web-app-standalone-only { display: block; }
+
 @media (display-mode: standalone) {
   .web-app-browser-only { display: none; }
   .web-app-standalone-only { display: block; }
@@ -222,6 +289,7 @@
   .client-download-page {
     width: min(100% - 32px, 620px);
     min-height: calc(100vh - 58px);
+    min-height: calc(var(--app-viewport-height) - 58px);
     padding: 26px 0 32px;
   }
 

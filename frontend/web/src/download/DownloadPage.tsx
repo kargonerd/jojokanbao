@@ -12,6 +12,7 @@ import {
   type ReleaseCatalog,
   type ReleasePlatform,
 } from "./releaseCatalog";
+import { isStandaloneWebApp } from "../pwa/standalone";
 import "./download.css";
 
 const RELEASE_BASE = (import.meta.env.VITE_RELEASE_CDN_BASE || "https://blacknews.jojokanbao.cn/releases").replace(/\/+$/, "");
@@ -97,18 +98,25 @@ function PlatformGrid({ catalogs, loading }: {
   catalogs: ReleaseCatalog[];
   loading: boolean;
 }) {
+  const standalone = isStandaloneWebApp();
   return <div className="client-platform-grid">
     {platformOptions(catalogs).map((option) => (
       <PlatformCard key={option.key} option={option} loading={loading} />
     ))}
     <section className="client-platform is-available">
       <div className="client-platform-icon"><SiApple aria-hidden="true" /></div>
-      <h2>iPhone</h2>
-      <small>网页版</small>
-      <div className="client-platform-actions web-app-browser-only">
-        <Link to="/download/iphone">添加到主屏幕</Link>
-      </div>
-      <span className="client-platform-unavailable web-app-standalone-only">已在网页版中打开</span>
+      <h2>iPhone / iPad</h2>
+      <small>主屏幕应用</small>
+      {standalone ? (
+        <span className="client-platform-unavailable">已在主屏幕应用中打开</span>
+      ) : (
+        <>
+          <div className="client-platform-actions web-app-browser-only">
+            <Link to="/download/iphone">添加到主屏幕</Link>
+          </div>
+          <span className="client-platform-unavailable web-app-standalone-only">已在主屏幕应用中打开</span>
+        </>
+      )}
     </section>
   </div>;
 }

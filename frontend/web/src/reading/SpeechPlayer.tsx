@@ -7,6 +7,7 @@ import { ReadingBookshelfContext } from "./ReadingBookshelfContext";
 import { DEFAULT_SPEECH_PROVIDERS, loadCachedSpeechDurations, loadSpeechProviders, logicalSpeechVoice, requestSpeech, SPEECH_VOICES, type SpeechProvider, type SpeechVoice } from "./speech";
 import "./SpeechPlayer.css";
 import { readSpeechProgress, saveSpeechProgress, speechFingerprint } from "./speechProgress";
+import { bindSpeechMediaActions, clearSpeechMediaSession, syncSpeechMediaMetadata, syncSpeechMediaPosition } from "./mediaSession";
 import { useAccountSessionStore } from "../account/session";
 
 type PlayerState = "idle" | "loading" | "playing" | "paused" | "complete" | "error";
@@ -829,6 +830,85 @@ function ActiveSpeechPlayer({
   const selectedVoiceLabel = speechVoiceLabel(voice, provider, providers);
   const sleepLabel = sleepAfterChapter ? (hasDocumentQueue ? "本章结束" : "本篇结束") : sleepMinutes ? `${sleepMinutes} 分钟` : "关闭";
   const settingTitle = settingPanel === "sleep" ? "定时关闭" : settingPanel === "voice" ? "选择声音" : "语速设置";
+  const canPrevious = hasDocumentQueue ? activeQueueIndex > 0 : segmentIndex > 0;
+  const canNext = hasDocumentQueue
+    ? activeQueueIndex < visibleQueue.length - 1
+    : segmentIndex < playableSegments.length - 1;
+  const mediaControlsRef = useRef({
+    state,
+    estimatedDuration,
+    togglePlayback,
+    dismissMini,
+    skip,
+    seekChapter,
+    previous: () => (hasDocumentQueue ? jumpToQueueItem(activeQueueIndex - 1) : jumpToSegment(segmentIndex - 1)),
+    next: () => (hasDocumentQueue ? jumpToQueueItem(activeQueueIndex + 1) : jumpToSegment(segmentIndex + 1)),
+  });
+  mediaControlsRef.current = {
+    state,
+    estimatedDuration,
+    togglePlayback,
+    dismissMini,
+    skip,
+    seekChapter,
+    previous: () => (hasDocumentQueue ? jumpToQueueItem(activeQueueIndex - 1) : jumpToSegment(segmentIndex - 1)),
+    next: () => (hasDocumentQueue ? jumpToQueueItem(activeQueueIndex + 1) : jumpToSegment(segmentIndex + 1)),
+  };
+
+  useEffect(() => {
+    if (!sessionStarted || !userId) {
+      clearSpeechMediaSession();
+      return;
+    }
+    const playbackState: MediaSessionPlaybackState = state === "playing" || state === "loading"
+      ? "playing"
+      : state === "paused" || state === "complete"
+        ? "paused"
+        : "none";
+    const artist = collectionTitle || (isNews ? "JOJO 时事" : "JOJO 看报");
+    const album = selectedVoiceLabel ? `JOJO 看报 · ${selectedVoiceLabel}` : "JOJO 看报";
+    syncSpeechMediaMetadata({
+      title: displayTitle,
+      artist,
+      album,
+      coverUrl: cover,
+      playbackState,
+    });
+    bindSpeechMediaActions({
+      canPrevious,
+      canNext,
+      onPlay: () => {
+        if (mediaControlsRef.current.state !== "playing" && mediaControlsRef.current.state !== "loading") {
+          mediaControlsRef.current.togglePlayback();
+        }
+      },
+      onPause: () => {
+        if (mediaControlsRef.current.state === "playing" || mediaControlsRef.current.state === "loading") {
+          mediaControlsRef.current.togglePlayback();
+        }
+      },
+      onStop: () => mediaControlsRef.current.dismissMini(),
+      onPrevious: () => mediaControlsRef.current.previous(),
+      onNext: () => mediaControlsRef.current.next(),
+      onSeekOffset: (deltaSeconds) => mediaControlsRef.current.skip(deltaSeconds),
+      onSeekTo: (seconds) => {
+        const total = mediaControlsRef.current.estimatedDuration;
+        if (total > 0) mediaControlsRef.current.seekChapter((seconds / total) * 100);
+      },
+    });
+  }, [sessionStarted, userId, displayTitle, collectionTitle, isNews, selectedVoiceLabel, cover, state, canPrevious, canNext]);
+
+  useEffect(() => {
+    if (!sessionStarted || !userId) return;
+    if (state !== "playing" && state !== "paused" && state !== "complete") return;
+    syncSpeechMediaPosition({
+      duration: estimatedDuration,
+      position: estimatedElapsed,
+      playbackRate: speed,
+    });
+  }, [sessionStarted, userId, state, estimatedDuration, estimatedElapsed, speed]);
+
+  useEffect(() => () => clearSpeechMediaSession(), []);
 
   const panel = panelOpen ? createPortal(
     <div className="speech-player__overlay" data-speech-theme={paperColor} onKeyDown={(event) => event.stopPropagation()}>

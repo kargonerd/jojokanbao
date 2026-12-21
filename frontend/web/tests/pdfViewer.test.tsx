@@ -2,11 +2,15 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import { PdfViewer } from "../../packages/pdf-viewer/src/PdfViewer";
+import { PdfViewer, selectResidentPages } from "../../packages/pdf-viewer/src/PdfViewer";
 import {
+  computePdfViewportTile,
   getOversizedPdfPageCrop,
   getSafePdfRenderScale,
+  isAppleWebKitCanvasConstrained,
   MAX_PDF_CANVAS_PIXELS,
+  WEBKIT_MAX_PDF_CANVAS_DIMENSION,
+  WEBKIT_MAX_PDF_CANVAS_PIXELS,
 } from "../../packages/pdf-viewer/src/PdfPage";
 
 const textLayerMocks = vi.hoisted(() => ({
@@ -816,5 +820,164 @@ describe("PDF search on touch devices", () => {
     expect(host.querySelector('[data-page="2"] [data-pdf-text-layer]')).not.toBeNull();
     await act(async () => root.unmount());
     host.remove();
+  });
+});
+
+describe("iOS WebKit canvas limits and viewport tile overlay", () => {
+  it("detects iPhone, iPad, and iPadOS touch user agents without matching desktop Macs", () => {
+    expect(isAppleWebKitCanvasConstrained({
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15",
+      maxTouchPoints: 5,
+    })).toBe(true);
+    expect(isAppleWebKitCanvasConstrained({
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
+      maxTouchPoints: 5,
+    })).toBe(true);
+    expect(isAppleWebKitCanvasConstrained({
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
+      maxTouchPoints: 0,
+    })).toBe(false);
+    expect(isAppleWebKitCanvasConstrained({
+      userAgent: "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36",
+      maxTouchPoints: 5,
+    })).toBe(false);
+  });
+
+  it("caps iOS WebKit base canvases under 16MP and 4096px and prunes resident pages under zoom", () => {
+    const pageWidth = 1_068;
+    const pageHeight = 1_500;
+    const scale = getSafePdfRenderScale({
+      pageWidth,
+      pageHeight,
+      containerWidth: 800,
+      devicePixelRatio: 2,
+      quality: 3,
+      renderZoom: 3,
+      appleWebKitConstrained: true,
+    });
+
+    expect(pageWidth * scale * pageHeight * scale).toBeLessThanOrEqual(WEBKIT_MAX_PDF_CANVAS_PIXELS + 1);
+    expect(pageWidth * scale).toBeLessThanOrEqual(WEBKIT_MAX_PDF_CANVAS_DIMENSION + 0.01);
+    expect(pageHeight * scale).toBeLessThanOrEqual(WEBKIT_MAX_PDF_CANVAS_DIMENSION + 0.01);
+    expect([...selectResidentPages([1, 2, 3, 4], 2, true, null, 2)]).toEqual([2, 1]);
+  });
+
+  it("computes aligned viewport tile geometry only when desired scale exceeds the base canvas cap", () => {
+    expect(computePdfViewportTile({
+      pageMetrics: { width: 1_000, height: 1_500 },
+      pageRect: { left: 0, top: 0, width: 400, height: 600 },
+      viewportRect: { left: 0, top: 0, width: 400, height: 700 },
+      desiredScale: 1.2,
+      baseScale: 1.2,
+      appleWebKitConstrained: true,
+    })).toBeNull();
+
+    const tile = computePdfViewportTile({
+      pageMetrics: { width: 1_000, height: 1_500 },
+      pageRect: { left: -300, top: -450, width: 1_200, height: 1_800 },
+      viewportRect: { left: 0, top: 0, width: 400, height: 600 },
+      desiredScale: 3.6,
+      baseScale: 2.4,
+      appleWebKitConstrained: true,
+    });
+    expect(tile).not.toBeNull();
+    expect(tile!.scale).toBeCloseTo(3.6, 1);
+    expect(tile!.canvasWidth).toBeLessThanOrEqual(WEBKIT_MAX_PDF_CANVAS_DIMENSION);
+    expect(tile!.canvasHeight).toBeLessThanOrEqual(WEBKIT_MAX_PDF_CANVAS_DIMENSION);
+    expect(tile!.leftPercent).toBeGreaterThan(15);
+    expect(tile!.topPercent).toBeGreaterThan(15);
+    expect(tile!.leftPercent + tile!.widthPercent).toBeLessThanOrEqual(100.01);
+    expect(tile!.topPercent + tile!.heightPercent).toBeLessThanOrEqual(100.01);
+  });
+
+  it("renders a crisp viewport tile overlay when zoomed beyond the iOS base cap and clears it on zoom out", async () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15",
+    );
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute("data-pdf-page-content") ? 1_200 : 400;
+    });
+    const viewportCalls: Array<{ scale: number; offsetX?: number; offsetY?: number }> = [];
+    const page = {
+      getViewport: (params: { scale: number; offsetX?: number; offsetY?: number }) => {
+        viewportCalls.push(params);
+        return {
+          width: 1_068 * params.scale,
+          height: 1_500 * params.scale,
+          scale: params.scale,
+          rotation: 0,
+          rawDims: { pageWidth: 1_068, pageHeight: 1_500, pageX: 0, pageY: 0 },
+        };
+      },
+      render: vi.fn(() => ({ promise: Promise.resolve(), cancel: vi.fn() })),
+      streamTextContent: vi.fn(() => new ReadableStream()),
+      cleanup: vi.fn(),
+    };
+    const document = {
+      numPages: 3,
+      getPage: vi.fn().mockResolvedValue(page),
+    } as unknown as PDFDocumentProxy;
+
+    const scrollContainer = window.document.createElement("div");
+    vi.spyOn(scrollContainer, "getBoundingClientRect").mockReturnValue({
+      left: 0, top: 0, right: 400, bottom: 700, width: 400, height: 700, x: 0, y: 0, toJSON: () => ({}),
+    });
+    window.document.body.append(scrollContainer);
+    const host = window.document.createElement("div");
+    scrollContainer.append(host);
+    const root = createRoot(host);
+    const scrollContainerRef = { current: scrollContainer };
+
+    await act(async () => {
+      root.render(
+        <PdfViewer
+          document={document}
+          initialPage={1}
+          quality={3}
+          zoomEnabled
+          zoom={3}
+          enableTextLayer={false}
+          scrollContainerRef={scrollContainerRef}
+        />,
+      );
+    });
+
+    const pageContent = host.querySelector<HTMLElement>("[data-pdf-page-content]")!;
+    vi.spyOn(pageContent, "getBoundingClientRect").mockReturnValue({
+      left: -240, top: -300, right: 960, bottom: 1_385, width: 1_200, height: 1_685, x: -240, y: -300, toJSON: () => ({}),
+    });
+
+    scrollContainer.dispatchEvent(new Event("scroll"));
+    await vi.waitFor(() => {
+      const tileCanvas = host.querySelector<HTMLCanvasElement>("[data-pdf-tile-canvas]");
+      expect(tileCanvas?.style.display).toBe("block");
+      expect(tileCanvas?.width).toBeGreaterThan(0);
+    });
+
+    const baseCanvas = host.querySelector<HTMLCanvasElement>("[data-pdf-page-content] > canvas:first-of-type")!;
+    expect(baseCanvas.height).toBeLessThanOrEqual(WEBKIT_MAX_PDF_CANVAS_DIMENSION);
+    expect(viewportCalls.some((call) => (call.offsetX ?? 0) < 0 && (call.offsetY ?? 0) < 0)).toBe(true);
+
+    await act(async () => {
+      root.render(
+        <PdfViewer
+          document={document}
+          initialPage={1}
+          quality={3}
+          zoomEnabled={false}
+          zoom={1}
+          enableTextLayer={false}
+          scrollContainerRef={scrollContainerRef}
+        />,
+      );
+      await new Promise((resolve) => window.setTimeout(resolve, 220));
+    });
+
+    const tileCanvas = host.querySelector<HTMLCanvasElement>("[data-pdf-tile-canvas]")!;
+    expect(tileCanvas.style.display).toBe("none");
+    expect(tileCanvas.width).toBe(0);
+
+    await act(async () => root.unmount());
+    scrollContainer.remove();
   });
 });

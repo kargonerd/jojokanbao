@@ -625,4 +625,83 @@ describe("reader speech", () => {
     expect(document.body.dataset.speechMini).toBeUndefined();
     expect(document.body.dataset.speechReaderTouch).toBeUndefined();
   });
+
+  it("synchronizes iOS lock-screen MediaSession metadata, position, and transport controls", async () => {
+    const handlers = new Map<string, MediaSessionActionHandler | null>();
+    const setPositionState = vi.fn();
+    const mediaSessionMock = {
+      metadata: null as unknown,
+      playbackState: "none" as MediaSessionPlaybackState,
+      setActionHandler: vi.fn((action: string, handler: MediaSessionActionHandler | null) => {
+        handlers.set(action, handler);
+      }),
+      setPositionState,
+    };
+    class MediaMetadataMock {
+      title: string;
+      artist: string;
+      album: string;
+      artwork: MediaImage[];
+      constructor(init: MediaMetadataInit) {
+        this.title = init.title ?? "";
+        this.artist = init.artist ?? "";
+        this.album = init.album ?? "";
+        this.artwork = [...(init.artwork ?? [])];
+      }
+    }
+    vi.stubGlobal("MediaMetadata", MediaMetadataMock);
+    Object.defineProperty(window.navigator, "mediaSession", {
+      configurable: true,
+      value: mediaSessionMock,
+    });
+
+    const { unmount } = render(
+      <SpeechPlayer
+        segments={["第一段朗读正文。", "第二段朗读正文。"]}
+        label="听本章"
+        title="第一章 引言"
+        collectionTitle="测试馆藏"
+        artworkUrl="/cover.png"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "打开听本章播放器" }));
+    await waitFor(() => expect(AudioMock.instances[0]?.play).toHaveBeenCalled());
+
+    expect(mediaSessionMock.playbackState).toBe("playing");
+    expect(mediaSessionMock.metadata).toMatchObject({
+      title: "第一章 引言",
+      artist: "测试馆藏",
+    });
+    expect((mediaSessionMock.metadata as MediaMetadataMock).artwork[0]?.src).toContain("/cover.png");
+    expect(handlers.get("previoustrack")).toBeNull();
+    expect(typeof handlers.get("nexttrack")).toBe("function");
+    expect(setPositionState).toHaveBeenCalled();
+
+    act(() => {
+      handlers.get("pause")?.({ action: "pause" });
+    });
+    expect(AudioMock.instances[0]!.pause).toHaveBeenCalledOnce();
+    expect(mediaSessionMock.playbackState).toBe("paused");
+
+    act(() => {
+      handlers.get("play")?.({ action: "play" });
+    });
+    await waitFor(() => expect(AudioMock.instances[0]!.play).toHaveBeenCalledTimes(2));
+
+    act(() => {
+      handlers.get("seekforward")?.({ action: "seekforward", seekOffset: 4 });
+    });
+    expect(AudioMock.instances[0]!.currentTime).toBe(4);
+
+    act(() => {
+      handlers.get("nexttrack")?.({ action: "nexttrack" });
+    });
+    await waitFor(() => expect(AudioMock.instances[1]?.play).toHaveBeenCalled());
+    expect(typeof handlers.get("previoustrack")).toBe("function");
+
+    unmount();
+    expect(mediaSessionMock.playbackState).toBe("none");
+    expect(mediaSessionMock.metadata).toBeNull();
+  });
 });
