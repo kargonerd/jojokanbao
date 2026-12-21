@@ -532,6 +532,8 @@ test("mobile PDF slots mount only the active page text layer, keep their page ra
   await expect(page.locator("#page-6 canvas")).toBeVisible({ timeout: 20_000 });
   await expect(page.locator("[data-reader-page-status]")).toHaveText(`6 / ${PAGE_COUNT}`);
   await expect(page).toHaveURL(/#page-6$/);
+  await expect(page.locator("#page-6 [data-pdf-text-layer]")).toHaveCount(1);
+  await expect(page.locator("[data-pdf-text-layer]")).toHaveCount(1);
   await expect(page.locator("#page-1")).toHaveAttribute("data-page-state", "placeholder");
   await expect(page.locator("#page-1 canvas")).toHaveCount(0);
   expect(await page.locator("[data-pdf-page] canvas").count()).toBeLessThanOrEqual(3);
@@ -571,7 +573,6 @@ test("mobile PDF slots mount only the active page text layer, keep their page ra
   expect(await page.locator("[data-pdf-zoom-content]").evaluate((element) => (
     getComputedStyle(element).userSelect
   ))).not.toBe("none");
-  await expect(page.locator("#page-6 [data-pdf-text-layer]")).toHaveCount(1);
   await expect(page.locator("[data-pdf-text-layer]")).toHaveCount(1);
   await expect(page.locator("[data-pdf-viewer]")).toHaveAttribute("data-render-zoom", "3");
   const upgradedCanvas = page.locator("[data-pdf-page][data-page-state='loaded'] canvas[data-pdf-render-zoom='3']").first();
