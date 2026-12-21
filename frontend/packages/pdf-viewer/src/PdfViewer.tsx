@@ -51,6 +51,8 @@ const TEXT_ZOOM_DELAY_MS = 350;
 const DOUBLE_CLICK_MS = 500;
 const DOUBLE_CLICK_SLOP_PX = 24;
 const MAX_CONSTRAINED_RESIDENT_PAGES = 3;
+const MAX_PAGE_PREVIEWS = 16;
+const PINCH_ZOOM_EPSILON = 0.005;
 
 interface DragState {
   pointerId: number;
@@ -72,6 +74,7 @@ interface PinchState {
   pointerIds: [number, number];
   startDistance: number;
   startZoom: number;
+  lastZoom: number;
 }
 
 function clampPage(page: number, numPages: number): number {
@@ -141,9 +144,12 @@ export function PdfViewer({
   const [loadedPages, setLoadedPages] = useState<Set<number>>(() => new Set([normalizedInitialPage]));
   const [failedPages, setFailedPages] = useState<Set<number>>(new Set());
   const [pageAspectRatios, setPageAspectRatios] = useState<Map<number, number>>(new Map());
+  const [pagePreviews, setPagePreviews] = useState<Map<number, string>>(new Map());
   const [defaultPageAspectRatio, setDefaultPageAspectRatio] = useState(DEFAULT_PAGE_ASPECT_RATIO);
+  const [viewerWidth, setViewerWidth] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const zoomContentRef = useRef<HTMLDivElement>(null);
+  const previewUrlsRef = useRef<Map<number, string>>(new Map());
   const currentPageRef = useRef(normalizedInitialPage);
   const pagesInLoadRangeRef = useRef<Set<number>>(new Set([normalizedInitialPage]));
   const previousZoomRef = useRef(1);
@@ -287,10 +293,40 @@ export function PdfViewer({
   }, [document.numPages]);
 
   useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const measure = () => {
+      const width = container.clientWidth;
+      setViewerWidth((previous) => (
+        previous > 0 && Math.abs(previous - width) < 1 ? previous : width > 0 ? width : 0
+      ));
+    };
+    measure();
+
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => () => {
+    for (const url of previewUrlsRef.current.values()) {
+      URL.revokeObjectURL(url);
+    }
+    previewUrlsRef.current.clear();
+  }, []);
+
+  useEffect(() => {
+    for (const url of previewUrlsRef.current.values()) {
+      URL.revokeObjectURL(url);
+    }
+    previewUrlsRef.current.clear();
     const pageNumber = clampPage(initialPage, document.numPages);
     setLoadedPages(new Set([pageNumber]));
     setFailedPages(new Set());
     setPageAspectRatios(new Map());
+    setPagePreviews(new Map());
     setDefaultPageAspectRatio(DEFAULT_PAGE_ASPECT_RATIO);
     currentPageRef.current = pageNumber;
     pagesInLoadRangeRef.current = new Set([pageNumber]);
@@ -397,7 +433,7 @@ export function PdfViewer({
     return () => observer.disconnect();
   }, [constrainedResidency, document, onPageChange, scheduleTextLayerForPage, scrollContainerRef]);
 
-  const handlePageError = (pageNumber: number, error: Error) => {
+  const handlePageError = useCallback((pageNumber: number, error: Error) => {
     setLoadedPages((previous) => {
       const next = new Set(previous);
       next.delete(pageNumber);
@@ -405,7 +441,23 @@ export function PdfViewer({
     });
     setFailedPages((previous) => new Set(previous).add(pageNumber));
     onPageError?.(pageNumber, error);
-  };
+  }, [onPageError]);
+
+  const handlePagePreview = useCallback((pageNumber: number, previewUrl: string) => {
+    const existing = previewUrlsRef.current.get(pageNumber);
+    if (existing && existing !== previewUrl) {
+      URL.revokeObjectURL(existing);
+    }
+    previewUrlsRef.current.delete(pageNumber);
+    previewUrlsRef.current.set(pageNumber, previewUrl);
+    while (previewUrlsRef.current.size > MAX_PAGE_PREVIEWS) {
+      const oldest = previewUrlsRef.current.entries().next().value as [number, string] | undefined;
+      if (!oldest) break;
+      previewUrlsRef.current.delete(oldest[0]);
+      URL.revokeObjectURL(oldest[1]);
+    }
+    setPagePreviews(new Map(previewUrlsRef.current));
+  }, []);
 
   const handleRetryPage = (pageNumber: number) => {
     setFailedPages((previous) => {
@@ -479,6 +531,7 @@ export function PdfViewer({
             pointerIds: [firstPointerId, secondPointerId],
             startDistance,
             startZoom: effectiveZoom,
+            lastZoom: effectiveZoom,
           };
           if (!zoomEnabled) {
             onZoomChange(effectiveZoom);
@@ -524,11 +577,19 @@ export function PdfViewer({
         if (!first || !second) return;
 
         const distance = Math.hypot(second.clientX - first.clientX, second.clientY - first.clientY);
-        zoomAnchorRef.current = {
-          clientX: (first.clientX + second.clientX) / 2,
-          clientY: (first.clientY + second.clientY) / 2,
-        };
-        onZoomChange(clampZoom(pinch.startZoom * (distance / pinch.startDistance)));
+        const nextZoom = clampZoom(pinch.startZoom * (distance / pinch.startDistance));
+        if (
+          Math.abs(nextZoom - pinch.lastZoom) >= PINCH_ZOOM_EPSILON
+          || (nextZoom === MIN_ZOOM && pinch.lastZoom !== MIN_ZOOM)
+          || (nextZoom === MAX_ZOOM && pinch.lastZoom !== MAX_ZOOM)
+        ) {
+          pinch.lastZoom = nextZoom;
+          zoomAnchorRef.current = {
+            clientX: (first.clientX + second.clientX) / 2,
+            clientY: (first.clientY + second.clientY) / 2,
+          };
+          onZoomChange(nextZoom);
+        }
         event.preventDefault();
         return;
       }
@@ -693,6 +754,7 @@ export function PdfViewer({
               <PdfPage
                 document={document}
                 pageNumber={pageNumber}
+                viewerWidth={viewerWidth > 0 ? viewerWidth : undefined}
                 scale={scale}
                 quality={quality}
                 renderZoom={pageNumber === currentPageRef.current ? renderZoom : 1}
@@ -705,18 +767,29 @@ export function PdfViewer({
                 onSearchResult={handleSearchResult}
                 showLoading={!suppressPageLoading}
                 onPageMetrics={handlePageMetrics}
+                onPagePreview={constrainedResidency ? handlePagePreview : undefined}
                 onRendered={onPageRendered}
-                onError={(_failedPage, error) => handlePageError(pageNumber, error)}
+                onError={handlePageError}
               />
             ) : (
-              <div className="absolute inset-0 flex items-center justify-center border border-rule bg-paper">
-                <div className="text-center">
-                  <p className="text-lg text-ink mb-2">第 {pageNumber} 页</p>
-                  <p className="text-sm text-muted mb-4">滚动到此处时按需加载</p>
-                  <button className="btn btn-outline text-sm cursor-pointer" onClick={() => addPage(pageNumber)}>
-                    加载本页
-                  </button>
-                </div>
+              <div className="absolute inset-0 flex items-center justify-center border border-rule bg-paper overflow-hidden">
+                {pagePreviews.get(pageNumber) ? (
+                  <img
+                    src={pagePreviews.get(pageNumber)}
+                    alt=""
+                    aria-hidden="true"
+                    data-pdf-page-preview
+                    className="absolute inset-0 h-full w-full object-contain pointer-events-none select-none"
+                  />
+                ) : (
+                  <div className="text-center">
+                    <p className="text-lg text-ink mb-2">第 {pageNumber} 页</p>
+                    <p className="text-sm text-muted mb-4">滚动到此处时按需加载</p>
+                    <button className="btn btn-outline text-sm cursor-pointer" onClick={() => addPage(pageNumber)}>
+                      加载本页
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </section>

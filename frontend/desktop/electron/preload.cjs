@@ -1,9 +1,39 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+const TRUSTED_PDF_CDN_HOSTS = new Set(['blacknews.jojokanbao.cn']);
+
+function resolveArchivePdfUrl(url, joxObjectKey) {
+  if (typeof url !== 'string' || !url) return url;
+  try {
+    const parsed = new URL(url);
+    const isLoopback = ['127.0.0.1', '::1', 'localhost'].includes(parsed.hostname) && parsed.protocol === 'http:';
+    const isTrustedHttps = parsed.protocol === 'https:' && TRUSTED_PDF_CDN_HOSTS.has(parsed.hostname);
+    if ((!isTrustedHttps && !isLoopback) || !/\.(?:pdf|pdf\.jox)$/i.test(parsed.pathname)) {
+      return url;
+    }
+    const target = new URL(`jojo-archive-pdf://cdn${parsed.pathname}`);
+    const revision = parsed.searchParams.get('v');
+    if (revision) target.searchParams.set('v', revision);
+    if (typeof joxObjectKey === 'string' && joxObjectKey.trim()) {
+      target.searchParams.set('joxKey', joxObjectKey.trim());
+    }
+    return target.href;
+  } catch {
+    return url;
+  }
+}
+
 contextBridge.exposeInMainWorld('jojoDesktop', {
   appName: 'jojo-desktop',
   platform: process.platform,
   getAppInfo: () => ipcRenderer.invoke('jojo-desktop:app-info'),
+  resolveArchivePdfUrl,
+  saveArchivePdf: (payload) => ipcRenderer.invoke('jojo-archive-pdf:save', payload),
+  onArchivePdfSaveProgress: (callback) => {
+    const listener = (_event, progress) => callback(progress);
+    ipcRenderer.on('jojo-archive-pdf:save-progress', listener);
+    return () => ipcRenderer.removeListener('jojo-archive-pdf:save-progress', listener);
+  },
   setFeatureAvailability: (features) => ipcRenderer.send('jojo-desktop:feature-availability', features),
   onNavigate: (callback) => {
     const listener = (_event, path) => callback(path);

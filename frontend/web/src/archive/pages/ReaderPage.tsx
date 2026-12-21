@@ -2,7 +2,7 @@ import { useParams, useNavigate, useSearchParams, useLocation } from "react-rout
 import { type CSSProperties, useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useReadingAnalytics } from "../../analytics/useReadingAnalytics";
 import { fetchPdfDownloadBytes, findPdfOutlineLocation, resolvePdfOutlineDestination, PdfViewer, usePdfDocument, type PdfOutlineHighlightTarget, type PdfOutlineItem, type PdfOutlineLocation, type PdfSearchResult } from "@jojo/pdf-viewer";
-import { formatArchiveIssueLabel, isAdaptiveCalendarDateAvailable } from "@jojo/content";
+import { formatArchiveIssueLabel, isAdaptiveCalendarDateAvailable, normalizeArchivePageOutlineTitle } from "@jojo/content";
 import { EmptyState, DatePicker, Toolbar, YearPicker } from "@jojo/ui";
 import { PUBLICATIONS, type PublicationName } from "../publications";
 import { archiveIssuePath } from "../../routes";
@@ -12,10 +12,12 @@ import { useArchivePdf } from "../useArchivePdf";
 import { useArchiveIssueOptions } from "../useArchiveIssueOptions";
 import { isNativeReader, postPdfDownloadToNative } from "../pdfDownloadBridge";
 import { ACCESS_RESTRICTED_COPY, isAccessRestrictedError } from "../readerErrors";
+import { canSaveDesktopArchivePdf, resolveDesktopArchivePdfSource, saveDesktopArchivePdf } from "../../hostBridge";
 
 const PAGE_SCROLL_GAP = 16;
 const READER_TOOLBAR_MAX_HEIGHT = 61;
 const DEFAULT_ZOOM = 1.5;
+const DEFAULT_RESOLUTION_RATE = 2;
 
 function isCalendarDate(value: string): boolean {
   if (!/^\d{8}$/.test(value)) return false;
@@ -73,39 +75,6 @@ function OutlineIcon() {
   );
 }
 
-const PAGE_OUTLINE_TITLE = /^第\s*([〇零一二三四五六七八九十百\d０-９]+)\s*版(?:([（(:：\s].*))?$/u;
-const CHINESE_DIGITS = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
-
-function toChinesePageNumber(value: string): string {
-  const asciiValue = value.replace(/[０-９]/g, (digit) => String(digit.charCodeAt(0) - 0xfee0));
-  if (!/^\d+$/.test(asciiValue)) return value;
-
-  const pageNumber = Number(asciiValue);
-  if (pageNumber < 10) return CHINESE_DIGITS[pageNumber] ?? asciiValue;
-  if (pageNumber < 20) return `十${pageNumber === 10 ? "" : CHINESE_DIGITS[pageNumber % 10]}`;
-  if (pageNumber < 100) {
-    const ones = pageNumber % 10;
-    return `${CHINESE_DIGITS[Math.floor(pageNumber / 10)]}十${ones === 0 ? "" : CHINESE_DIGITS[ones]}`;
-  }
-  return asciiValue;
-}
-
-function normalizePageOutlineTitle(title: string): string | null {
-  const match = PAGE_OUTLINE_TITLE.exec(title.trim());
-  if (!match?.[1]) return null;
-
-  const pageNumber = toChinesePageNumber(match[1]);
-  let section = (match[2] ?? "").trim();
-  if ((section.startsWith("（") && section.endsWith("）"))
-    || (section.startsWith("(") && section.endsWith(")"))) {
-    section = section.slice(1, -1).trim();
-  } else {
-    section = section.replace(/^[:：]\s*/, "").trim();
-  }
-
-  return `第${pageNumber}版${section ? `（${section}）` : ""}`;
-}
-
 function navigableOutlineItems(items: PdfOutlineItem[]): PdfOutlineItem[] {
   const result: PdfOutlineItem[] = [];
   for (const item of items) {
@@ -123,7 +92,7 @@ function navigableOutlineItems(items: PdfOutlineItem[]): PdfOutlineItem[] {
 function pageOutlineItems(items: PdfOutlineItem[]): PdfOutlineItem[] {
   const result: PdfOutlineItem[] = [];
   for (const item of items) {
-    const title = normalizePageOutlineTitle(item.title ?? "");
+    const title = normalizeArchivePageOutlineTitle(item.title ?? "");
     const children = navigableOutlineItems(item.items ?? []);
     if (title) {
       if (item.dest !== null || children.length > 0) {
@@ -260,7 +229,7 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
   );
 
   // ─── State ───
-  const [resolutionRate, setResolutionRate] = useState(3);
+  const [resolutionRate, setResolutionRate] = useState(DEFAULT_RESOLUTION_RATE);
   const [zoomEnabled, setZoomEnabled] = useState(false);
   const [zoom, setZoom] = useState(DEFAULT_ZOOM);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -291,9 +260,11 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
   const archivePdf = useArchivePdf(name, routeId);
   const pdfUrl = archivePdf.source?.url ?? "";
   const joxObjectKey = archivePdf.source?.objectKey;
-  const { document: pdfDoc, loading: pdfLoading, error: pdfError, numPages } = usePdfDocument({
-    url: pdfUrl, protectedPdf: true, joxObjectKey,
-  });
+  const resolvedPdfSource = useMemo(
+    () => resolveDesktopArchivePdfSource(pdfUrl, joxObjectKey),
+    [pdfUrl, joxObjectKey],
+  );
+  const { document: pdfDoc, loading: pdfLoading, error: pdfError, numPages } = usePdfDocument(resolvedPdfSource);
   const loading = archivePdf.loading || pdfLoading;
   const error = archivePdf.error || pdfError;
   const downloadFilename = `${name}-${routeId}.pdf`;
@@ -516,6 +487,18 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
     setDownloading(true);
     setDownloadProgress(0);
     try {
+      if (canSaveDesktopArchivePdf()) {
+        const savedByDesktop = await saveDesktopArchivePdf({
+          url: pdfUrl,
+          joxObjectKey,
+          filename: downloadFilename,
+          onProgress: (loadedBytes, totalBytes) => {
+            setDownloadProgress(Math.min(100, Math.round((loadedBytes / totalBytes) * 100)));
+          },
+        });
+        if (savedByDesktop) return;
+      }
+
       const { bytes } = await fetchPdfDownloadBytes(pdfUrl, true, {
         joxObjectKey,
         onDownloadProgress: (loadedBytes, totalBytes) => {
@@ -581,13 +564,15 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
 
   const handleScroll = useCallback(() => {
     const el = containerRef.current;
-    if (el) setShowBackTop(el.scrollTop > 400);
+    if (!el) return;
+    const shouldShow = el.scrollTop > 400;
+    setShowBackTop((previous) => (previous === shouldShow ? previous : shouldShow));
   }, []);
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    el.addEventListener("scroll", handleScroll);
+    el.addEventListener("scroll", handleScroll, { passive: true });
     return () => el.removeEventListener("scroll", handleScroll);
   }, [handleScroll]);
 
@@ -992,7 +977,7 @@ export function ReaderPage({ type, name }: ReaderPageProps) {
         {pdfDoc && (
           <PdfViewer
             document={pdfDoc}
-            quality={resolutionRate}
+            quality={config?.resolutionControl ? resolutionRate : undefined}
             zoomEnabled={zoomEnabled}
             zoom={zoom}
             onZoomChange={setZoom}

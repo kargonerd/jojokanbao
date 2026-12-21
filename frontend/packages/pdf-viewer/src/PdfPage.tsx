@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState } from "react";
+import { memo, useRef, useEffect, useState } from "react";
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import { TextLayer } from "pdfjs-dist/legacy/build/pdf.mjs";
 import "./textLayer.css";
@@ -30,6 +30,7 @@ interface PdfPageProps {
   id?: string;
   document: PDFDocumentProxy;
   pageNumber: number;
+  viewerWidth?: number;
   scale?: number;
   quality?: number;
   renderZoom?: number;
@@ -41,6 +42,7 @@ interface PdfPageProps {
   onSearchResult?: (result: PdfSearchResult, active: HTMLElement | null) => void;
   className?: string;
   onRendered?: (pageNumber: number) => void;
+  onPagePreview?: (pageNumber: number, previewUrl: string) => void;
   onPageMetrics?: (pageNumber: number, metrics: PdfPageMetrics) => void;
   onError?: (pageNumber: number, error: Error) => void;
 }
@@ -190,10 +192,11 @@ export function getSafePdfRenderScale({
   return Math.max(0.1, Math.min(targetScale, pixelLimitScale, dimensionLimitScale));
 }
 
-export function PdfPage({
+export const PdfPage = memo(function PdfPage({
   id,
   document,
   pageNumber,
+  viewerWidth,
   scale,
   quality,
   renderZoom,
@@ -205,6 +208,7 @@ export function PdfPage({
   onSearchResult,
   className = "",
   onRendered,
+  onPagePreview,
   onPageMetrics,
   onError,
 }: PdfPageProps) {
@@ -215,14 +219,16 @@ export function PdfPage({
   const [rendering, setRendering] = useState(true);
   const [canvasReady, setCanvasReady] = useState(false);
   const [textLayerVersion, setTextLayerVersion] = useState(0);
-  const [containerWidth, setContainerWidth] = useState(0);
+  const [measuredWidth, setMeasuredWidth] = useState(0);
+  const containerWidth = viewerWidth && viewerWidth > 0 ? viewerWidth : measuredWidth;
   const [displayMetrics, setDisplayMetrics] = useState<PdfPageMetrics | null>(null);
   const renderTask = useRef<RenderTask | null>(null);
   const textLayerTask = useRef<{ cancel: () => void } | null>(null);
   const textLayerSelectionCleanup = useRef<(() => void) | null>(null);
   const hasRenderedRef = useRef(false);
+  const previewCapturedRef = useRef(false);
   const layoutZoomRef = useRef(Math.max(layoutZoom, 1));
-  const callbacksRef = useRef({ onRendered, onPageMetrics, onError, onSearchResult });
+  const callbacksRef = useRef({ onRendered, onPagePreview, onPageMetrics, onError, onSearchResult });
   layoutZoomRef.current = Math.max(layoutZoom, 1);
 
   useEffect(() => {
@@ -233,8 +239,8 @@ export function PdfPage({
   }, [canvasReady, enableTextLayer]);
 
   useEffect(() => {
-    callbacksRef.current = { onRendered, onPageMetrics, onError, onSearchResult };
-  }, [onError, onPageMetrics, onRendered, onSearchResult]);
+    callbacksRef.current = { onRendered, onPagePreview, onPageMetrics, onError, onSearchResult };
+  }, [onError, onPageMetrics, onPagePreview, onRendered, onSearchResult]);
 
   useEffect(() => () => {
     const canvas = canvasRef.current;
@@ -243,9 +249,11 @@ export function PdfPage({
       canvas.height = 0;
     }
     hasRenderedRef.current = false;
+    previewCapturedRef.current = false;
   }, []);
 
   useEffect(() => {
+    if (viewerWidth && viewerWidth > 0) return;
     const container = containerRef.current;
     if (!container) return;
 
@@ -253,7 +261,7 @@ export function PdfPage({
       // The viewer expands layout width so WebKit exposes the full scroll area.
       // Normalize it back to the fit width so zoom never retriggers PDF.js.
       const width = container.clientWidth / layoutZoomRef.current;
-      setContainerWidth((previous) => (
+      setMeasuredWidth((previous) => (
         previous > 0 && Math.abs(previous - width) < 1 ? previous : width > 0 ? width : -1
       ));
     };
@@ -263,7 +271,7 @@ export function PdfPage({
     const observer = new ResizeObserver(measure);
     observer.observe(container);
     return () => observer.disconnect();
-  }, []);
+  }, [viewerWidth]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -355,30 +363,75 @@ export function PdfPage({
           renderZoom,
         });
         const viewport = page.getViewport({ scale: renderScale });
-        renderCanvas = window.document.createElement("canvas");
-        renderCanvas.width = Math.max(1, Math.floor(nextDisplayMetrics.width * renderScale));
-        renderCanvas.height = Math.max(1, Math.floor(nextDisplayMetrics.height * renderScale));
-        const context = renderCanvas.getContext("2d");
-        if (!context) throw new Error("Canvas 2D context is unavailable");
+        const targetWidth = Math.max(1, Math.floor(nextDisplayMetrics.width * renderScale));
+        const targetHeight = Math.max(1, Math.floor(nextDisplayMetrics.height * renderScale));
 
-        const task = page.render({ canvas: renderCanvas, canvasContext: context, viewport });
-        renderTask.current = task;
-        await task.promise;
-        if (disposed) return;
+        if (!hasRenderedRef.current) {
+          const visibleContext = canvas.getContext("2d");
+          if (!visibleContext) throw new Error("Canvas 2D context is unavailable");
+          canvas.width = targetWidth;
+          canvas.height = targetHeight;
+          canvas.style.width = "100%";
+          canvas.style.height = "auto";
 
-        const visibleContext = canvas.getContext("2d");
-        if (!visibleContext) throw new Error("Canvas 2D context is unavailable");
-        canvas.width = renderCanvas.width;
-        canvas.height = renderCanvas.height;
-        canvas.style.width = "100%";
-        canvas.style.height = "auto";
-        visibleContext.drawImage(renderCanvas, 0, 0);
-        renderCanvas.width = 0;
-        renderCanvas.height = 0;
+          const task = page.render({ canvas, canvasContext: visibleContext, viewport });
+          renderTask.current = task;
+          await task.promise;
+          if (disposed) return;
+        } else {
+          renderCanvas = window.document.createElement("canvas");
+          renderCanvas.width = targetWidth;
+          renderCanvas.height = targetHeight;
+          const context = renderCanvas.getContext("2d");
+          if (!context) throw new Error("Canvas 2D context is unavailable");
+
+          const task = page.render({ canvas: renderCanvas, canvasContext: context, viewport });
+          renderTask.current = task;
+          await task.promise;
+          if (disposed) return;
+
+          const visibleContext = canvas.getContext("2d");
+          if (!visibleContext) throw new Error("Canvas 2D context is unavailable");
+          canvas.width = renderCanvas.width;
+          canvas.height = renderCanvas.height;
+          canvas.style.width = "100%";
+          canvas.style.height = "auto";
+          visibleContext.drawImage(renderCanvas, 0, 0);
+          renderCanvas.width = 0;
+          renderCanvas.height = 0;
+        }
+
         hasRenderedRef.current = true;
         setCanvasReady(true);
         setRendering(false);
         callbacksRef.current.onRendered?.(pageNumber);
+
+        if (
+          !previewCapturedRef.current
+          && (renderZoom ?? 1) <= 1
+          && callbacksRef.current.onPagePreview
+          && typeof OffscreenCanvas !== "undefined"
+          && canvas.width > 0
+          && canvas.height > 0
+        ) {
+          previewCapturedRef.current = true;
+          try {
+            const thumbWidth = Math.min(320, canvas.width);
+            const thumbHeight = Math.max(1, Math.round(canvas.height * (thumbWidth / canvas.width)));
+            const offscreen = new OffscreenCanvas(thumbWidth, thumbHeight);
+            const thumbContext = offscreen.getContext("2d");
+            if (thumbContext && typeof offscreen.convertToBlob === "function") {
+              thumbContext.drawImage(canvas, 0, 0, thumbWidth, thumbHeight);
+              void offscreen.convertToBlob({ type: "image/webp", quality: 0.68 }).then((blob) => {
+                if (disposed) return;
+                const previewUrl = URL.createObjectURL(blob);
+                callbacksRef.current.onPagePreview?.(pageNumber, previewUrl);
+              }).catch(() => {});
+            }
+          } catch {
+            // Preview snapshots are purely progressive; ignore unsupported WebViews.
+          }
+        }
       } catch (error) {
         if (disposed || (error as { name?: string })?.name === "RenderingCancelledException") return;
         setRendering(false);
@@ -538,4 +591,4 @@ export function PdfPage({
       )}
     </div>
   );
-}
+});

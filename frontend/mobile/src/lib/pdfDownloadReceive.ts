@@ -253,3 +253,74 @@ export class PdfDownloadAssembler {
     this.session = null;
   }
 }
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const step = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += step) {
+    const slice = bytes.subarray(offset, Math.min(offset + step, bytes.length));
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+export async function saveExportedPdfFile(fileUri: string, filename: string): Promise<void> {
+  if (supportsStorageAccessFramework()) {
+    const saved = await (async (): Promise<boolean> => {
+      let directoryUri = useMobileStore.getState().pdfSaveDirectoryUri;
+      if (!directoryUri) {
+        const confirmed = await new Promise<boolean>((resolve) => {
+          Alert.alert(
+            "保存 PDF",
+            "首次保存需要选择保存位置（选择一次即可，之后自动保存到该文件夹）。",
+            [
+              { text: "取消", style: "cancel", onPress: () => resolve(false) },
+              { text: "选择位置", onPress: () => resolve(true) },
+            ],
+          );
+        });
+        if (!confirmed) return false;
+        const { StorageAccessFramework } = await import("expo-file-system/legacy");
+        const permission = await StorageAccessFramework.requestDirectoryPermissionsAsync(null);
+        if (!permission.granted) return false;
+        directoryUri = permission.directoryUri;
+        useMobileStore.getState().setPdfSaveDirectoryUri(directoryUri);
+      }
+      try {
+        const { File } = await import("expo-file-system");
+        const { StorageAccessFramework } = await import("expo-file-system/legacy");
+        const targetUri = await StorageAccessFramework.createFileAsync(
+          directoryUri,
+          safeBaseName(filename),
+          "application/pdf",
+        );
+        const sourceFile = new File(fileUri);
+        const allBytes = await sourceFile.bytes();
+        // 768 KiB is a multiple of 3 bytes so base64 chunks append cleanly.
+        const chunkBytes = 768 * 1024;
+        for (let offset = 0; offset < allBytes.length; offset += chunkBytes) {
+          const slice = allBytes.subarray(offset, Math.min(offset + chunkBytes, allBytes.length));
+          await StorageAccessFramework.writeAsStringAsync(targetUri, bytesToBase64(slice), {
+            encoding: "base64",
+            append: offset > 0,
+          });
+        }
+        Alert.alert("已保存 PDF", "文件已保存到你选择的文件夹。");
+        return true;
+      } catch {
+        useMobileStore.getState().setPdfSaveDirectoryUri(null);
+        return false;
+      }
+    })().catch(() => false);
+    if (saved) return;
+  }
+
+  const Sharing = await import("expo-sharing");
+  if (await Sharing.isAvailableAsync()) {
+    await Sharing.shareAsync(fileUri, {
+      mimeType: "application/pdf",
+      UTI: "com.adobe.pdf",
+      dialogTitle: filename,
+    });
+  }
+}

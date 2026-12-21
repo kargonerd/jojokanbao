@@ -520,7 +520,7 @@ test("mobile PDF slots omit text layers, keep their page ratio, and evict distan
     };
   });
   expect(geometry.heightDifference).toBeLessThan(2);
-  expect(geometry.pixelDensity).toBeGreaterThanOrEqual(2.8);
+  expect(geometry.pixelDensity).toBeGreaterThanOrEqual(1.8);
   expect(geometry.pixels).toBeLessThanOrEqual(32_000_000);
 
   await page.locator("#page-6").scrollIntoViewIfNeeded();
@@ -533,14 +533,15 @@ test("mobile PDF slots omit text layers, keep their page ratio, and evict distan
 
   await page.getByRole("button", { name: "设置" }).click();
   const qualitySlider = page.getByRole("slider", { name: "清晰度" });
-  await expect(qualitySlider).toHaveValue("3");
+  await expect(qualitySlider).toHaveValue("2");
   await expect(qualitySlider).toHaveAttribute("max", "3");
-  const highQualityWidth = await page.locator("#page-6 canvas").evaluate((canvas) => (canvas as HTMLCanvasElement).width);
+  const defaultQualityWidth = await page.locator("#page-6 canvas").evaluate((canvas) => (canvas as HTMLCanvasElement).width);
   await qualitySlider.fill("1");
   await expect(page.getByText("清晰度 (1)")).toBeVisible();
-  await expect.poll(() => page.locator("#page-6 canvas").evaluate((canvas) => (canvas as HTMLCanvasElement).width)).toBeLessThan(highQualityWidth);
+  await expect.poll(() => page.locator("#page-6 canvas").evaluate((canvas) => (canvas as HTMLCanvasElement).width)).toBeLessThan(defaultQualityWidth);
   const lowQualityWidth = await page.locator("#page-6 canvas").evaluate((canvas) => (canvas as HTMLCanvasElement).width);
   await qualitySlider.fill("3");
+  await expect.poll(() => page.locator("#page-6 canvas").evaluate((canvas) => (canvas as HTMLCanvasElement).width)).toBeGreaterThan(defaultQualityWidth);
   await expect.poll(() => page.locator("#page-6 canvas").evaluate((canvas) => (canvas as HTMLCanvasElement).width)).toBeGreaterThan(lowQualityWidth);
   const highQualityPixels = await page.locator("#page-6 canvas").evaluate((canvas) => {
     const element = canvas as HTMLCanvasElement;

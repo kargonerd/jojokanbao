@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  archiveOutlineTitleCandidates,
   archiveWebIssueUrl,
   dateToIssueId,
   formatArchiveIssueLabel,
+  formatArchiveMagazineSeq,
   getLatestRmrbAvailableDate,
   isArchiveNewspaperIssueAvailable,
   isArchiveIssueId,
+  isArchivePageOutlineAvailable,
   isAdaptiveCalendarDateAvailable,
   issueIdToDate,
+  normalizeArchivePageOutlineTitle,
 } from "../src/archive";
 import type { JojoAdaptiveCalendar } from "../src/types";
 
@@ -89,5 +93,21 @@ describe("adaptive calendar availability", () => {
   it("rejects malformed issue ids", () => {
     expect(isAdaptiveCalendarDateAvailable(calendar, "1957030")).toBe(false);
     expect(isAdaptiveCalendarDateAvailable(calendar, "not-a-date")).toBe(false);
+  });
+
+  it("normalizes archive page outlines and magazine sequence labels", () => {
+    expect(formatArchiveMagazineSeq(19)).toBe("第19期");
+    expect(formatArchiveMagazineSeq(92)).toBe("增刊2");
+    expect(isArchivePageOutlineAvailable("rmrb", "19761009")).toBe(true);
+    expect(isArchivePageOutlineAvailable("rmrb", "20101105")).toBe(false);
+    expect(isArchivePageOutlineAvailable("rmrb", "20250101")).toBe(true);
+    expect(isArchivePageOutlineAvailable("ckxx", "19761009")).toBe(false);
+    expect(normalizeArchivePageOutlineTitle("第03版：国内新闻")).toBe("第三版（国内新闻）");
+    expect(normalizeArchivePageOutlineTitle("第 12 版 (要闻)")).toBe("第十二版（要闻）");
+    expect(normalizeArchivePageOutlineTitle("yw1bb05b")).toBeNull();
+    expect(archiveOutlineTitleCandidates("北京永定河故道沉船发掘始末（考古中国）")).toEqual([
+      "北京永定河故道沉船发掘始末（考古中国）",
+      "北京永定河故道沉船发掘始末",
+    ]);
   });
 });
