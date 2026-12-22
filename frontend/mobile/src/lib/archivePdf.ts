@@ -8,14 +8,20 @@ import {
   isArchiveNewspaperIssueAvailable,
   isArchivePageOutlineAvailable,
   isValidIssueKey,
+  loadArchiveArticleFragment,
   loadArchiveIssueEntries,
   loadArchiveIssueManifest,
+  loadDeliveryAssetBytes,
   normalizeArchivePageOutlineTitle,
   type ArchiveIssueEntry,
   type ArchivePdfSource,
   type ArchivePublicationName,
+  type ItemReadingCapabilities,
   type JojoAdaptiveCalendar,
+  type JojoArticleDescriptor,
   type JojoDatasetItemSummary,
+  type JojoFragment,
+  type JojoItemManifest,
   type JojoPeriodicalDisplayConfig,
   type SearchPeriodPreset,
 } from "@jojo/content";
@@ -44,18 +50,30 @@ export interface MobileArchiveIssueOptions {
   resolutionControl?: boolean;
 }
 
+export interface MobileLoadedArchiveTextArticle {
+  descriptor: JojoArticleDescriptor;
+  fragment: JojoFragment;
+  assetUrls: Record<string, string>;
+}
+
 export type MobileArchivePdfResolution =
   | (ArchivePdfSource & {
       mode?: "pdf";
       item?: JojoDatasetItemSummary;
       datasetTitle?: string;
+      manifest?: JojoItemManifest;
+      manifestObject?: string;
+      modes?: ItemReadingCapabilities;
     })
   | {
       url: "";
       objectKey: "";
-      mode: "web";
+      mode: "text" | "web";
       item?: JojoDatasetItemSummary;
       datasetTitle?: string;
+      manifest?: JojoItemManifest;
+      manifestObject?: string;
+      modes?: ItemReadingCapabilities;
     };
 
 export interface MobileOutlineItem {
@@ -154,6 +172,55 @@ export function validateMobileArchiveIssue(
   return null;
 }
 
+const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+export function bytesToBase64DataUrl(bytes: Uint8Array, mediaType: string): string {
+  let out = "";
+  const len = bytes.length;
+  for (let i = 0; i < len; i += 3) {
+    const b0 = bytes[i]!;
+    const b1 = i + 1 < len ? bytes[i + 1]! : 0;
+    const b2 = i + 2 < len ? bytes[i + 2]! : 0;
+    const triple = (b0 << 16) | (b1 << 8) | b2;
+    out += BASE64_ALPHABET[(triple >>> 18) & 0x3f];
+    out += BASE64_ALPHABET[(triple >>> 12) & 0x3f];
+    out += i + 1 < len ? BASE64_ALPHABET[(triple >>> 6) & 0x3f] : "=";
+    out += i + 2 < len ? BASE64_ALPHABET[triple & 0x3f] : "=";
+  }
+  return `data:${mediaType || "application/octet-stream"};base64,${out}`;
+}
+
+export async function loadMobileArchiveArticle(
+  manifestObject: string,
+  manifest: JojoItemManifest,
+  articleId: string,
+  signal?: AbortSignal,
+): Promise<MobileLoadedArchiveTextArticle> {
+  const descriptor = (manifest.content?.articles ?? []).find((item) => item.id === articleId);
+  if (!descriptor) {
+    throw new Error("找不到指定文章");
+  }
+  if (descriptor.status !== "available" || !descriptor.object) {
+    throw new Error(descriptor.status === "rejected" ? "该篇文章暂未通过审核" : "该篇文章暂无正文文本");
+  }
+
+  const fragment = await loadArchiveArticleFragment(mobileArchiveClient, manifestObject, manifest, descriptor, signal);
+  const pairs = await Promise.all(
+    (fragment.assetRefs ?? []).map(async (assetId): Promise<readonly [string, string] | undefined> => {
+      const asset = (manifest.assets ?? []).find((entry) => entry.id === assetId);
+      if (!asset) return undefined;
+      try {
+        const bytes = await loadDeliveryAssetBytes(mobileArchiveClient, manifestObject, asset, signal);
+        return [assetId, bytesToBase64DataUrl(bytes, asset.mediaType)] as const;
+      } catch {
+        return undefined;
+      }
+    }),
+  );
+  const assetUrls = Object.fromEntries(pairs.filter((pair): pair is readonly [string, string] => Boolean(pair)));
+  return { descriptor, fragment, assetUrls };
+}
+
 export async function loadMobileArchivePdf(
   publication: string,
   issueId: string,
@@ -167,15 +234,33 @@ export async function loadMobileArchivePdf(
       mode: "pdf",
       item: loaded.item,
       datasetTitle,
+      manifest: loaded.manifest,
+      manifestObject: loaded.manifestObject,
+      modes: loaded.modes,
     };
   }
-  if (loaded.modes.text || loaded.modes.ebook) {
+  if (loaded.modes.text) {
+    return {
+      url: "",
+      objectKey: "",
+      mode: "text",
+      item: loaded.item,
+      datasetTitle,
+      manifest: loaded.manifest,
+      manifestObject: loaded.manifestObject,
+      modes: loaded.modes,
+    };
+  }
+  if (loaded.modes.ebook) {
     return {
       url: "",
       objectKey: "",
       mode: "web",
       item: loaded.item,
       datasetTitle,
+      manifest: loaded.manifest,
+      manifestObject: loaded.manifestObject,
+      modes: loaded.modes,
     };
   }
   throw new Error("该期报刊暂无 PDF");

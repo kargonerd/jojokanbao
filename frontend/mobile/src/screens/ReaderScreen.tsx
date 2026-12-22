@@ -11,11 +11,12 @@ import {
   toSearchApiDate,
   withSearchLocation,
   type ArchivePdfSource,
+  type JojoItemReadingMode,
 } from "@jojo/content";
 import * as Clipboard from "expo-clipboard";
 import { useFocusEffect } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -42,6 +43,7 @@ import {
   type NativePdfOutlineNode,
 } from "../../modules/jojo-pdf/src";
 import { NewspaperDatePickerModal } from "../components/NewspaperDatePickerModal";
+import { PeriodicalTextReaderView, type PeriodicalTextReaderHandle } from "../components/PeriodicalTextReaderView";
 import { ReaderEnvironment } from "../components/ReaderEnvironment";
 import { ReaderSelectionToolbar } from "../components/ReaderSelectionToolbar";
 import { ReaderSlider } from "../components/ReaderSlider";
@@ -89,6 +91,18 @@ const CLARITY_OPTIONS = [
   { value: 2, label: "高清" },
   { value: 3, label: "超清" },
 ] as const;
+
+const TEXT_SCALE_OPTIONS = [
+  { value: 0.9, label: "紧凑" },
+  { value: 1, label: "标准" },
+  { value: 1.12, label: "舒适" },
+] as const;
+
+const READING_MODE_LABELS: Record<JojoItemReadingMode, string> = {
+  pdf: "原版",
+  text: "文本",
+  ebook: "电子书",
+};
 
 function safeHost(value: string): string {
   try {
@@ -191,6 +205,7 @@ function OutlineTreeRow({
 
 export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
   const pdfRef = useRef<JojoPdfViewHandle>(null);
+  const textReaderRef = useRef<PeriodicalTextReaderHandle>(null);
   const webViewRef = useRef<WebView>(null);
   const pdfDownloadAssembler = useRef(new PdfDownloadAssembler());
   const allowedHosts = useMemo(
@@ -200,6 +215,7 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
 
   const hapticsEnabled = useMobileStore((state) => state.hapticsEnabled);
   const textScale = useMobileStore((state) => state.textScale);
+  const setTextScale = useMobileStore((state) => state.setTextScale);
   const savedPdfClarity = useMobileStore((state) => state.pdfClarity);
   const setSavedPdfClarity = useMobileStore((state) => state.setPdfClarity);
   const rememberIssue = useMobileStore((state) => state.rememberIssue);
@@ -270,7 +286,16 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
   const [groupSheetOpen, setGroupSheetOpen] = useState(false);
   const [selectedGroupLabel, setSelectedGroupLabel] = useState("");
   const [outlineOpen, setOutlineOpen] = useState(false);
+  const [textTocOpen, setTextTocOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [preferredMode, setPreferredMode] = useState<JojoItemReadingMode | null>(route.params.mode ?? null);
+  const [activeTextMeta, setActiveTextMeta] = useState<{
+    id: string;
+    title: string;
+    pageLabel: string;
+    index: number;
+    total: number;
+  } | null>(null);
   const [jumpInput, setJumpInput] = useState(String(initialTargetPage));
   const jumpInputFocusedRef = useRef(false);
 
@@ -281,7 +306,31 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
     resolvedSource && resolvedSource.mode !== "web" && resolvedSource.url
       ? { url: resolvedSource.url, objectKey: resolvedSource.objectKey }
       : null;
-  const isWebFallback = resolvedSource?.mode === "web";
+
+  const availableModes = useMemo<JojoItemReadingMode[]>(() => {
+    if (resolvedSource?.modes?.availableModes?.length) {
+      return resolvedSource.modes.availableModes;
+    }
+    if (resolvedSource?.mode === "text") return ["text"];
+    if (pdfSource) return ["pdf"];
+    return [];
+  }, [pdfSource, resolvedSource]);
+
+  const defaultMode: JojoItemReadingMode = useMemo(() => {
+    if (resolvedSource?.modes?.defaultMode && availableModes.includes(resolvedSource.modes.defaultMode)) {
+      return resolvedSource.modes.defaultMode;
+    }
+    return availableModes[0] ?? "pdf";
+  }, [availableModes, resolvedSource?.modes?.defaultMode]);
+
+  const activeMode: JojoItemReadingMode = useMemo(() => {
+    if (preferredMode && availableModes.includes(preferredMode)) return preferredMode;
+    return defaultMode;
+  }, [availableModes, defaultMode, preferredMode]);
+
+  const isWebFallback = resolvedSource?.mode === "web" || (activeMode === "ebook" && Boolean(resolvedSource));
+  const isTextMode = !isWebFallback && activeMode === "text" && Boolean(resolvedSource?.manifest);
+  const isPdfMode = !isWebFallback && !isTextMode;
 
   const publicationTitle = resolveMobilePublicationTitle(
     publication,
@@ -326,10 +375,13 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
   useEffect(() => {
     setPublication(route.params.publication);
     setIssueId(route.params.issueId);
+    if (route.params.mode) setPreferredMode(route.params.mode);
     setSwitchedManually(false);
   }, [
     route.params.publication,
     route.params.issueId,
+    route.params.mode,
+    route.params.articleId,
     route.params.page,
     route.params.searchQuery,
     route.params.searchTitle,
@@ -373,6 +425,8 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
     setSearchResult(null);
     setHighlight(null);
     setSelection(null);
+    setActiveTextMeta(null);
+    setTextTocOpen(false);
     setReaderNotice("");
     setZoom(1);
     setShowBackTop(false);
@@ -425,7 +479,22 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
   );
 
   const shareWebUrl = useMemo(() => {
-    const base = archiveWebIssueUrl(publication, issueId, pdfSource ? currentPage : undefined, configuredReaderOrigin);
+    const base = archiveWebIssueUrl(
+      publication,
+      issueId,
+      isPdfMode && pdfSource ? currentPage : undefined,
+      configuredReaderOrigin,
+    );
+    if (isTextMode || activeMode === "ebook") {
+      try {
+        const parsed = new URL(base);
+        if (activeMode !== defaultMode) parsed.searchParams.set("mode", activeMode);
+        if (isTextMode && activeTextMeta?.id) parsed.searchParams.set("article", activeTextMeta.id);
+        return parsed.toString();
+      } catch {
+        return base;
+      }
+    }
     if (!searchActive) return base;
     return withSearchLocation(base, {
       query: searchQuery,
@@ -434,7 +503,12 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
       page: route.params.page,
     });
   }, [
+    activeMode,
+    activeTextMeta?.id,
     currentPage,
+    defaultMode,
+    isPdfMode,
+    isTextMode,
     issueId,
     pdfSource,
     publication,
@@ -445,12 +519,31 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
     searchQuery,
   ]);
 
+  const activeCalendar = useMemo(
+    () => (isTextMode
+      ? (issueOptions?.textCalendar ?? issueOptions?.pdfCalendar ?? null)
+      : (issueOptions?.pdfCalendar ?? issueOptions?.textCalendar ?? null)),
+    [isTextMode, issueOptions?.pdfCalendar, issueOptions?.textCalendar],
+  );
+
   const newspaperShortcuts = useMemo(
     () => (pickerKind === "date"
-      ? buildMobileNewspaperDateShortcuts(publication, issueOptions?.pdfCalendar ?? issueOptions?.textCalendar ?? null)
+      ? buildMobileNewspaperDateShortcuts(publication, activeCalendar)
       : []),
-    [issueOptions?.pdfCalendar, issueOptions?.textCalendar, pickerKind, publication],
+    [activeCalendar, pickerKind, publication],
   );
+
+  function switchReadingMode(nextMode: JojoItemReadingMode) {
+    if (nextMode === activeMode) return;
+    void selectionHaptic(hapticsEnabled);
+    setSelection(null);
+    void pdfRef.current?.clearSelection();
+    textReaderRef.current?.clearSelection();
+    setOutlineOpen(false);
+    setTextTocOpen(false);
+    setSettingsOpen(false);
+    setPreferredMode(nextMode);
+  }
 
   function switchIssue(nextIssueId: string) {
     if (!nextIssueId || nextIssueId === issueId) return;
@@ -460,13 +553,14 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
     setSeqSheetOpen(false);
     setGroupSheetOpen(false);
     setOutlineOpen(false);
+    setTextTocOpen(false);
     setSettingsOpen(false);
     setSwitchedManually(true);
     setIssueId(nextIssueId);
   }
 
   function handleStepDay(delta: -1 | 1) {
-    const next = stepAdjacentNewspaperIssue(publication, issueId, delta, issueOptions?.pdfCalendar ?? null);
+    const next = stepAdjacentNewspaperIssue(publication, issueId, delta, activeCalendar);
     if (!next) {
       Alert.alert("已到边界", delta < 0 ? "没有更早的可用期刊。" : "已是最新可用期刊。");
       return;
@@ -616,16 +710,43 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
     });
   }
 
-  function clearPdfSelection() {
+  const handleTextArticleChanged = useCallback((info: {
+    article: { id: string; title: string; page?: number };
+    index: number;
+    total: number;
+    pageLabel: string;
+  }) => {
+    setActiveTextMeta({
+      id: info.article.id,
+      title: info.article.title,
+      pageLabel: info.pageLabel,
+      index: info.index,
+      total: info.total,
+    });
+    attemptFor(publication, issueId).loaded();
+    const totalIssuePages = resolvedSource?.manifest?.content?.pages?.length ?? 0;
+    const reportedPage = Math.max(1, info.article.page ?? (info.index + 1));
+    readingProgress.schedule({
+      publication,
+      issueId,
+      title: publicationTitle,
+      subtitle: formattedIssueSubtitle,
+      currentPage: reportedPage,
+      totalPages: totalIssuePages,
+    });
+  }, [formattedIssueSubtitle, issueId, publication, publicationTitle, readingProgress, resolvedSource?.manifest?.content?.pages?.length]);
+
+  function clearActiveSelection() {
     setSelection(null);
     void pdfRef.current?.clearSelection();
+    textReaderRef.current?.clearSelection();
   }
 
   function handleCopySelection() {
     if (!selection?.text) return;
     void selectionHaptic(hapticsEnabled);
     void Clipboard.setStringAsync(selection.text);
-    clearPdfSelection();
+    clearActiveSelection();
     setReaderNotice("已复制选中文字");
   }
 
@@ -634,7 +755,10 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
     void selectionHaptic(hapticsEnabled);
     const quote = selection.text;
     const page = selection.page;
-    clearPdfSelection();
+    const section = isTextMode && activeTextMeta
+      ? `${activeTextMeta.pageLabel ? `${activeTextMeta.pageLabel} · ` : ""}${activeTextMeta.title}`
+      : `第 ${page} 页`;
+    clearActiveSelection();
     navigation.navigate("Feedback", {
       screen: "报刊阅读",
       correction: {
@@ -642,7 +766,7 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
         contentType: "periodical",
         contentId: `${publication}:${issueId}`,
         contentTitle: `${publicationTitle} · ${formattedIssueSubtitle}`,
-        section: `第 ${page} 页`,
+        section,
       },
     });
   }
@@ -664,11 +788,15 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
   const showLoadingOverlay =
     !routeError
     && !error
-    && (sourceLoading || (Boolean(pdfSource) && !pdfReady) || (isWebFallback && webFallbackLoading));
-  const minCalendarDateStr = (issueOptions?.pdfCalendar?.startDate ?? issueOptions?.textCalendar?.startDate)?.replaceAll("-", "")
+    && (sourceLoading || (isPdfMode && Boolean(pdfSource) && !pdfReady) || (isWebFallback && webFallbackLoading));
+  const minCalendarDateStr = (activeCalendar?.startDate ?? issueOptions?.pdfCalendar?.startDate ?? issueOptions?.textCalendar?.startDate)?.replaceAll("-", "")
     || (publication === "rmrb" ? ARCHIVE_EARLIEST_ISSUE_ID : undefined);
-  const maxCalendarDateStr = (issueOptions?.pdfCalendar?.endDate ?? issueOptions?.textCalendar?.endDate)?.replaceAll("-", "")
+  const maxCalendarDateStr = (activeCalendar?.endDate ?? issueOptions?.pdfCalendar?.endDate ?? issueOptions?.textCalendar?.endDate)?.replaceAll("-", "")
     || (publication === "rmrb" ? getLatestRmrbAvailableDate() : undefined);
+
+  const headerSubtitleMeta = isTextMode && activeTextMeta
+    ? `${formattedIssueSubtitle} · 第 ${activeTextMeta.index + 1}/${activeTextMeta.total} 篇`
+    : `${formattedIssueSubtitle}${isPdfMode && totalPages ? ` · ${currentPage}/${totalPages}` : ""}`;
 
   return (
     <SafeAreaView edges={["top", "bottom"]} style={[styles.safe, { backgroundColor: theme.paper }]}>
@@ -688,9 +816,45 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
             {publicationTitle}
           </Text>
           <Text style={[styles.headerMeta, { color: theme.muted, fontFamily: theme.sans }]} numberOfLines={1}>
-            {formattedIssueSubtitle}{totalPages ? ` · ${currentPage}/${totalPages}` : ""}
+            {headerSubtitleMeta}
           </Text>
         </View>
+        {availableModes.length > 1 ? (
+          <View style={styles.modeTabs} accessibilityLabel="阅读模式">
+            {availableModes.map((mode, index) => {
+              const active = activeMode === mode;
+              return (
+                <Fragment key={mode}>
+                  {index > 0 ? <View style={[styles.modeDivider, { backgroundColor: theme.rule }]} /> : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={READING_MODE_LABELS[mode]}
+                    accessibilityState={{ selected: active }}
+                    hitSlop={6}
+                    onPress={() => switchReadingMode(mode)}
+                    style={[
+                      styles.modeTabButton,
+                      { borderBottomColor: active ? theme.red : "transparent" },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.modeTabText,
+                        {
+                          color: active ? theme.red : theme.muted,
+                          fontFamily: theme.serif,
+                          fontWeight: active ? "900" : "700",
+                        },
+                      ]}
+                    >
+                      {READING_MODE_LABELS[mode]}
+                    </Text>
+                  </Pressable>
+                </Fragment>
+              );
+            })}
+          </View>
+        ) : null}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="分享本期"
@@ -791,7 +955,42 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
           )}
 
           <View style={styles.toolbarActions}>
-            {pdfSource ? (
+            {isTextMode ? (
+              <>
+                {(resolvedSource?.manifest?.content?.articles?.length ?? 0) > 0 ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="本期篇目"
+                    hitSlop={4}
+                    onPress={() => setTextTocOpen((prev) => !prev)}
+                    style={[
+                      styles.toolChip,
+                      {
+                        borderColor: textTocOpen ? theme.red : (theme.eInk ? theme.rule : "transparent"),
+                        backgroundColor: textTocOpen ? theme.red : "transparent",
+                      },
+                    ]}
+                  >
+                    <Ionicons name="list-outline" size={17} color={textTocOpen ? theme.inverse : theme.ink} />
+                  </Pressable>
+                ) : null}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="设置"
+                  hitSlop={4}
+                  onPress={() => setSettingsOpen(true)}
+                  style={[
+                    styles.toolChip,
+                    {
+                      borderColor: settingsOpen ? theme.red : (theme.eInk ? theme.rule : "transparent"),
+                      backgroundColor: settingsOpen ? theme.red : "transparent",
+                    },
+                  ]}
+                >
+                  <Ionicons name="settings-outline" size={16} color={settingsOpen ? theme.inverse : theme.ink} />
+                </Pressable>
+              </>
+            ) : isPdfMode && pdfSource ? (
               <>
                 <Pressable
                   accessibilityRole="button"
@@ -890,7 +1089,7 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
         disabledDate={(dateStr) => !isMobileNewspaperDateAvailable(
           publication,
           dateStr,
-          issueOptions?.pdfCalendar ?? issueOptions?.textCalendar ?? null,
+          activeCalendar,
         )}
         minDate={minCalendarDateStr}
         maxDate={maxCalendarDateStr}
@@ -970,7 +1169,31 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
             }}
             style={[styles.pdfView, { backgroundColor: theme.paper }]}
           />
-        ) : pdfSource ? (
+        ) : isTextMode ? (
+          <PeriodicalTextReaderView
+            ref={textReaderRef}
+            publicationLabel={publicationTitle}
+            issueLabel={formattedIssueSubtitle}
+            manifest={resolvedSource?.manifest ?? null}
+            manifestObject={resolvedSource?.manifestObject ?? ""}
+            textScale={textScale}
+            eInk={IS_EINK_RELEASE}
+            hapticsEnabled={hapticsEnabled}
+            theme={theme}
+            tocOpen={textTocOpen}
+            onTocOpenChange={setTextTocOpen}
+            selectedArticleId={route.params.articleId}
+            onArticleChanged={handleTextArticleChanged}
+            onSelectionChanged={(payload) => {
+              if (payload.text?.trim()) {
+                setSelection(payload);
+              } else {
+                setSelection(null);
+              }
+            }}
+            onSelectionDismissed={() => setSelection(null)}
+          />
+        ) : isPdfMode && pdfSource ? (
           <JojoPdfView
             ref={pdfRef}
             testID="jojo-pdf-view"
@@ -1027,7 +1250,7 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
           />
         ) : null}
 
-        {pdfSource && searchActive && !searchResult && !routeError && !error ? (
+        {isPdfMode && pdfSource && searchActive && !searchResult && !routeError && !error ? (
           <View
             pointerEvents="none"
             accessibilityRole="text"
@@ -1039,7 +1262,7 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
           </View>
         ) : null}
 
-        {pdfSource && showBackTop && !showLoadingOverlay ? (
+        {isPdfMode && pdfSource && showBackTop && !showLoadingOverlay ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="回到顶部"
@@ -1071,7 +1294,7 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
         ) : null}
       </View>
 
-      {selection && !datePickerOpen && !outlineOpen && !settingsOpen && !yearSheetOpen && !seqSheetOpen && !groupSheetOpen ? (
+      {selection && !datePickerOpen && !outlineOpen && !textTocOpen && !settingsOpen && !yearSheetOpen && !seqSheetOpen && !groupSheetOpen ? (
         <ReaderSelectionToolbar
           selection={selection}
           frame={readerFrame}
@@ -1154,9 +1377,50 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
               </Pressable>
             </View>
             <View style={styles.settingsBody}>
-              <Text style={[styles.settingLabel, { color: theme.muted, fontFamily: theme.sans }]}>
-                页面跳转{totalPages > 0 ? `（${currentPage} / ${totalPages}）` : ""}
-              </Text>
+              {isTextMode ? (
+                <View>
+                  <Text style={[styles.settingLabel, { color: theme.muted, fontFamily: theme.sans }]}>
+                    正文字号
+                  </Text>
+                  <View style={styles.segmentedRow}>
+                    {TEXT_SCALE_OPTIONS.map((opt) => {
+                      const active = textScale === opt.value;
+                      return (
+                        <Pressable
+                          key={opt.value}
+                          accessibilityRole="button"
+                          accessibilityLabel={`字号：${opt.label}`}
+                          accessibilityState={{ selected: active }}
+                          onPress={() => {
+                            void selectionHaptic(hapticsEnabled);
+                            setTextScale?.(opt.value);
+                          }}
+                          style={[
+                            styles.segmentButton,
+                            {
+                              borderColor: active ? theme.red : theme.rule,
+                              backgroundColor: active ? theme.red : theme.paperSoft,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.segmentText,
+                              { color: active ? theme.inverse : theme.ink, fontFamily: theme.sans },
+                            ]}
+                          >
+                            {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : (
+                <>
+                  <Text style={[styles.settingLabel, { color: theme.muted, fontFamily: theme.sans }]}>
+                    页面跳转{totalPages > 0 ? `（${currentPage} / ${totalPages}）` : ""}
+                  </Text>
               <View style={styles.jumpRow}>
                 <TextInput
                   value={jumpInput}
@@ -1279,6 +1543,8 @@ export function ReaderScreen({ route, navigation }: ReaderScreenProps) {
                   墨水屏模式：未放大时轻触页面左右边缘可无残影整页翻页。
                 </Text>
               ) : null}
+                </>
+              )}
             </View>
           </SafeAreaView>
         </View>
@@ -1453,6 +1719,10 @@ const styles = StyleSheet.create({
   headerCopy: { flex: 1, minWidth: 0, paddingHorizontal: 3 },
   headerTitle: { fontSize: 15, fontWeight: "900" },
   headerMeta: { marginTop: 2, fontSize: 10, fontWeight: "600" },
+  modeTabs: { flexDirection: "row", alignItems: "center", marginRight: 4 },
+  modeDivider: { width: 1, height: 12, marginHorizontal: 7 },
+  modeTabButton: { height: 28, paddingHorizontal: 2, justifyContent: "center", borderBottomWidth: 2 },
+  modeTabText: { fontSize: 13, letterSpacing: 0.5 },
   toolbar: { height: 44, borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 10, gap: 8 },
   issuePickers: { flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1 },
   stepButton: { width: 30, height: 30, borderWidth: 1, alignItems: "center", justifyContent: "center" },
