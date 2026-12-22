@@ -1,9 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_RUNTIME_CLEANUP_MAX_JOBS,
   planRuntimeBucketCleanup,
+  runRuntimeBucketCleanup,
   type RuntimeJobStatusSummary,
 } from "../src/runtime-bucket/cleanup.js";
+import {
+  PROCESS_MEMORY_OBJECT,
+  type RuntimeJobStatus,
+  type RuntimeObjectInfo,
+  type RuntimeObjectStore,
+} from "../src/runtime-bucket/types.js";
 
 const NOW = new Date("2026-09-01T00:00:00.000Z");
 const GENERATION_A = `times/jobs/staged-old/processed-${"a".repeat(64)}.tar.gz`;
@@ -19,6 +26,95 @@ function summary(
     state,
     updatedAt,
   };
+}
+
+const PROCESS_FILES = [
+  { path: "runtime/memory.json", size: 16, sha256: "d".repeat(64) },
+  { path: "runtime/process-result.json", size: 16, sha256: "e".repeat(64) },
+];
+
+function jobStatus(
+  jobId: string,
+  state: RuntimeJobStatus["state"],
+  updatedAt: string,
+  stagedProcess?: RuntimeJobStatus["stagedProcess"],
+): RuntimeJobStatus {
+  const runManifest = `raw/runs/2026/08/01/${jobId}.json`;
+  return {
+    formatVersion: "jojo-times-job/1",
+    jobId,
+    runId: `run-${jobId}`,
+    runManifest,
+    createdAt: updatedAt,
+    updatedAt,
+    state,
+    attempts: state === "ready" ? 0 : 1,
+    raw: {
+      objectName: `times/jobs/${jobId}/raw.tar`,
+      size: 16,
+      sha256: "c".repeat(64),
+      files: [{ path: runManifest, size: 16, sha256: "f".repeat(64) }],
+    },
+    ...(stagedProcess ? { stagedProcess } : {}),
+    articles: { total: 0, pending: [], completed: 0, excluded: 0 },
+    failures: [],
+  };
+}
+
+class CleanupMemoryStore implements RuntimeObjectStore {
+  readonly objects = new Map<string, { body: Uint8Array; uploadedAt?: string }>();
+  readonly readCalls: string[] = [];
+  readonly deleteBatches: string[][] = [];
+
+  putText(objectName: string, text: string, uploadedAt?: string): void {
+    this.objects.set(objectName, {
+      body: Buffer.from(text, "utf8"),
+      ...(uploadedAt ? { uploadedAt } : {}),
+    });
+  }
+
+  async upload(): Promise<void> {
+    throw new Error("not used in cleanup test");
+  }
+
+  async download(): Promise<boolean> {
+    throw new Error("not used in cleanup test");
+  }
+
+  async readText(objectName: string): Promise<string | null> {
+    this.readCalls.push(objectName);
+    const entry = this.objects.get(objectName);
+    return entry ? Buffer.from(entry.body).toString("utf8") : null;
+  }
+
+  async info(objectName: string): Promise<RuntimeObjectInfo | null> {
+    const entry = this.objects.get(objectName);
+    if (!entry) return null;
+    return {
+      objectName,
+      size: entry.body.byteLength,
+      ...(entry.uploadedAt ? { uploadedAt: entry.uploadedAt } : {}),
+    };
+  }
+
+  async list(prefix: string): Promise<RuntimeObjectInfo[]> {
+    return [...this.objects.entries()]
+      .filter(([objectName]) => objectName.startsWith(prefix))
+      .map(([objectName, entry]) => ({
+        objectName,
+        size: entry.body.byteLength,
+        ...(entry.uploadedAt ? { uploadedAt: entry.uploadedAt } : {}),
+      }))
+      .sort((left, right) => left.objectName.localeCompare(right.objectName));
+  }
+
+  async delete(objectNames: readonly string[]): Promise<void> {
+    if (!objectNames.length) return;
+    this.deleteBatches.push([...objectNames]);
+    for (const objectName of objectNames) {
+      this.objects.delete(objectName);
+    }
+  }
 }
 
 describe("Runtime Bucket retention cleanup", () => {
@@ -47,6 +143,9 @@ describe("Runtime Bucket retention cleanup", () => {
         "times/jobs/done-old/status.json",
       ],
       orphanObjects: [],
+      eligibleJobs: 1,
+      remainingJobs: 0,
+      truncated: false,
     });
   });
 
@@ -195,24 +294,138 @@ describe("Runtime Bucket retention cleanup", () => {
     expect(() => planRuntimeBucketCleanup([], { now: NOW, maxDeleteJobs: 0 })).toThrow("positive integer");
   });
 
-  it("fails closed when eligible jobs exceed the configured deletion limit", () => {
-    expect(DEFAULT_RUNTIME_CLEANUP_MAX_JOBS).toBe(100);
-    expect(() => planRuntimeBucketCleanup([
-      summary("one", "done", "2026-08-01T00:00:00.000Z"),
-      summary("two", "done", "2026-08-01T00:00:00.000Z"),
-    ], { now: NOW, maxDeleteJobs: 1 })).toThrow(
-      "Runtime cleanup would delete 2 jobs, exceeding maxDeleteJobs 1",
-    );
+  it("caps each run to the oldest maxDeleteJobs unique jobs and reports remaining backlog", () => {
+    expect(DEFAULT_RUNTIME_CLEANUP_MAX_JOBS).toBe(1000);
+    const bounded = planRuntimeBucketCleanup([
+      summary("newer", "done", "2026-08-10T00:00:00.000Z"),
+      summary("oldest", "done", "2026-08-01T00:00:00.000Z"),
+      summary("middle", "done", "2026-08-05T00:00:00.000Z"),
+    ], { now: NOW, maxDeleteJobs: 2 });
 
-    const overDefaultLimit = Array.from({ length: 101 }, (_, index) => (
-      summary(`job-${index}`, "done", "2026-08-01T00:00:00.000Z")
-    ));
-    expect(() => planRuntimeBucketCleanup(overDefaultLimit, { now: NOW })).toThrow(
-      "Runtime cleanup would delete 101 jobs, exceeding maxDeleteJobs 100",
-    );
-    expect(planRuntimeBucketCleanup(overDefaultLimit, {
+    expect(bounded.jobs.map((job) => job.jobId)).toEqual(["middle", "oldest"]);
+    expect(bounded.eligibleJobs).toBe(3);
+    expect(bounded.remainingJobs).toBe(1);
+    expect(bounded.truncated).toBe(true);
+
+    const withOrphans = planRuntimeBucketCleanup([
+      summary("job-2", "done", "2026-08-05T00:00:00.000Z"),
+    ], { now: NOW, maxDeleteJobs: 1 }, [
+      { objectName: "times/jobs/job-1/raw.tar", uploadedAt: "2026-07-01T00:00:00.000Z" },
+    ]);
+    expect(withOrphans.jobs).toEqual([]);
+    expect(withOrphans.orphanObjects).toEqual(["times/jobs/job-1/raw.tar"]);
+    expect(withOrphans.eligibleJobs).toBe(2);
+    expect(withOrphans.remainingJobs).toBe(1);
+    expect(withOrphans.truncated).toBe(true);
+  });
+});
+
+describe("runRuntimeBucketCleanup", () => {
+  it("skips reading recent status objects, stops early on large backlogs, and deletes payloads before markers", async () => {
+    const store = new CleanupMemoryStore();
+
+    // 5 recent jobs (< 14 days old, > 2 hours old) must not be downloaded at all.
+    for (let i = 0; i < 5; i += 1) {
+      const id = `recent-${i}`;
+      const ts = "2026-08-25T12:00:00.000Z";
+      store.putText(`times/jobs/${id}/raw.tar`, "raw", ts);
+      store.putText(`times/jobs/${id}/status.json`, JSON.stringify(jobStatus(id, "done", ts)), ts);
+    }
+
+    // 150 expired done jobs (more than STATUS_SCAN_CHUNK_SIZE=64) with maxDeleteJobs=2.
+    for (let i = 0; i < 150; i += 1) {
+      const id = `old-${String(i).padStart(3, "0")}`;
+      const ts = new Date(Date.parse("2026-07-01T00:00:00.000Z") + i * 3_600_000).toISOString();
+      store.putText(`times/jobs/${id}/raw.tar`, "raw", ts);
+      store.putText(`times/jobs/${id}/status.json`, JSON.stringify(jobStatus(id, "done", ts)), ts);
+      // Old processed archive for an expired job: only inspected jobs may clean it as an orphan.
+      store.putText(`times/jobs/${id}/processed-${String(i).padStart(64, "0")}.tar.gz`, "proc", ts);
+    }
+
+    // Committed process memory pointing to old-000's processed archive must remain protected.
+    const protectedArchive = `times/jobs/old-000/processed-${"0".repeat(64)}.tar.gz`;
+    store.putText(PROCESS_MEMORY_OBJECT, JSON.stringify({
+      formatVersion: "jojo-times-process-memory/1",
+      updatedAt: "2026-08-31T23:55:00.000Z",
+      jobId: "old-000",
+      generation: {
+        objectName: protectedArchive,
+        size: 4,
+        sha256: "0".repeat(64),
+        createdAt: "2026-08-31T23:55:00.000Z",
+        files: PROCESS_FILES,
+      },
+    }), "2026-08-31T23:55:00.000Z");
+
+    const result = await runRuntimeBucketCleanup({
+      store,
       now: NOW,
-      maxDeleteJobs: 101,
-    }).jobs).toHaveLength(101);
+      apply: true,
+      maxDeleteJobs: 2,
+      readConcurrency: 4,
+    });
+
+    expect(result.skippedRecentStatusObjects).toBe(5);
+    expect(result.scannedStatusObjects).toBe(64);
+    expect(result.unscannedStatusCandidates).toBe(150 - 64);
+    expect(store.readCalls.some((name) => name.includes("recent-"))).toBe(false);
+    expect(result.jobs.map((job) => job.jobId)).toEqual(["old-000", "old-001"]);
+    // old-000's processed archive is committed & protected; old-001's >30d processed archive is cleaned as orphan.
+    expect(result.objects).not.toContain(protectedArchive);
+    expect(result.orphanObjects).toEqual([`times/jobs/old-001/processed-${"1".padStart(64, "0")}.tar.gz`]);
+    // Unscanned jobs' processed archives must NOT be treated as orphans.
+    expect(store.objects.has(`times/jobs/old-149/processed-${"149".padStart(64, "0")}.tar.gz`)).toBe(true);
+    // Payloads deleted in first call, status markers in second call.
+    expect(store.deleteBatches).toEqual([
+      [
+        "times/jobs/old-000/raw.tar",
+        "times/jobs/old-001/raw.tar",
+        `times/jobs/old-001/processed-${"1".padStart(64, "0")}.tar.gz`,
+      ],
+      [
+        "times/jobs/old-000/status.json",
+        "times/jobs/old-001/status.json",
+      ],
+    ]);
+    expect(store.objects.has(protectedArchive)).toBe(true);
+    expect(store.objects.has("times/jobs/recent-0/raw.tar")).toBe(true);
+  });
+
+  it("always reads pending statuses to protect their stagedProcess baseline from orphan deletion", async () => {
+    const store = new CleanupMemoryStore();
+    const baseArchive = `times/jobs/ancient-base/processed-${"a".repeat(64)}.tar.gz`;
+    const stagedArchive = `times/jobs/active-pending/processed-${"b".repeat(64)}.tar.gz`;
+    store.putText(baseArchive, "base", "2026-07-01T00:00:00.000Z");
+    store.putText(stagedArchive, "staged", "2026-08-25T00:00:00.000Z");
+    store.putText("times/jobs/active-pending/raw.tar", "raw", "2026-08-25T00:00:00.000Z");
+    store.putText("times/pending/active-pending.json", "{}", "2026-08-25T00:00:00.000Z");
+    store.putText("times/jobs/active-pending/status.json", JSON.stringify(jobStatus(
+      "active-pending",
+      "ready",
+      "2026-08-25T00:00:00.000Z",
+      {
+        objectName: stagedArchive,
+        size: 6,
+        sha256: "b".repeat(64),
+        createdAt: "2026-08-25T00:00:00.000Z",
+        files: PROCESS_FILES,
+        base: {
+          objectName: baseArchive,
+          size: 4,
+          sha256: "a".repeat(64),
+          files: PROCESS_FILES,
+        },
+        stateFiles: [PROCESS_FILES[1]!],
+        deltaDepth: 1,
+      },
+    )), "2026-08-25T00:00:00.000Z");
+
+    const spy = vi.spyOn(store, "delete");
+    const result = await runRuntimeBucketCleanup({ store, now: NOW, apply: true, maxDeleteJobs: 10 });
+    expect(result.objects).toEqual([]);
+    expect(store.objects.has(baseArchive)).toBe(true);
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(spy).toHaveBeenNthCalledWith(1, []);
+    expect(spy).toHaveBeenNthCalledWith(2, []);
   });
 });

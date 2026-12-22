@@ -254,6 +254,19 @@ describe("Runtime Bucket reads", () => {
     await expect(bucket.readText("times")).rejects.toThrow("outside times/");
   });
 
+  it("chunks large delete requests into bounded HF batch calls", async () => {
+    const bucket = new HfRuntimeBucket("jojo/runtime", "token");
+    hfHub.deleteFiles.mockResolvedValue(undefined);
+    const paths = Array.from({ length: 450 }, (_, index) => `times/jobs/job-${index}/raw.tar`);
+
+    await bucket.delete(paths);
+
+    expect(hfHub.deleteFiles).toHaveBeenCalledTimes(3);
+    expect(hfHub.deleteFiles.mock.calls[0]?.[0]?.paths).toHaveLength(200);
+    expect(hfHub.deleteFiles.mock.calls[1]?.[0]?.paths).toHaveLength(200);
+    expect(hfHub.deleteFiles.mock.calls[2]?.[0]?.paths).toHaveLength(50);
+  });
+
   it("caps declared and streamed bytes for downloads and text", async () => {
     const root = await temporaryRoot();
     const bucket = new HfRuntimeBucket("jojo/runtime", "token");

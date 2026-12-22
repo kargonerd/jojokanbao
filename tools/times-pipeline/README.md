@@ -138,7 +138,7 @@ Runtime job 状态只有 `ready`、`partial` 和 `done`。`done` job 保留 14 �
 清理报告中告警。每日 cleanup 默认 dry-run，自动 schedule 显式使用 apply，并且只允许删除
 `times/jobs/{id}` 下经过校验的 Raw、未提交 Process generation、pending marker 和 status marker；payload 始终先于 marker
 分阶段删除。没有 status 的上传中断残留保留 30 天，当前 `process-memory.json` 指向的 generation 永不作为
-孤儿删除；差量 generation 引用的基线也受到同样保护。一次最多处理 100 个 job。
+孤儿删除；差量 generation 引用的基线也受到同样保护。按最旧优先跳过保留期内的近期状态读取，一次最多处理 1000 个 job，积压可跨轮安全消化。
 自动 Process 使用两层并发控制：workflow 层的 `times-process-automatic-{ref}` 对同一分支只保留一个执行中和一个待执行请求，
 后续重复唤醒替换待执行请求，不中断执行中的工作。真正的数据仍在 HF Runtime 的 FIFO 队列中，取消重复唤醒
 不会删除 Raw 或标记 job 完成。指定 `runtime_job_id`、bootstrap、dry-run 和非 drain 的手工请求使用独立组，

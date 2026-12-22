@@ -86,6 +86,8 @@ async function limitedBlobText(blob: Blob, maxBytes: number, label: string): Pro
   return text + decode();
 }
 
+const RUNTIME_DELETE_BATCH_SIZE = 200;
+
 export class HfRuntimeBucket implements RuntimeObjectStore {
   private readonly repo: { type: "bucket"; name: string };
 
@@ -224,10 +226,13 @@ export class HfRuntimeBucket implements RuntimeObjectStore {
   async delete(objectNameValues: readonly string[]): Promise<void> {
     const objectNames = [...new Set(objectNameValues.map(runtimeObjectName))];
     if (!objectNames.length) return;
-    await retryTransientHf(() => deleteFiles({
-      repo: this.repo,
-      accessToken: this.accessToken,
-      paths: objectNames,
-    }), bucketRetry(`delete ${objectNames.length} Runtime Bucket object(s)`));
+    for (let offset = 0; offset < objectNames.length; offset += RUNTIME_DELETE_BATCH_SIZE) {
+      const batch = objectNames.slice(offset, offset + RUNTIME_DELETE_BATCH_SIZE);
+      await retryTransientHf(() => deleteFiles({
+        repo: this.repo,
+        accessToken: this.accessToken,
+        paths: batch,
+      }), bucketRetry(`delete ${batch.length} Runtime Bucket object(s)`));
+    }
   }
 }
