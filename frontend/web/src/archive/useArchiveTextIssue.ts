@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   loadArchiveArticleFragment,
   loadArchiveIssueManifest,
@@ -165,7 +165,13 @@ export function useArchiveTextIssue(
       error: null,
     };
 
-  const articles = activeState.manifest?.content?.articles ?? [];
+  const articles = useMemo(() => {
+    const rawArticles = activeState.manifest?.content?.articles ?? [];
+    if (publication === "rmrb" || activeState.manifest?.datasetId === "rmrb") {
+      return rawArticles.filter((article) => article.status === "available" && Boolean(article.object));
+    }
+    return rawArticles;
+  }, [activeState.manifest, publication]);
   const pages = activeState.manifest?.content?.pages ?? [];
 
   const loadArticle = useCallback(async (articleId: string, signal?: AbortSignal): Promise<LoadedArchiveTextArticle> => {

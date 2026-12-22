@@ -422,11 +422,12 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
     textIssue.modes?.ebook
     || (textIssue.manifest?.content?.chapters?.length ?? 0) > 0,
   );
-  const hasTextMode = Boolean(
-    textIssue.modes?.text
-    || textIssue.articles.some((article) => article.status === "available")
-    || calTextAvailable,
-  );
+  const hasTextMode = textIssue.modes
+    ? textIssue.modes.text
+    : Boolean(
+      textIssue.articles.some((article) => article.status === "available" && Boolean(article.object))
+      || calTextAvailable,
+    );
   const hasPdfMode = textIssue.modes
     ? textIssue.modes.pdf
     : !pdfKnownAbsent && !noPdfErrorFromServer;
@@ -441,8 +442,8 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
     ?? (hasPdfMode ? "pdf" : hasEbookMode ? "ebook" : hasTextMode ? "text" : "pdf");
   const activeMode: JojoItemReadingMode = (() => {
     const wanted = preferredMode ?? requestedMode;
-    if (wanted === "ebook" && (hasEbookMode || shouldLoadIssueManifest)) return "ebook";
-    if (wanted === "text" && (hasTextMode || shouldLoadIssueManifest)) return "text";
+    if (wanted === "ebook" && (hasEbookMode || (shouldLoadIssueManifest && textIssue.loading))) return "ebook";
+    if (wanted === "text" && (hasTextMode || (shouldLoadIssueManifest && textIssue.loading))) return "text";
     if (wanted === "pdf" && hasPdfMode) return "pdf";
     if (textIssue.modes?.defaultMode) return textIssue.modes.defaultMode;
     if (!hasPdfMode && (hasEbookMode || ebookExpectedFromOptions)) return "ebook";

@@ -82,9 +82,17 @@ export function PeriodicalTextReader({
   onTocOpenChange,
   isMobileViewport: controlledIsMobile,
 }: PeriodicalTextReaderProps) {
+  const visibleArticles = useMemo(
+    () => (
+      manifest?.datasetId === "rmrb"
+        ? articles.filter((article) => article.status === "available" && Boolean(article.object))
+        : articles
+    ),
+    [articles, manifest?.datasetId],
+  );
   const sortedArticles = useMemo(
-    () => [...articles].sort((left, right) => left.order - right.order),
-    [articles],
+    () => [...visibleArticles].sort((left, right) => left.order - right.order),
+    [visibleArticles],
   );
   const pagesByNumber = useMemo(() => {
     const map = new Map<number, JojoCanonicalPage>();
@@ -310,7 +318,7 @@ export function PeriodicalTextReader({
             <div className="min-w-0">
               <p className="m-0 text-xs font-bold tracking-wider text-red">本期篇目</p>
               <p className="mt-1 mb-0 truncate text-xs text-muted">
-                {publicationLabel} · {issueLabel}（{availableCount}/{sortedArticles.length} 篇）
+                {publicationLabel} · {issueLabel}（{availableCount === sortedArticles.length ? `${sortedArticles.length} 篇` : `${availableCount}/${sortedArticles.length} 篇`}）
               </p>
             </div>
             <button
@@ -349,7 +357,7 @@ export function PeriodicalTextReader({
               <div className="min-w-0">
                 <p className="m-0 text-xs font-bold tracking-wider text-red">本期篇目</p>
                 <p className="mt-0.5 mb-0 truncate text-xs text-muted">
-                  {publicationLabel} · {issueLabel}（共 {availableCount}/{sortedArticles.length} 篇可读）
+                  {publicationLabel} · {issueLabel}（{availableCount === sortedArticles.length ? `共 ${sortedArticles.length} 篇` : `共 ${availableCount}/${sortedArticles.length} 篇可读`}）
                 </p>
               </div>
               <button
