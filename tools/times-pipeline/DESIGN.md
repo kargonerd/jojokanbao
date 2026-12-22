@@ -122,7 +122,7 @@ Capture memory 只保存各媒体 `state.json.gz`。完整 `processed-{sha256}.t
 generation 的小指针。首次空状态必须通过人工审核的显式 bootstrap，发布任务不得静默从空 memory 开始。
 
 `done` job 在 14 天后清理；`ready/partial` job 在 30 天后进入 dead-letter 清理并告警。清理只接受精确
-allowlist 路径，默认 dry-run、显式 apply，一次最多删除 100 个 job。Bucket 不依赖 Git commit、revision
+allowlist 路径，默认 dry-run、显式 apply，按最旧优先每次最多删除 1000 个 job（超限时分批消化）。Bucket 不依赖 Git commit、revision
 或目录级递归删除。上传中断产生且没有 status marker 的 payload 在 30 天后清理，但当前 Process memory
 指针引用的 generation 及其差量基线永远受到保护；payload 删除成功后才删除 status marker。
 

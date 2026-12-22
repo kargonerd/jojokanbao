@@ -12,18 +12,11 @@ import {
   statusAfterRuntimeFailure,
 } from "./runtime-bucket/jobs.js";
 import { publishRuntimeMemory, restoreRuntimeMemory, type RuntimeMemoryKind } from "./runtime-bucket/memory.js";
-import { planRuntimeBucketCleanup, type RuntimeJobStatusSummary } from "./runtime-bucket/cleanup.js";
-import {
-  RUNTIME_PREFIX,
-  parseRuntimeJobStatus,
-  pendingJobObjectName,
-  runtimeProcessGenerationObjects,
-  safeJobId,
-} from "./runtime-bucket/types.js";
+import { runRuntimeBucketCleanup } from "./runtime-bucket/cleanup.js";
+import { safeJobId } from "./runtime-bucket/types.js";
 import { enqueueRuntimeJob, selectRuntimeJob, selectRuntimeJobs, updateRuntimeQueueAfterDelivery } from "./runtime-bucket/queue.js";
 import {
   assertRuntimeProcessGenerationUncommitted,
-  committedRuntimeProcessGeneration,
   promoteRuntimeProcess,
   restoreRuntimeProcess,
   stageRuntimeProcess,
@@ -266,66 +259,16 @@ async function main(): Promise<void> {
     return;
   }
   if (action === "cleanup") {
-    const runtimeObjects = await store.list(RUNTIME_PREFIX);
-    const jobObjects = runtimeObjects.filter((object) => object.objectName.startsWith("times/jobs/"));
-    const pendingObjects = runtimeObjects.filter((object) => /^times\/pending\/[^/]+\.json$/u.test(object.objectName));
-    const pendingObjectNames = new Set(pendingObjects.map((object) => object.objectName));
-    const statusObjects = jobObjects
-      .filter((object) => /^times\/jobs\/[^/]+\/status\.json$/u.test(object.objectName));
-    const committedProcess = await committedRuntimeProcessGeneration(store);
-    const committedProcessObjects = committedProcess
-      ? runtimeProcessGenerationObjects(committedProcess.generation)
-      : [];
-    const referencedPayloads = new Set<string>(committedProcessObjects);
-    const summaries: RuntimeJobStatusSummary[] = [];
-    for (const object of statusObjects) {
-      const body = await store.readText(object.objectName);
-      if (body === null) throw new Error(`Runtime status disappeared during cleanup: ${object.objectName}`);
-      const status = parseRuntimeJobStatus(JSON.parse(body) as unknown);
-      if (status.raw.objectName.replace(/\/raw\.tar$/u, "/status.json") !== object.objectName) {
-        throw new Error(`Runtime status path does not match its job id: ${object.objectName}`);
-      }
-      referencedPayloads.add(status.raw.objectName);
-      if (status.stagedProcess) {
-        for (const objectName of runtimeProcessGenerationObjects(status.stagedProcess)) {
-          referencedPayloads.add(objectName);
-        }
-      }
-      summaries.push({
-        objectName: object.objectName,
-        state: status.state,
-        updatedAt: status.updatedAt,
-        ...(status.stagedProcess ? { stagedProcessObject: status.stagedProcess.objectName } : {}),
-        ...(pendingObjectNames.has(pendingJobObjectName(status.jobId))
-          ? { pendingMarkerObject: pendingJobObjectName(status.jobId) }
-          : {}),
-      });
-    }
     const apply = args.get("apply") === "true";
     if (args.has("apply") && args.get("apply") !== "true" && args.get("apply") !== "false") {
       throw new Error("--apply must be true or false");
     }
-    const orphanPayloads = jobObjects
-      .filter((object) => /^times\/jobs\/[^/]+\/(?:raw\.tar|processed-[a-f0-9]{64}\.tar\.gz)$/u.test(object.objectName))
-      .filter((object) => !referencedPayloads.has(object.objectName))
-      .map((object) => {
-        if (!object.uploadedAt) throw new Error(`Runtime orphan payload has no uploadedAt: ${object.objectName}`);
-        return { objectName: object.objectName, uploadedAt: object.uploadedAt };
-      });
-    const plan = planRuntimeBucketCleanup(summaries, {
+    const plan = await runRuntimeBucketCleanup({
+      store,
       now: new Date(),
       apply,
       ...(args.get("max-delete-jobs") ? { maxDeleteJobs: Number(args.get("max-delete-jobs")) } : {}),
-      ...(committedProcessObjects.length ? { protectedPayloadObjects: committedProcessObjects } : {}),
-    }, orphanPayloads);
-    if (plan.mode === "apply") {
-      const payloads = [...plan.jobs.flatMap((job) => job.objects.slice(0, -1)), ...plan.orphanObjects];
-      const markers = plan.jobs.map((job) => job.objects.at(-1)!);
-      // HF Bucket batch deletion is not transactional. Remove payloads first and
-      // only hide their status markers after the payload phase has succeeded.
-      await store.delete(payloads);
-      await store.delete(markers);
-    }
+    });
     process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
     return;
   }
