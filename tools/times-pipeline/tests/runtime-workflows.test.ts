@@ -191,8 +191,16 @@ describe("Times Runtime workflows", () => {
       "Publish B2 Delivery in commit order",
       "--action promote-process",
       "--action mark-jobs",
+      "Defer a failed Runtime job without blocking newer jobs",
+      "Verify CDN mutable cache policy",
       "Continue draining Runtime jobs",
     ]);
+    const verifyCdnStep = parse(body).jobs.process.steps.find(
+      (step: { name?: string }) => step.name === "Verify CDN mutable cache policy",
+    );
+    expect(verifyCdnStep?.if).toBe("success() && env.TIMES_BATCH_COMMITTED == 'true'");
+    expect(verifyCdnStep?.["timeout-minutes"]).toBe(1);
+    expect(verifyCdnStep?.run).toContain("verify-cdn-cache.js");
     expect(body).toContain('--max-jobs "$TIMES_MAX_JOBS"');
     expect(body).toContain('--job-ids-file "$RUNNER_TEMP/runtime-job-ids.json"');
     expect(body).toContain("env.TIMES_BATCH_COMMITTED == 'true'");

@@ -95,6 +95,7 @@ jobs:
       JOJO_TIMES_TRANSLATION_BATCH_TIMEOUT_MS: "1440000"
       JOJO_TIMES_TRANSLATION_CHUNK_CHARACTERS: "20000"
       JOJO_DELIVERY_REMOTE: jojo-b2:${{ secrets.B2_BUCKET }}
+      TIMES_CDN_BASE: ${{ vars.VITE_CONTENT_CDN_BASE || 'https://blacknews.jojokanbao.cn' }}
       HEALTHCHECKS_PING_KEY: ${{ secrets.HEALTHCHECKS_PING_KEY }}
       HEALTHCHECKS_REPORT_MODE: buffered
       TIMES_PUBLISH: ${{ github.event_name == 'workflow_run' || inputs.publish }}
@@ -445,6 +446,14 @@ jobs:
             --work-directory "$RUNNER_TEMP/runtime" \
             --job-id "$TIMES_RUNTIME_JOB_ID" \
             --reason-file "$RUNNER_TEMP/runtime-failure.txt"
+
+      - name: Verify CDN mutable cache policy
+        if: success() && env.TIMES_BATCH_COMMITTED == 'true'
+        timeout-minutes: 1
+        run: |
+          node "$TIMES_RUNTIME_ROOT/dist/src/verify-cdn-cache.js" \
+            --cdn "$TIMES_CDN_BASE" \
+            --delivery-output "$RUNNER_TEMP/jojo-times-delivery"
 
       - name: Report a partial Runtime job as degraded
         if: success() && env.TIMES_RUNTIME_HAS_WORK == 'true' && env.TIMES_PUBLISH == 'true'
