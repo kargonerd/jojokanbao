@@ -1,6 +1,7 @@
 package expo.modules.jojopdf
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -54,7 +55,10 @@ class JojoPdfSystemFontInstallerTest {
     return bytes
   }
 
-  private fun buildSyntheticTtc(faces: List<Triple<String, String, Int>>): ByteArray {
+  private fun buildSyntheticTtc(
+    faces: List<Triple<String, String, Int>>,
+    minSizeBytes: Int = 1200,
+  ): ByteArray {
     // Build a valid 'ttcf' collection with `faces.size` Offset Tables + 'name' & 'OS/2' tables.
     val numFaces = faces.size
     val ttcfHeaderSize = 12 + numFaces * 4
@@ -84,8 +88,8 @@ class JojoPdfSystemFontInstallerTest {
       os2Tables.add(os2Tbl)
     }
 
-    // Pad to >1024 bytes so file-length sanity filter accepts it.
-    val padBytes = ByteArray((1200 - dataCursor).coerceAtLeast(0))
+    // Pad to minSizeBytes so file-length sanity/bonus filters behave as expected.
+    val padBytes = ByteArray((minSizeBytes - dataCursor).coerceAtLeast(0))
 
     val out = ByteArrayOutputStream()
     DataOutputStream(out).use { dos ->
@@ -175,6 +179,50 @@ class JojoPdfSystemFontInstallerTest {
       assertNotNull(chosenScBold)
       assertEquals(sansTtc.absolutePath, chosenScBold!!.path)
       assertEquals(4, chosenScBold.ttcIndex)
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun `large OEM font without CJK filename is discovered and beats small subset font`() {
+    val dir = Files.createTempDirectory("jojo-cjk-oem").toFile()
+    try {
+      val smallSubset = File(dir, "NotoSansSC-Mini.ttf")
+      smallSubset.writeBytes(
+        buildSyntheticTtc(
+          listOf(Triple("Noto Sans SC Mini", "NotoSansSC-Mini", 400)),
+          minSizeBytes = 64 * 1024,
+        ),
+      )
+
+      val fullOemTtc = File(dir, "CustomVendorFont.ttc")
+      fullOemTtc.writeBytes(
+        buildSyntheticTtc(
+          listOf(
+            Triple("Vendor Sans JP", "VendorSansJP-Regular", 400),
+            Triple("Vendor Sans SC", "VendorSansSC-Regular", 400),
+          ),
+          minSizeBytes = 2 * 1024 * 1024 + 1024,
+        ),
+      )
+
+      val kaithiFont = File(dir, "NotoSansKaithi-Regular.ttf")
+      kaithiFont.writeBytes(
+        buildSyntheticTtc(
+          listOf(Triple("Noto Sans Kaithi SC", "NotoSansKaithi-Regular", 400)),
+          minSizeBytes = 32 * 1024,
+        ),
+      )
+      val kaithiFaces = JojoPdfSystemFontInstaller.inspectSfntFileFaces(kaithiFont)
+      assertEquals(1, kaithiFaces.size)
+      assertFalse(kaithiFaces[0].isSerif)
+
+      val roles = JojoPdfSystemFontInstaller.selectSystemCjkRoles(listOf(dir))
+      val chosenScSans = roles[JojoPdfSystemFontInstaller.ROLE_SC_SANS]?.first
+      assertNotNull(chosenScSans)
+      assertEquals(fullOemTtc.absolutePath, chosenScSans!!.path)
+      assertEquals(1, chosenScSans.ttcIndex)
     } finally {
       dir.deleteRecursively()
     }

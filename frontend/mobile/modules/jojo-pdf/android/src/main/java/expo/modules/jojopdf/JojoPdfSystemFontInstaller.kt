@@ -3,6 +3,7 @@ package expo.modules.jojopdf
 import android.content.Context
 import android.graphics.fonts.SystemFonts
 import android.os.Build
+import androidx.annotation.Keep
 import io.legere.pdfiumandroid.PdfiumCore
 import java.io.File
 import java.io.RandomAccessFile
@@ -25,6 +26,7 @@ internal object JojoPdfSystemFontInstaller {
   private const val CHARSET_HANGEUL = 129
   private const val CHARSET_GB2312 = 134
   private const val CHARSET_CHINESEBIG5 = 136
+  private const val FULL_CJK_FONT_MIN_BYTES = 2L * 1024L * 1024L
 
   private val installed = AtomicBoolean(false)
   private val nativeLoaded = AtomicBoolean(false)
@@ -118,7 +120,8 @@ internal object JojoPdfSystemFontInstaller {
           if (region.isNotEmpty()) {
             val isSerif = isSerifFilename(fileNameLower)
             val weight = font.style.weight
-            val baseScore = if ("noto" in fileNameLower || "sourcehan" in fileNameLower) 100 else 80
+            val sizeBonus = if (file.length() >= FULL_CJK_FONT_MIN_BYTES) 100 else 0
+            val baseScore = (if ("noto" in fileNameLower || "sourcehan" in fileNameLower) 100 else 80) + sizeBonus
             candidates.add(
               DiscoveredCjkFace(
                 path = file.absolutePath,
@@ -148,7 +151,8 @@ internal object JojoPdfSystemFontInstaller {
       for (file in files) {
         if (!file.isFile || !file.canRead() || file.length() < 1024L) continue
         val lower = file.name.lowercase(Locale.ROOT)
-        if (!isLikelyCjkFontFilename(lower)) continue
+        if (!hasFontExtension(lower)) continue
+        if (!isLikelyCjkFontFilename(lower) && file.length() < FULL_CJK_FONT_MIN_BYTES) continue
         val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
         if (!seenFiles.add(canonical)) continue
         candidates.addAll(inspectSfntFileFaces(file))
@@ -198,8 +202,12 @@ internal object JojoPdfSystemFontInstaller {
     return result
   }
 
+  private fun hasFontExtension(lowerName: String): Boolean {
+    return lowerName.endsWith(".ttc") || lowerName.endsWith(".ttf") || lowerName.endsWith(".otf")
+  }
+
   private fun isLikelyCjkFontFilename(lowerName: String): Boolean {
-    if (!(lowerName.endsWith(".ttc") || lowerName.endsWith(".ttf") || lowerName.endsWith(".otf"))) {
+    if (!hasFontExtension(lowerName)) {
       return false
     }
     return "cjk" in lowerName ||
@@ -218,19 +226,23 @@ internal object JojoPdfSystemFontInstaller {
   }
 
   private fun isSerifFilename(lowerName: String): Boolean {
-    return "serif" in lowerName || "song" in lowerName || "ming" in lowerName || "kai" in lowerName
+    return "serif" in lowerName ||
+      "song" in lowerName ||
+      "ming" in lowerName ||
+      ("kai" in lowerName && "kaithi" !in lowerName)
   }
 
   internal fun inspectSfntFileFaces(file: File): List<DiscoveredCjkFace> {
     val out = ArrayList<DiscoveredCjkFace>(8)
     val lowerFile = file.name.lowercase(Locale.ROOT)
     val fileIsSerif = isSerifFilename(lowerFile)
+    val sizeBonus = if (file.length() >= FULL_CJK_FONT_MIN_BYTES) 100 else 0
     val baseScore = when {
       "notoserifcjk" in lowerFile || "notosanscjk" in lowerFile -> 110
       "sourcehan" in lowerFile -> 105
       "droidsansfallback" in lowerFile -> 70
       else -> 65
-    }
+    } + sizeBonus
 
     runCatching {
       RandomAccessFile(file, "r").use { raf ->
@@ -362,6 +374,7 @@ internal object JojoPdfSystemFontInstaller {
       (bytes[offset + 3].toInt() and 0xff)
   }
 
+  @Keep
   @JvmStatic
   private external fun nativeInstallCjkFonts(
     roles: IntArray,

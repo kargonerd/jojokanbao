@@ -263,20 +263,41 @@ FaceStyleHint classifyFaceName(const char* rawFace, int* inferredCharset) {
   if (!rawFace || rawFace[0] == '\0') return FaceStyleHint::kNone;
   std::string lower = toLowerAscii(rawFace);
 
-  // UTF-8 and GBK/GB2312 byte sequences for Chinese font families:
-  // 黑体 (UTF-8: E9 BB 91 E4 BD 93, GBK: BA DA CC E5)
-  // 微软雅黑 (UTF-8: E9 9B 85 E9 BB 91, GBK: D1 C5 BA DA)
-  // 宋体 (UTF-8: E5 AE 8B E4 BD 93, GBK: CB CE CC E5)
-  // 楷体 (UTF-8: E6 A5 B7 E4 BD 93, GBK: BF AC CC E5)
-  // 仿宋 (UTF-8: E4 BB BF E5 AE 8B, GBK: B7 C2 CB CE)
-  if (containsBytes(rawFace, "\xE9\xBB\x91\xE4\xBD\x93", 6) ||
+  // UTF-8 and GBK/GB2312 byte sequences for Chinese font families (2+ char words only).
+  // Sans keywords are checked before Serif so faces like 华文细黑 / 方正黑体 map to Sans.
+  if (containsBytes(rawFace, "\xE9\xBB\x91\xE4\xBD\x93", 6) || // 黑体
       containsBytes(rawFace, "\xBA\xDA\xCC\xE5", 4) ||
-      containsBytes(rawFace, "\xE9\x9B\x85\xE9\xBB\x91", 6) ||
+      containsBytes(rawFace, "\xE9\x9B\x85\xE9\xBB\x91", 6) || // 雅黑
       containsBytes(rawFace, "\xD1\xC5\xBA\xDA", 4) ||
+      containsBytes(rawFace, "\xE7\xBB\x86\xE9\xBB\x91", 6) || // 细黑
+      containsBytes(rawFace, "\xCF\xB8\xBA\xDA", 4) ||
+      containsBytes(rawFace, "\xE4\xB8\xAD\xE9\xBB\x91", 6) || // 中黑
+      containsBytes(rawFace, "\xD6\xD0\xBA\xDA", 4) ||
+      containsBytes(rawFace, "\xE5\xA4\xA7\xE9\xBB\x91", 6) || // 大黑
+      containsBytes(rawFace, "\xB4\xF3\xBA\xDA", 4) ||
+      containsBytes(rawFace, "\xE7\xB2\x97\xE9\xBB\x91", 6) || // 粗黑
+      containsBytes(rawFace, "\xB4\xD6\xBA\xDA", 4) ||
+      containsBytes(rawFace, "\xE7\xAD\x89\xE7\xBA\xBF", 6) || // 等线
+      containsBytes(rawFace, "\xB5\xC8\xCF\xDF", 4) ||
+      containsBytes(rawFace, "\xE5\xB9\xBC\xE5\x9C\x86", 6) || // 幼圆
+      containsBytes(rawFace, "\xD3\xD7\xD4\xB2", 4) ||
+      containsBytes(rawFace, "\xE5\x9C\x86\xE4\xBD\x93", 6) || // 圆体
+      containsBytes(rawFace, "\xD4\xB2\xCC\xE5", 4) ||
       lower.find("simhei") != std::string::npos ||
       lower.find("stheit") != std::string::npos ||
+      lower.find("stxihei") != std::string::npos ||
       lower.find("heiti") != std::string::npos ||
       lower.find("yahei") != std::string::npos ||
+      lower.find("dengxian") != std::string::npos ||
+      lower.find("youyuan") != std::string::npos ||
+      lower.find("simyou") != std::string::npos ||
+      lower.find("yuanti") != std::string::npos ||
+      lower.find("fzht") != std::string::npos ||
+      lower.find("fzlt") != std::string::npos ||
+      lower.find("fzxh") != std::string::npos ||
+      lower.find("fzyh") != std::string::npos ||
+      lower.find("fzdh") != std::string::npos ||
+      lower.find("fzyt") != std::string::npos ||
       lower.find("pingfang") != std::string::npos ||
       lower.find("notosanscjk") != std::string::npos ||
       lower.find("sourcehansans") != std::string::npos ||
@@ -286,27 +307,63 @@ FaceStyleHint classifyFaceName(const char* rawFace, int* inferredCharset) {
     return FaceStyleHint::kCjkSans;
   }
 
-  if (containsBytes(rawFace, "\xE5\xAE\x8B\xE4\xBD\x93", 6) ||
+  if (containsBytes(rawFace, "\xE5\xAE\x8B\xE4\xBD\x93", 6) || // 宋体
       containsBytes(rawFace, "\xCB\xCE\xCC\xE5", 4) ||
-      containsBytes(rawFace, "\xE6\xA5\xB7\xE4\xBD\x93", 6) ||
+      containsBytes(rawFace, "\xE6\x96\xB0\xE5\xAE\x8B", 6) || // 新宋
+      containsBytes(rawFace, "\xD0\xC2\xCB\xCE", 4) ||
+      containsBytes(rawFace, "\xE6\x8A\xA5\xE5\xAE\x8B", 6) || // 报宋
+      containsBytes(rawFace, "\xB1\xA8\xCB\xCE", 4) ||
+      containsBytes(rawFace, "\xE4\xB9\xA6\xE5\xAE\x8B", 6) || // 书宋
+      containsBytes(rawFace, "\xCA\xE9\xCB\xCE", 4) ||
+      containsBytes(rawFace, "\xE6\xA0\x87\xE5\xAE\x8B", 6) || // 标宋
+      containsBytes(rawFace, "\xB1\xEA\xCB\xCE", 4) ||
+      containsBytes(rawFace, "\xE4\xB8\xAD\xE5\xAE\x8B", 6) || // 中宋
+      containsBytes(rawFace, "\xD6\xD0\xCB\xCE", 4) ||
+      containsBytes(rawFace, "\xE6\xA5\xB7\xE4\xBD\x93", 6) || // 楷体
       containsBytes(rawFace, "\xBF\xAC\xCC\xE5", 4) ||
-      containsBytes(rawFace, "\xE4\xBB\xBF\xE5\xAE\x8B", 6) ||
+      containsBytes(rawFace, "\xE4\xBB\xBF\xE5\xAE\x8B", 6) || // 仿宋
       containsBytes(rawFace, "\xB7\xC2\xCB\xCE", 4) ||
+      containsBytes(rawFace, "\xE9\x9A\xB6\xE4\xB9\xA6", 6) || // 隶书
+      containsBytes(rawFace, "\xC1\xA5\xCA\xE9", 4) ||
+      containsBytes(rawFace, "\xE9\xAD\x8F\xE7\xA2\x91", 6) || // 魏碑
+      containsBytes(rawFace, "\xCE\xBA\xB1\xAE", 4) ||
+      containsBytes(rawFace, "\xE8\xA1\x8C\xE6\xA5\xB7", 6) || // 行楷
+      containsBytes(rawFace, "\xD0\xD0\xBF\xAC", 4) ||
+      containsBytes(rawFace, "\xE5\xBD\xA9\xE4\xBA\x91", 6) || // 彩云
+      containsBytes(rawFace, "\xB2\xCA\xD4\xC6", 4) ||
+      containsBytes(rawFace, "\xE7\x90\xA5\xE7\x8F\x80", 6) || // 琥珀
+      containsBytes(rawFace, "\xE7\xFA\xE7\xEA", 4) ||
+      containsBytes(rawFace, "\xE5\x8D\x8E\xE6\x96\x87", 6) || // 华文
+      containsBytes(rawFace, "\xBB\xAA\xCE\xC4", 4) ||
+      containsBytes(rawFace, "\xE6\x96\xB9\xE6\xAD\xA3", 6) || // 方正
+      containsBytes(rawFace, "\xB7\xBD\xD5\xFD", 4) ||
       lower.find("gb2312") != std::string::npos ||
       lower.find("gbk") != std::string::npos ||
       lower.find("gb18030") != std::string::npos ||
+      lower.find("gb1") != std::string::npos ||
       lower.find("simsun") != std::string::npos ||
       lower.find("nsimsun") != std::string::npos ||
+      lower.find("baosong") != std::string::npos ||
+      lower.find("simli") != std::string::npos ||
+      lower.find("lisu") != std::string::npos ||
+      lower.find("simfang") != std::string::npos ||
       lower.find("fangsong") != std::string::npos ||
       lower.find("kaiti") != std::string::npos ||
       lower.find("simkai") != std::string::npos ||
       lower.find("stsong") != std::string::npos ||
+      lower.find("stzhongsong") != std::string::npos ||
       lower.find("stkaiti") != std::string::npos ||
       lower.find("stfangsong") != std::string::npos ||
+      lower.find("stxinwei") != std::string::npos ||
+      lower.find("stxingkai") != std::string::npos ||
+      lower.find("stliti") != std::string::npos ||
+      lower.find("stcaiyun") != std::string::npos ||
+      lower.find("sthupo") != std::string::npos ||
       lower.find("songti") != std::string::npos ||
       lower.find("huatian") != std::string::npos ||
       lower.find("notoserifcjk") != std::string::npos ||
-      lower.find("sourcehanserif") != std::string::npos) {
+      lower.find("sourcehanserif") != std::string::npos ||
+      (lower.rfind("fz", 0) == 0 && lower.find("--") != std::string::npos)) {
     if (inferredCharset && *inferredCharset == 0) *inferredCharset = kCharsetGb2312;
     return FaceStyleHint::kCjkSerif;
   }
@@ -314,7 +371,9 @@ FaceStyleHint classifyFaceName(const char* rawFace, int* inferredCharset) {
   if (lower.find("mingliu") != std::string::npos ||
       lower.find("pmingliu") != std::string::npos ||
       lower.find("dfkai") != std::string::npos ||
-      lower.find("msung") != std::string::npos) {
+      lower.find("msung") != std::string::npos ||
+      lower.find("cns1") != std::string::npos ||
+      lower.find("big5") != std::string::npos) {
     if (inferredCharset && *inferredCharset == 0) *inferredCharset = kCharsetChineseBig5;
     return FaceStyleHint::kCjkSerif;
   }
