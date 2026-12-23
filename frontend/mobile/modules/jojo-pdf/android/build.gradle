@@ -11,6 +11,17 @@ android {
   defaultConfig {
     versionCode 1
     versionName "0.1.0"
+    externalNativeBuild {
+      cmake {
+        cppFlags "-std=c++17 -O2 -fvisibility=hidden"
+      }
+    }
+  }
+
+  externalNativeBuild {
+    cmake {
+      path "src/main/cpp/CMakeLists.txt"
+    }
   }
 
   testOptions {

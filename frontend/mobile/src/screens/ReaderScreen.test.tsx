@@ -7,7 +7,10 @@ const mocks = vi.hoisted(() => ({
   eInk: false,
   state: {
     hapticsEnabled: false,
-    textScale: 1,
+    textScale: 1 as 0.9 | 1 | 1.12,
+    setTextScale: vi.fn((next: 0.9 | 1 | 1.12) => {
+      mocks.state.textScale = next;
+    }),
     pdfClarity: null as 1 | 2 | 3 | null,
     setPdfClarity: vi.fn((next: 1 | 2 | 3) => {
       mocks.state.pdfClarity = next;
@@ -16,6 +19,7 @@ const mocks = vi.hoisted(() => ({
     recentIssues: [] as Array<{ publication: string; issueId: string; currentPage: number }>,
   },
   loadMobileArchivePdf: vi.fn(),
+  loadMobileArchiveArticle: vi.fn(),
   loadMobileArchiveIssueOptions: vi.fn(),
   exportArchivePdfToCacheAsync: vi.fn(),
   saveExportedPdfFile: vi.fn(),
@@ -55,7 +59,7 @@ vi.mock("react-native-webview", async () => {
   return {
     WebView: forwardRef((props: Record<string, unknown>, ref) => {
       useImperativeHandle(ref, () => ({ injectJavaScript: vi.fn() }));
-      return createElement("article", { ...props, testID: "pdf-webview" });
+      return createElement("article", { testID: "pdf-webview", ...props });
     }),
   };
 });
@@ -96,6 +100,7 @@ vi.mock("../lib/archivePdf", async () => {
   return {
     ...actual,
     loadMobileArchivePdf: mocks.loadMobileArchivePdf,
+    loadMobileArchiveArticle: mocks.loadMobileArchiveArticle,
     loadMobileArchiveIssueOptions: mocks.loadMobileArchiveIssueOptions,
   };
 });
@@ -508,4 +513,129 @@ it("records reading history on ready messages from text-only periodical readers"
       subtitle: "2025 年第 1 期",
     }),
   );
+});
+
+it("shows 原版 / 文本 header mode tabs when an issue provides both PDF and text articles, and switches into PeriodicalTextReaderView", async () => {
+  mocks.state.textScale = 1;
+  const manifest = {
+    formatVersion: "jojo-item-manifest/1" as const,
+    datasetId: "rmrb",
+    itemId: "rmrb:1970-06-04",
+    type: "newspaper" as const,
+    title: "人民日报 1970-06-04",
+    assets: [
+      {
+        id: "asset:pdf",
+        type: "pdf" as const,
+        role: "issue-pdf",
+        mediaType: "application/pdf",
+        object: "assets/newspaper.pdf.jox",
+      },
+    ],
+    content: {
+      pages: [{ number: 1, label: "第 1 版" }, { number: 2, label: "第 2 版" }],
+      articles: [
+        {
+          id: "art-1",
+          order: 1,
+          page: 1,
+          pageLabel: "第 1 版",
+          title: "大破“企业定型论” 促进生产大发展",
+          status: "available" as const,
+          object: "articles/art-1.jox",
+        },
+        {
+          id: "art-2",
+          order: 2,
+          page: 1,
+          pageLabel: "第 1 版",
+          title: "工业必须大力支援农业",
+          authors: ["写作小组"],
+          status: "available" as const,
+          object: "articles/art-2.jox",
+        },
+      ],
+    },
+  };
+
+  mocks.loadMobileArchivePdf.mockResolvedValueOnce({
+    url: "https://blacknews.jojokanbao.cn/content/newspapers/rmrb/items/1970/06/1970-06-04/assets/newspaper.pdf.jox",
+    objectKey: "content/newspapers/rmrb/items/1970/06/1970-06-04/assets/newspaper.pdf.jox",
+    mode: "pdf",
+    datasetTitle: "人民日报",
+    manifest,
+    manifestObject: "content/newspapers/rmrb/items/1970/06/1970-06-04/manifest.jox",
+    modes: {
+      pdf: true,
+      text: true,
+      ebook: false,
+      availableModes: ["pdf", "text"],
+      defaultMode: "pdf",
+    },
+  });
+
+  mocks.loadMobileArchiveArticle.mockImplementation(async (_manifestObj: string, _m: unknown, articleId: string) => ({
+    descriptor: manifest.content.articles.find((a) => a.id === articleId)!,
+    fragment: {
+      formatVersion: "jojo-fragment/1",
+      datasetId: "rmrb",
+      itemId: "rmrb:1970-06-04",
+      fragmentId: articleId,
+      type: "article",
+      title: articleId === "art-2" ? "工业必须大力支援农业" : "大破“企业定型论” 促进生产大发展",
+      body: { format: "html", value: `<p>${articleId} 正文内容段落。</p>` },
+      annotations: [],
+    },
+    assetUrls: {},
+  }));
+
+  await renderReader({ publication: "rmrb", issueId: "19700604" });
+
+  // Both 原版 and 文本 mode tabs render in the header, defaulting to 原版 (PDF).
+  const pdfModeTab = view.root.findByProps({ accessibilityLabel: "原版" });
+  const textModeTab = view.root.findByProps({ accessibilityLabel: "文本" });
+  expect(pdfModeTab.props.accessibilityState.selected).toBe(true);
+  expect(textModeTab.props.accessibilityState.selected).toBe(false);
+  expect(pdfView().props.url).toContain("1970-06-04/assets/newspaper.pdf.jox");
+
+  // Switch to 文本 mode.
+  await act(async () => {
+    textModeTab.props.onPress();
+    await Promise.resolve();
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  expect(view.root.findByProps({ accessibilityLabel: "文本" }).props.accessibilityState.selected).toBe(true);
+  expect(view.root.findAllByProps({ testID: "jojo-pdf-view" })).toHaveLength(0);
+  expect(view.root.findByProps({ testID: "periodical-text-reader" })).toBeTruthy();
+
+  const textWebView = view.root.findByProps({ testID: "periodical-text-webview" });
+  expect((textWebView.props.source as { html: string }).html).toContain("art-1 正文内容段落。");
+
+  // Open 本期篇目 sheet and switch to second article.
+  await act(async () => {
+    view.root.findByProps({ accessibilityLabel: "本期篇目" }).props.onPress();
+  });
+  await act(async () => {
+    view.root.findByProps({ accessibilityLabel: "工业必须大力支援农业" }).props.onPress();
+    await Promise.resolve();
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  const updatedWebView = view.root.findByProps({ testID: "periodical-text-webview" });
+  expect((updatedWebView.props.source as { html: string }).html).toContain("art-2 正文内容段落。");
+  expect((updatedWebView.props.source as { html: string }).html).toContain("写作小组");
+
+  // Open settings in text mode and verify font scale selector updates store.
+  await act(async () => {
+    view.root.findByProps({ accessibilityLabel: "设置" }).props.onPress();
+  });
+  await act(async () => {
+    view.root.findByProps({ accessibilityLabel: "字号：舒适" }).props.onPress();
+  });
+  expect(mocks.state.setTextScale).toHaveBeenCalledWith(1.12);
 });

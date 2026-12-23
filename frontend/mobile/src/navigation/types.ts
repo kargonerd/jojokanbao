@@ -14,6 +14,8 @@ export type RootStackParamList = {
     publication: string;
     publicationTitle?: string;
     issueId: string;
+    mode?: "pdf" | "text" | "ebook";
+    articleId?: string;
     page?: number;
     searchQuery?: string;
     searchTitle?: string;

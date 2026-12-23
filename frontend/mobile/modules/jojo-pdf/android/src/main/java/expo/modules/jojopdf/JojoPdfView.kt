@@ -665,6 +665,7 @@ class JojoPdfView(
             source.close()
             return@execute
           }
+          JojoPdfSystemFontInstaller.ensureInstalled(context, pdfiumCore)
           val doc = pdfiumCore.newDocument(source)
           val count = doc.getPageCount()
           if (count <= 0) {
@@ -1366,6 +1367,7 @@ class JojoPdfView(
         return null
       }
       val reopenedDoc = try {
+        JojoPdfSystemFontInstaller.ensureInstalled(context, pdfiumCore)
         pdfiumCore.newDocument(reopenedSource)
       } catch (err: Throwable) {
         reopenedSource.close()
