@@ -89,11 +89,11 @@ describe("AnnotationDiscussionPanel", () => {
     expect(screen.getByRole("radio", { name: "仅自己可见" })).toBeTruthy();
   });
 
-  it("deletes my underline once, then keeps public thoughts and the real zero count", async () => {
+  it("deletes my underline once, then keeps public thoughts and hides the zero underline count", async () => {
     let finish!: () => void;
     const onDeleteMark = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
     const props = { thread: { ...thread, underlinedByMe: true, underlineCount: 1 }, currentUserId: "user-1", onClose: vi.fn(), onComment: vi.fn(), onReport: vi.fn(), onLike: vi.fn(), onDeleteMark };
-    const { rerender } = render(<AnnotationDiscussionPanel {...props} />);
+    const { container, rerender } = render(<AnnotationDiscussionPanel {...props} />);
     const button = screen.getByRole("button", { name: "删除划线" });
     fireEvent.click(button); fireEvent.click(button);
     expect(onDeleteMark).toHaveBeenCalledTimes(1);
@@ -101,7 +101,8 @@ describe("AnnotationDiscussionPanel", () => {
     await act(async () => { finish(); });
     rerender(<AnnotationDiscussionPanel {...props} thread={{ ...thread, underlinedByMe: false, underlineCount: 0 }} />);
     expect(screen.queryByRole("button", { name: "删除划线" })).toBeNull();
-    expect(screen.getByText("0 人划线")).toBeTruthy();
+    expect(screen.queryByText("0 人划线")).toBeNull();
+    expect(container.querySelector(".annotation-panel__meta")).toBeNull();
     expect(screen.getByText("第一条评论")).toBeTruthy();
   });
   it("sorts public thoughts and replies by likes with stable chronological ties", () => {

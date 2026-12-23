@@ -1,5 +1,11 @@
 import type { OfflineBookRecord, OfflineBookRepository } from "@jojo/content";
 
+function resourceStorageKey(generation: string, object: string): string {
+  // Avoid NUL separators: expo-modules-core bridges JS strings to Android
+  // via JNI NewStringUTF, which truncates at the first '\0' byte.
+  return JSON.stringify([generation, object]);
+}
+
 async function storage() {
   const { File, Directory, Paths } = await import("expo-file-system");
   const Crypto = await import("expo-crypto");
@@ -10,7 +16,7 @@ async function storage() {
 
 export const mobileOfflineBookRepository: OfflineBookRepository = {
   async list() {
-    const { root, File } = await storage();
+    const { root, File, hash } = await storage();
     const records: OfflineBookRecord[] = [];
     for (const entry of root.list()) {
       if (!("list" in entry)) continue;
@@ -21,7 +27,14 @@ export const mobileOfflineBookRepository: OfflineBookRepository = {
         try {
           const book = JSON.parse(await file.text()) as OfflineBookRecord;
           if (book.id && book.generation && book.manifest && ["ready", "downloading", "failed"].includes(book.status)) {
-            records.push(file === pending ? { ...book, status: "failed", error: "上次保存未完成，请重试" } : book);
+            if (file === pending) {
+              records.push({ ...book, status: "failed", error: "上次保存未完成，请重试" });
+            } else if (book.status === "ready" && book.manifestObject) {
+              const manifestFile = new File(entry, await hash(resourceStorageKey(book.generation, book.manifestObject)));
+              records.push(manifestFile.exists ? book : { ...book, status: "failed", error: "离线缓存已失效，请重新下载" });
+            } else {
+              records.push(book);
+            }
             break;
           }
         } catch { /* An interrupted metadata write must never be advertised as a complete download. */ }
@@ -43,14 +56,14 @@ export const mobileOfflineBookRepository: OfflineBookRepository = {
   async getResource(book, object) {
     const { root, Directory, File, hash } = await storage();
     const directory = new Directory(root, await hash(book.id));
-    const file = new File(directory, await hash(`${book.generation}\0${object}`));
+    const file = new File(directory, await hash(resourceStorageKey(book.generation, object)));
     return file.exists ? file.bytes() : undefined;
   },
   async putResource(book, object, bytes) {
     const { root, Directory, File, hash } = await storage();
     const directory = new Directory(root, await hash(book.id));
     directory.create({ idempotent: true, intermediates: true });
-    new File(directory, await hash(`${book.generation}\0${object}`)).write(bytes);
+    new File(directory, await hash(resourceStorageKey(book.generation, object))).write(bytes);
   },
   async remove(id) {
     const { root, Directory, hash } = await storage();

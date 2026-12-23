@@ -10,9 +10,9 @@ import {
   type JojoDatasetTags,
   type JojoPeriodicalDisplayConfig,
 } from "@jojo/content";
-import { loadMobileDatasetCover, loadRawMobileCatalog } from "./contentClient";
+import { invalidateMobileDatasetCover, loadMobileDatasetCover, loadRawMobileCatalog } from "./contentClient";
 
-export { loadMobileDatasetCover };
+export { invalidateMobileDatasetCover, loadMobileDatasetCover };
 
 export const PERIODICAL_BOOKSHELF_ITEM_ID = "periodical";
 

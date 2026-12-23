@@ -224,12 +224,24 @@ export function LibraryScreen() {
         keyExtractor={(item) => item.kind === "periodical"
           ? `periodical:${item.publication.id}`
           : `book:${item.book.datasetId}`}
-        renderItem={({ item }) => (
+        renderItem={({ item }) => {
+          const cardThemes = item.tags.themes;
+          const cardLabels = item.tags.labels;
+          const showTypeTag = type === "all"
+            && (item.kind === "periodical" || (cardThemes.length === 0 && cardLabels.length === 0));
+          const typeTag = showTypeTag
+            ? (item.tags.types[0] || (item.kind === "periodical"
+              ? (item.publication.type === "newspaper" ? "报纸" : "期刊")
+              : "图书"))
+            : "";
+          const cardTags = { typeTag, themes: cardThemes, labels: cardLabels };
+          return (
           <View style={[styles.cell, { width: cellWidth }]}>
             {item.kind === "periodical" ? (
               <>
                 <PeriodicalCoverCard
                   publication={item.publication}
+                  tags={cardTags}
                   onOpen={() => openPeriodical(item.publication, item.publication.id === "rmrb" ? getLatestRmrbAvailableDate() : item.publication.defaultIssueId)}
                 />
                 <BookshelfButton
@@ -249,6 +261,7 @@ export function LibraryScreen() {
               <><BookCoverCard
                 book={item.book}
                 title={item.book.title}
+                tags={cardTags}
                 busy={openingBook?.datasetId === item.book.datasetId}
                 subtitle={item.book.itemCount && item.book.itemCount > 1
                   ? `${item.book.itemCount} 册 · 选择分册`
@@ -272,7 +285,8 @@ export function LibraryScreen() {
               /></>
             )}
           </View>
-        )}
+          );
+        }}
         columnWrapperStyle={styles.row}
         contentContainerStyle={styles.list}
         ListEmptyComponent={!busy ? <Text style={[styles.empty, { color: theme.muted, fontFamily: theme.sans }]}>没有找到匹配的资料。</Text> : null}

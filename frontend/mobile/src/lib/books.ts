@@ -31,6 +31,7 @@ import {
   contentStore,
   coverCache,
   coverPromises,
+  invalidateMobileDatasetCover,
   loadedCoverUris,
   loadMobileDatasetCover,
   loadRawMobileCatalog,
@@ -231,6 +232,18 @@ export async function resolveMobileBookOpenTarget(book: MobileBook): Promise<Mob
 
 export function cachedMobileBookCover(book: MobileBook | string, itemKey?: string): string {
   return typeof book !== "string" && book.access === "authenticated" ? "" : loadedCoverUris.get(`${typeof book === "string" ? book : book.datasetId}:${itemKey ?? ""}`) ?? "";
+}
+
+export async function invalidateMobileBookCover(source: MobileBook | string, itemKey?: string): Promise<void> {
+  const datasetId = typeof source === "string" ? source : source.datasetId;
+  const cacheKey = `${datasetId}:${itemKey ?? ""}`;
+  const publicCacheKey = `jojo:book-cover:public:${cacheKey}`;
+  coverPromises.delete(cacheKey);
+  loadedCoverUris.delete(cacheKey);
+  await coverCache.delete(publicCacheKey).catch(() => undefined);
+  if (!itemKey && typeof source !== "string" && source.coverObject) {
+    await invalidateMobileDatasetCover(source.coverObject);
+  }
 }
 
 export function loadMobileBookCover(source: MobileBook | string, itemKey?: string): Promise<string | undefined> {

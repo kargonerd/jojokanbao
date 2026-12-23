@@ -148,10 +148,12 @@ export function AnnotationDiscussionPanel({ thread, currentUserId, onClose, onCo
       <section className="annotation-highlight-summary" aria-label="划线原文">
         <span className="annotation-highlight-summary__quote" aria-hidden="true">“</span>
         <blockquote aria-label="划线原文内容" tabIndex={0}>{thread.quote}</blockquote>
-        <div className="annotation-panel__meta">
-          <b><i aria-hidden="true" />{underlineCount} 人划线</b>
-          {thread.underlinedByMe && onDeleteMark ? <button type="button" className="annotation-delete-mark" disabled={removing} onClick={() => void removeMark()}><DeleteUnderlineIcon />{removing ? "删除中…" : "删除划线"}</button> : null}
-        </div>
+        {underlineCount > 0 || (thread.underlinedByMe && onDeleteMark) ? (
+          <div className="annotation-panel__meta">
+            {underlineCount > 0 ? <b><i aria-hidden="true" />{underlineCount} 人划线</b> : null}
+            {thread.underlinedByMe && onDeleteMark ? <button type="button" className="annotation-delete-mark" disabled={removing} onClick={() => void removeMark()}><DeleteUnderlineIcon />{removing ? "删除中…" : "删除划线"}</button> : null}
+          </div>
+        ) : null}
       </section>
 
       <div className="annotation-comments__heading"><span>想法</span><b>{thread.comments.length}</b><small>按点赞排序</small></div>

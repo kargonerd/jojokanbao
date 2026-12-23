@@ -135,7 +135,7 @@ function DiscussionContent({ thread, currentUserId, onClose, onComment, onReport
         </View>
         <ScrollView style={styles.history} contentContainerStyle={styles.historyContent} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
           <View style={[styles.quote, { borderLeftColor: theme.red }]}><Text accessibilityLabel="划线原文" selectable style={[styles.quoteText, { color: theme.ink, fontFamily: theme.serif }]}>{thread.quote}</Text></View>
-          <Text style={[styles.meta, { color: theme.red, fontFamily: theme.sans }]}>{underlineCount} 人划线</Text>
+          {underlineCount > 0 ? <Text style={[styles.meta, { color: theme.red, fontFamily: theme.sans }]}>{underlineCount} 人划线</Text> : null}
           {ownMark && onRemoveMark ? <Pressable accessibilityRole="button" accessibilityLabel="删除自己的划线" disabled={busy} onPress={() => void removeMark()} style={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-start" }}><Text style={{ color: theme.red, fontFamily: theme.sans }}>删除划线</Text></Pressable> : null}
           {removeError ? <Text accessibilityRole="alert" style={{ color: theme.red }}>划线未能删除，请重试</Text> : null}
           <View style={[styles.commentsHeading, { borderBottomColor: theme.rule }]}><Text style={[styles.commentsTitle, { color: theme.ink, fontFamily: theme.serif }]}>想法</Text><Text style={{ color: theme.muted, fontFamily: theme.sans }}>{comments.length}</Text></View>

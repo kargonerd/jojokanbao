@@ -1,9 +1,10 @@
 import type { ArchivePublicationName, ArchivePublicationSummary, JojoDatasetTags } from "@jojo/content";
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Image, Pressable, StyleSheet, Text, View, type ImageSourcePropType } from "react-native";
 import { IS_EINK_RELEASE } from "../config/appVariant";
-import { loadMobileDatasetCover } from "../lib/periodicals";
+import { invalidateMobileDatasetCover, loadMobileDatasetCover } from "../lib/periodicals";
 import { mobileTheme } from "../theme/tokens";
+import { LibraryTagList, type LibraryCardTags } from "./LibraryTagList";
 
 export const publicationImages: Record<ArchivePublicationName, ImageSourcePropType> = {
   rmrb: require("../../../packages/content/assets/periodicals/people-daily-brand.jpg"),
@@ -25,28 +26,63 @@ export type PeriodicalCardSummary = Omit<ArchivePublicationSummary, "id"> & {
 
 export const PeriodicalCoverCard = memo(function PeriodicalCoverCard({
   publication,
+  tags,
   onOpen,
 }: {
   publication: PeriodicalCardSummary;
+  tags?: LibraryCardTags;
   onOpen: () => void;
 }) {
   const theme = mobileTheme;
+  const coverObject = publication.coverObject ?? "";
   const [coverUri, setCoverUri] = useState("");
+  const [retryToken, setRetryToken] = useState(0);
+  const mountedRef = useRef(true);
+  const coverObjectRef = useRef(coverObject);
+  const failedUrisRef = useRef<Set<string>>(new Set());
+  const retriedRef = useRef(false);
   const staticImage = publication.id in publicationImages
     ? publicationImages[publication.id as ArchivePublicationName]
     : undefined;
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  useEffect(() => {
     let active = true;
+    if (coverObjectRef.current !== coverObject) {
+      coverObjectRef.current = coverObject;
+      failedUrisRef.current.clear();
+      retriedRef.current = false;
+    }
     setCoverUri("");
-    if (!publication.coverObject) {
+    if (!coverObject) {
       return () => { active = false; };
     }
-    void loadMobileDatasetCover(publication.coverObject, publication.coverSha256)
-      .then((uri) => { if (active && uri) setCoverUri(uri); })
+    void loadMobileDatasetCover(coverObject, publication.coverSha256)
+      .then((uri) => {
+        if (active && uri && !failedUrisRef.current.has(uri)) setCoverUri(uri);
+      })
       .catch(() => undefined);
     return () => { active = false; };
-  }, [publication.coverObject, publication.coverSha256]);
+  }, [coverObject, publication.coverSha256, retryToken]);
+
+  function handleCoverError(badUri: string) {
+    if (!badUri || !coverObject) return;
+    const activeObject = coverObject;
+    failedUrisRef.current.add(badUri);
+    setCoverUri("");
+    if (!retriedRef.current) {
+      retriedRef.current = true;
+      void invalidateMobileDatasetCover(activeObject).then(() => {
+        if (mountedRef.current && coverObjectRef.current === activeObject) {
+          setRetryToken((value) => value + 1);
+        }
+      });
+    }
+  }
 
   const imageSource = coverUri ? { uri: coverUri } : staticImage;
   const yearsText = publication.yearsLabel || publication.years;
@@ -60,6 +96,7 @@ export const PeriodicalCoverCard = memo(function PeriodicalCoverCard({
               source={imageSource}
               resizeMode="cover"
               style={styles.image}
+              onError={coverUri ? () => handleCoverError(coverUri) : undefined}
               accessibilityIgnoresInvertColors
             />
           ) : (
@@ -74,6 +111,7 @@ export const PeriodicalCoverCard = memo(function PeriodicalCoverCard({
         <Text numberOfLines={1} style={[styles.subtitle, { color: theme.muted, fontFamily: theme.sans }]}>
           {[publication.kind, yearsText].filter(Boolean).join(" · ")}
         </Text>
+        {tags ? <LibraryTagList {...tags} /> : null}
       </Pressable>
     </View>
   );

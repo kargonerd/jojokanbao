@@ -274,6 +274,61 @@ describe.each([false, true])("library direct periodical entry (eInk=%s)", (eInk)
     expect(view!.root.findAllByType(BookCoverCard).map((card) => card.props.title)).toEqual(["毛泽东选集", "资本论"]);
   });
 
+  it("passes card tags matching Web rules and renders tags on BookDetailsScreen", async () => {
+    const taggedBook: MobileBook = {
+      datasetId: "mao-xuan",
+      title: "毛泽东选集",
+      itemCount: 4,
+      type: "book-series",
+      indexObject: "mao.jox",
+      tags: { types: ["图书"], themes: ["马列毛经典"], labels: ["重点文献"] },
+    };
+    const untaggedBook: MobileBook = {
+      datasetId: "plain",
+      title: "无标签书",
+      itemCount: 1,
+      type: "book",
+      indexObject: "plain.jox",
+    };
+    mocks.loadBooks.mockResolvedValue([taggedBook, untaggedBook]);
+
+    await act(async () => { view = create(<LibraryScreen />); });
+    const allBookCards = view!.root.findAllByType(BookCoverCard);
+    expect(allBookCards.find((card) => card.props.title === "毛泽东选集")?.props.tags).toEqual({
+      typeTag: "",
+      themes: ["马列毛经典"],
+      labels: ["重点文献"],
+    });
+    expect(allBookCards.find((card) => card.props.title === "无标签书")?.props.tags).toEqual({
+      typeTag: "图书",
+      themes: [],
+      labels: [],
+    });
+    const rmrbCard = view!.root.findAllByType("article").find((card) => card.props.publication.id === "rmrb");
+    expect(rmrbCard?.props.tags).toEqual({ typeTag: "报纸", themes: [], labels: [] });
+
+    const tabs = view!.root.findAllByProps({ accessibilityRole: "tab" });
+    await act(async () => { tabs[2]!.props.onPress(); });
+    const bookTabCards = view!.root.findAllByType(BookCoverCard);
+    expect(bookTabCards.find((card) => card.props.title === "毛泽东选集")?.props.tags).toEqual({
+      typeTag: "",
+      themes: ["马列毛经典"],
+      labels: ["重点文献"],
+    });
+    expect(bookTabCards.find((card) => card.props.title === "无标签书")?.props.tags).toEqual({
+      typeTag: "",
+      themes: [],
+      labels: [],
+    });
+
+    const props = { route: { params: { book: taggedBook } }, navigation: { navigate: mocks.navigate, goBack: vi.fn() } } as unknown as ComponentProps<typeof BookDetailsScreen>;
+    await act(async () => { view!.update(<BookDetailsScreen {...props} />); });
+    const textValues = view!.root.findAllByType("span").map((node) => node.props.children);
+    expect(textValues).toContain("图书");
+    expect(textValues).toContain("马列毛经典");
+    expect(textValues).toContain("重点文献");
+  });
+
   it("allows adding periodicals to bookshelf from LibraryScreen and opening/removing them on BookshelfScreen", async () => {
     await act(async () => { view = create(<LibraryScreen />); });
     const tabs = view!.root.findAllByProps({ accessibilityRole: "tab" });

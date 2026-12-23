@@ -2,10 +2,17 @@ import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { OfflineBookRecord } from "@jojo/content";
 
-const disk = vi.hoisted(() => ({ files: new Map<string, Uint8Array>(), directories: new Set<string>() }));
+const disk = vi.hoisted(() => ({
+  files: new Map<string, Uint8Array>(),
+  directories: new Set<string>(),
+  truncateAtNul: false,
+}));
 vi.mock("expo-crypto", () => ({
   CryptoDigestAlgorithm: { SHA256: "SHA256" },
-  digestStringAsync: async (_algorithm: string, text: string) => createHash("sha256").update(text).digest("hex"),
+  digestStringAsync: async (_algorithm: string, text: string) => {
+    const bridged = disk.truncateAtNul ? text.split("\0", 1)[0]! : text;
+    return createHash("sha256").update(bridged).digest("hex");
+  },
 }));
 vi.mock("expo-file-system", () => {
   const path = (parent: string | { uri: string }, name: string) => `${typeof parent === "string" ? parent : parent.uri}/${name}`;
@@ -41,7 +48,7 @@ vi.mock("expo-file-system", () => {
 import { mobileOfflineBookRepository as repository } from "./repository";
 const book = { id: '["public","books","one"]', generation: "download-1", status: "ready", manifest: { title: "一本书" } } as OfflineBookRecord;
 
-beforeEach(() => { disk.files.clear(); disk.directories.clear(); });
+beforeEach(() => { disk.files.clear(); disk.directories.clear(); disk.truncateAtNul = false; });
 
 describe("native managed offline storage", () => {
   it("persists metadata and original bytes in documents, independently of the evictable cache", async () => {
@@ -71,5 +78,35 @@ describe("native managed offline storage", () => {
     disk.files.set(metadata, new TextEncoder().encode('{"status":"ready"'));
     disk.files.set(metadata.replace("book.json", "book.pending.json"), new TextEncoder().encode(JSON.stringify(book)));
     expect(await repository.list()).toEqual([{ ...book, status: "failed", error: "上次保存未完成，请重试" }]);
+  });
+
+  it("keeps distinct resources isolated even when expo-crypto truncates strings at NUL bytes", async () => {
+    disk.truncateAtNul = true;
+    const objects = [
+      "catalog.jox",
+      "books/one/manifest.jox",
+      "books/one/chapter-1.jox",
+      "books/one/cover.jox",
+      "books/one/search.jox",
+    ];
+    await repository.put(book);
+    for (const [index, object] of objects.entries()) {
+      await repository.putResource(book, object, new Uint8Array([index + 1, index + 10]));
+    }
+    for (const [index, object] of objects.entries()) {
+      expect(await repository.getResource(book, object)).toEqual(new Uint8Array([index + 1, index + 10]));
+    }
+  });
+
+  it("marks legacy ready books invalid when manifest exists only under the truncated generation key", async () => {
+    disk.truncateAtNul = true;
+    const legacyBook = { ...book, manifestObject: "books/one/manifest.jox" } as OfflineBookRecord;
+    await repository.put(legacyBook);
+    const metadata = [...disk.files.keys()].find((key) => key.endsWith("/book.json"))!;
+    const legacyHash = createHash("sha256").update(legacyBook.generation).digest("hex");
+    disk.files.set(metadata.replace("book.json", legacyHash), new Uint8Array([1, 2, 3]));
+    expect(await repository.list()).toEqual([
+      { ...legacyBook, status: "failed", error: "离线缓存已失效，请重新下载" },
+    ]);
   });
 });
