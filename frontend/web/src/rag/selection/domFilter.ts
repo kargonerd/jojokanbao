@@ -19,6 +19,9 @@ export const IGNORED_SELECTION_SELECTOR = [
   ".book-selection-tools",
   ".book-continuous-status",
   ".book-continuous-error",
+  ".endOfContent",
+  "[role='img']",
+  "[data-pdf-page-loading]",
 ].join(",");
 
 /** Block-level boundary elements that terminate inline word segmentation runs. */
@@ -126,7 +129,10 @@ export function extractSelectionText(doc: Document, content: HTMLElement, range:
   let output = "";
   let previousBlock: Element | null = null;
   for (const slice of slices) {
-    const chunk = slice.node.data.slice(slice.start, slice.end);
+    const rawChunk = slice.node.data.slice(slice.start, slice.end);
+    const chunk = slice.node.parentElement?.closest(".textLayer")
+      ? rawChunk.replaceAll("\0", "").normalize("NFKC")
+      : rawChunk;
     const block = slice.node.parentElement?.closest(BLOCK_BOUNDARY_SELECTOR) ?? null;
     if (output && block && previousBlock && block !== previousBlock) {
       output += "\n";

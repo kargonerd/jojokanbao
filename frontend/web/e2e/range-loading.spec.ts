@@ -360,8 +360,10 @@ test("right-clicking a PDF page exposes the canvas and preserves selected-text a
   await page.mouse.down();
   await page.mouse.move(samePositionBounds.x + samePositionBounds.width - 1, samePositionBounds.y + samePositionBounds.height / 2, { steps: 8 });
   await page.mouse.up();
-  await expect.poll(() => page.evaluate(() => document.getSelection()?.toString())).not.toBe("");
-  await page.evaluate(() => document.getSelection()?.removeAllRanges());
+  await expect(page.locator("[data-pdf-zoom-content]")).toHaveAttribute("data-self-selection-active", "true");
+  await expect(page.getByRole("toolbar", { name: "选中文字工具" })).toBeVisible();
+  await page.mouse.click(samePositionBounds.x + 2, samePositionBounds.y + samePositionBounds.height / 2);
+  await expect(page.locator("[data-pdf-zoom-content]")).not.toHaveAttribute("data-self-selection-active", "true");
   await text.click({ button: "right" });
   await page.keyboard.press("Escape");
   const overlay = page.locator("#page-1 [data-pdf-text-layer-scale]");
@@ -374,16 +376,27 @@ test("right-clicking a PDF page exposes the canvas and preserves selected-text a
   await page.mouse.down();
   await page.mouse.move(bounds.x + bounds.width - 1, bounds.y + bounds.height / 2, { steps: 8 });
   await page.mouse.up();
-  await expect.poll(() => page.evaluate(() => document.getSelection()?.toString())).toContain("Page 1 selectable text");
+  await expect(page.locator("[data-pdf-zoom-content]")).toHaveAttribute("data-self-selection-active", "true");
+  const selfCopied = await page.evaluate(() => {
+    let copied = "";
+    const event = new Event("copy", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", {
+      value: { setData: (_type: string, value: string) => { copied = value; } },
+    });
+    document.dispatchEvent(event);
+    return copied;
+  });
+  expect(selfCopied).toContain("Page 1 selectable text");
 
   await text.click({ button: "right" });
   await expect(page.locator("body")).toHaveAttribute("data-context-target", "SPAN");
   await expect(page.locator("body")).toHaveAttribute("data-context-prevented", "false");
   await page.keyboard.press("Escape");
-  await expect.poll(() => page.evaluate(() => document.getSelection()?.toString())).toContain("Page 1 selectable text");
+  await expect(page.locator("[data-pdf-zoom-content]")).toHaveAttribute("data-self-selection-active", "true");
 
   // Clearing selection brings back the image menu, including at enlarged zoom.
-  await page.evaluate(() => document.getSelection()?.removeAllRanges());
+  await page.mouse.click(bounds.x + 2, bounds.y + bounds.height / 2);
+  await expect(page.locator("[data-pdf-zoom-content]")).not.toHaveAttribute("data-self-selection-active", "true");
   await page.getByRole("button", { name: "开启区域缩放" }).click();
   await expect(page.locator("[data-pdf-viewer]")).toHaveAttribute("data-zoom", "1.5");
   await text.click({ button: "right" });
@@ -468,7 +481,7 @@ test("reader controls close consistently and keep the app navigation", async ({ 
   await expect(page.getByRole("button", { name: "杂志" })).toHaveCount(0);
 });
 
-test("mobile PDF slots omit text layers, keep their page ratio, and evict distant canvases", async ({ page }) => {
+test("mobile PDF slots mount only the active page text layer, keep their page ratio, and evict distant canvases", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => {
     Object.defineProperty(Navigator.prototype, "maxTouchPoints", { configurable: true, get: () => 5 });
@@ -501,9 +514,14 @@ test("mobile PDF slots omit text layers, keep their page ratio, and evict distan
   const firstCanvas = page.locator("#page-1 canvas");
   await expect(firstCanvas).toBeVisible({ timeout: 20_000 });
   await expect(page.locator("#page-2 canvas")).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator("[data-pdf-text-layer]")).toHaveCount(0);
+  await expect(page.locator("#page-1 [data-pdf-text-layer]")).toHaveCount(1);
+  await expect(page.locator("#page-2 [data-pdf-text-layer]")).toHaveCount(0);
+  await expect(page.locator("[data-pdf-text-layer]")).toHaveCount(1);
   await expect(page.locator("[data-reader-page-status]")).toHaveText(`1 / ${PAGE_COUNT}`);
-  await expect(page.getByRole("button", { name: "1976年10月09日" })).toHaveCSS("white-space", "nowrap");
+  const dateTrigger = page.getByRole("button", { name: "1976年10月09日" });
+  await expect(dateTrigger).toHaveCSS("white-space", "nowrap");
+  const dateBox = await dateTrigger.boundingBox();
+  expect(dateBox?.width ?? 0).toBeGreaterThanOrEqual(116);
   await expect(page.getByRole("button", { name: "复制阅读链接" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   expect(await page.locator("[data-pdf-page] canvas").count()).toBeLessThanOrEqual(3);
@@ -527,6 +545,8 @@ test("mobile PDF slots omit text layers, keep their page ratio, and evict distan
   await expect(page.locator("#page-6 canvas")).toBeVisible({ timeout: 20_000 });
   await expect(page.locator("[data-reader-page-status]")).toHaveText(`6 / ${PAGE_COUNT}`);
   await expect(page).toHaveURL(/#page-6$/);
+  await expect(page.locator("#page-6 [data-pdf-text-layer]")).toHaveCount(1);
+  await expect(page.locator("[data-pdf-text-layer]")).toHaveCount(1);
   await expect(page.locator("#page-1")).toHaveAttribute("data-page-state", "placeholder");
   await expect(page.locator("#page-1 canvas")).toHaveCount(0);
   expect(await page.locator("[data-pdf-page] canvas").count()).toBeLessThanOrEqual(3);
@@ -563,10 +583,12 @@ test("mobile PDF slots omit text layers, keep their page ratio, and evict distan
   await page.getByRole("button", { name: "开启区域缩放" }).click();
   await expect(page.locator("[data-pdf-viewer]")).toHaveAttribute("data-zoom", "3");
   await expect(page.locator("[data-pdf-viewer]")).toHaveAttribute("data-touch-input", "true");
-  expect(await page.locator("[data-pdf-zoom-content]").evaluate((element) => (
-    getComputedStyle(element).userSelect
-  ))).not.toBe("none");
-  await expect(page.locator("[data-pdf-text-layer]")).toHaveCount(0);
+  expect(await page.locator("[data-pdf-zoom-content]").evaluate((element) => {
+    const style = getComputedStyle(element);
+    return style.userSelect || style.webkitUserSelect;
+  })).toBe("none");
+  await expect(page.locator("[data-pdf-zoom-content] [data-self-selection-v]")).toHaveCount(1);
+  await expect(page.locator("[data-pdf-text-layer]")).toHaveCount(1);
   await expect(page.locator("[data-pdf-viewer]")).toHaveAttribute("data-render-zoom", "3");
   const upgradedCanvas = page.locator("[data-pdf-page][data-page-state='loaded'] canvas[data-pdf-render-zoom='3']").first();
   await expect(upgradedCanvas).toBeVisible();
@@ -683,9 +705,13 @@ test("PDF region zooms in place, pans, and exits without a floating lens", async
   const selectableText = interactionLayer.getByText("Page 1 selectable text", { exact: true });
   const selectableTextBox = await selectableText.boundingBox();
   expect(selectableTextBox).not.toBeNull();
-  expect(await page.locator("[data-pdf-zoom-content]").evaluate((element) => (
-    getComputedStyle(element).userSelect
-  ))).not.toBe("none");
+  expect(await page.locator("[data-pdf-zoom-content]").evaluate((element) => {
+    const style = getComputedStyle(element);
+    return style.userSelect || style.webkitUserSelect;
+  })).toBe("none");
+  const dragStartX = Math.max(32, selectableTextBox!.x + 2);
+  const dragEndX = Math.min(1248, selectableTextBox!.x + selectableTextBox!.width - 2);
+  const textMidY = selectableTextBox!.y + selectableTextBox!.height / 2;
   if (browserName === "firefox") {
     expect(await selectableText.evaluate((element) => {
       const pointerDown = new PointerEvent("pointerdown", {
@@ -698,32 +724,25 @@ test("PDF region zooms in place, pans, and exits without a floating lens", async
       return pointerDown.defaultPrevented;
     })).toBe(false);
   } else {
-    await page.mouse.move(selectableTextBox!.x + 2, selectableTextBox!.y + selectableTextBox!.height / 2);
+    await page.mouse.move(dragStartX, textMidY);
     await page.mouse.down();
-    await page.mouse.move(
-      selectableTextBox!.x + selectableTextBox!.width - 2,
-      selectableTextBox!.y + selectableTextBox!.height / 2,
-      { steps: 5 },
-    );
+    await page.mouse.move(dragEndX, textMidY, { steps: 5 });
     await page.mouse.up();
-    await expect.poll(() => page.evaluate(() => window.getSelection()?.toString() ?? "")).not.toBe("");
+    await expect(page.locator("[data-pdf-zoom-content]")).toHaveAttribute("data-self-selection-active", "true");
+    await page.mouse.click(dragStartX, textMidY);
+    await expect(page.locator("[data-pdf-zoom-content]")).not.toHaveAttribute("data-self-selection-active", "true");
   }
   await expect(viewer).toHaveAttribute("data-zoom", "1.5");
-  await page.evaluate(() => {
-    window.getSelection()?.removeAllRanges();
-    document.dispatchEvent(new Event("selectionchange"));
-  });
 
 
   // Double click on selectable text selects the word; the delayed zoom must
   // be cancelled so the view stays put. Single text clicks zoom after the
   // delay (covered by unit tests); blank-area clicks zoom immediately.
-  await selectableText.dblclick();
+  await page.mouse.dblclick(dragStartX, textMidY);
   await expect(viewer).toHaveAttribute("data-zoom", "1.5");
-  await page.evaluate(() => {
-    window.getSelection()?.removeAllRanges();
-    document.dispatchEvent(new Event("selectionchange"));
-  });
+  await expect(page.locator("[data-pdf-zoom-content]")).toHaveAttribute("data-self-selection-active", "true");
+  await page.mouse.click(dragStartX, textMidY);
+  await expect(page.locator("[data-pdf-zoom-content]")).not.toHaveAttribute("data-self-selection-active", "true");
 
   const zoomClickPoint = await findBlankPagePoint(page, "zoom click");
   await page.mouse.click(zoomClickPoint.x, zoomClickPoint.y);

@@ -708,4 +708,77 @@ describe("selfSelection", () => {
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
     }
   });
+
+  it("renders translucent alpha highlight bands without mix-blend-mode so WebKit never occludes glyphs", () => {
+    patchRangeRects([domRect(10, 20, 50, 24)]);
+    controller = createSelfSelection(content, scroller, {});
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, 5);
+    controller.setRange(range);
+
+    const hlLayer = content.querySelector("[data-self-selection-v]") as HTMLElement;
+    const lightBand = hlLayer.firstElementChild as HTMLElement;
+    expect(hlLayer.style.mixBlendMode).toBe("");
+    expect(lightBand.style.background).toBe("rgba(139, 26, 26, 0.2)");
+
+    scroller.classList.add("book-reader-dark");
+    controller.setRange(range);
+    const darkBand = hlLayer.firstElementChild as HTMLElement;
+    expect(hlLayer.style.mixBlendMode).toBe("");
+    expect(darkBand.style.background).toBe("rgba(212, 102, 102, 0.3)");
+  });
+
+  it("keeps narrow newspaper PDF .textLayer columns separated and preserves desktop contextmenu when configured", () => {
+    const pdfLayer = document.createElement("div");
+    pdfLayer.className = "textLayer";
+    const col1A = document.createElement("span");
+    col1A.textContent = "第一栏前半";
+    const col1B = document.createElement("span");
+    col1B.textContent = "第一栏后半";
+    const col2 = document.createElement("span");
+    col2.textContent = "第二栏同高";
+    pdfLayer.append(col1A, col1B, col2);
+    content.innerHTML = "";
+    content.append(pdfLayer);
+
+    const rectsByNode = new Map<Text, DOMRect[]>([
+      [col1A.firstChild as Text, [domRect(10, 40, 30, 6)]],
+      [col1B.firstChild as Text, [domRect(42, 40, 30, 6)]], // 2px gap <= 0.85 * 6 => merges
+      [col2.firstChild as Text, [domRect(82, 40, 30, 6)]],  // 10px narrow column gutter > 0.85 * 6 => stays separate!
+    ]);
+    Object.defineProperty(Range.prototype, "getClientRects", {
+      configurable: true,
+      value(this: Range) {
+        return rectsByNode.get(this.startContainer as Text) ?? [];
+      },
+    });
+
+    controller = createSelfSelection(content, scroller, {}, { overlayZIndex: 4, allowDesktopContextMenu: true });
+    const range = document.createRange();
+    range.setStart(col1A.firstChild!, 0);
+    range.setEnd(col2.firstChild!, col2.textContent!.length);
+    expect(controller.setRange(range)).toBe(true);
+    expect(content.dataset.selfSelectionActive).toBe("true");
+
+    const hlLayer = content.querySelector("[data-self-selection-v]") as HTMLElement;
+    expect(hlLayer.style.zIndex).toBe("4");
+    const bands = Array.from(hlLayer.children) as HTMLElement[];
+    expect(bands).toHaveLength(2);
+    expect(bands[0]!.style.width).toBe("62px");
+    expect(bands[1]!.style.left).toBe("82px");
+
+    // Desktop right-click contextmenu stays unprevented for canvas Save Image / Copy Image.
+    vi.advanceTimersByTime(1_000);
+    const desktopCtx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    col1A.dispatchEvent(desktopCtx);
+    expect(desktopCtx.defaultPrevented).toBe(false);
+
+    // Touch-emulated contextmenu right after touchstart IS prevented.
+    content.dispatchEvent(makeTouch("touchstart", 12, 42));
+    const touchCtx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    col1A.dispatchEvent(touchCtx);
+    expect(touchCtx.defaultPrevented).toBe(true);
+    content.dispatchEvent(makeTouch("touchend", 12, 42));
+  });
 });

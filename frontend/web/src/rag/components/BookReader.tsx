@@ -12,6 +12,7 @@ import {
 } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { analytics } from "@jojo/analytics";
+import { bookReaderThemeColor, setDocumentThemeColor } from "../../pwa/themeColor";
 import { copyPlainText, createSelfSelection, prefetchZhWordDictionary, wordRangeAtPoint, type SelectionBand, type SelfSelectionController } from "../../rag/selfSelection";
 import { isEditableElement } from "../selection/domFilter";
 import { subscribeDesktopCopyRequested, writeDesktopClipboardText } from "../../hostBridge";
@@ -1653,6 +1654,7 @@ export function BookReader({
   }
 
   const isDark = paperColor === "dark";
+  useEffect(() => setDocumentThemeColor(bookReaderThemeColor(paperColor, mobileChromeHidden)), [paperColor, mobileChromeHidden]);
   const shellClass = isDark ? "bg-[#151716] text-[#deded8]" : paperColor === "white" ? "bg-[#edf0f0] text-ink" : "bg-[#e8e9e4] text-ink";
   const pageClass = isDark ? "bg-[#202321]" : paperColor === "white" ? "bg-white" : "bg-[#fbfaf6]";
   const panelClass = isDark ? "bg-[#242725] text-[#deded8] border-[#393d3a]" : "bg-[#fbfaf6] text-ink border-[#d8d8d1]";

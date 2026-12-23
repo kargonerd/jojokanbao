@@ -3,6 +3,8 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { AccountMenu } from "../account/AccountMenu";
 import { useAccountSessionStore } from "../account/session";
 import { isBetaChannel } from "../betaChannel";
+import { ReadingModeSwitcher } from "../reading/ReadingModeSwitcher";
+import { useIsMobileHeaderViewport, useMobileHeaderModeStore } from "../reading/mobileHeaderModeStore";
 import { syncBrowserBottomInset } from "./browserBottomInset";
 
 export type AppNavigationItem = {
@@ -85,6 +87,16 @@ export function AppHeader({
   const mobileTitleBadge = navigationItems.find((item) => isActive(pathname, item.href))?.badge;
   const showMobileNavigation = !hidesMobileNavigation(pathname);
   const showMobileBack = !isPrimaryMobilePage(pathname);
+  const isMobileHeader = useIsMobileHeaderViewport();
+  const registerHeader = useMobileHeaderModeStore((state) => state.registerHeader);
+  const headerModes = useMobileHeaderModeStore((state) => state.modes);
+  const headerActiveMode = useMobileHeaderModeStore((state) => state.activeMode);
+  const headerOnChange = useMobileHeaderModeStore((state) => state.onChange);
+  const showMobileModeSwitcher = Boolean(
+    isMobileHeader && headerModes.length > 1 && headerActiveMode && headerOnChange,
+  );
+
+  useEffect(() => registerHeader(), [registerHeader]);
 
   useEffect(() => {
     if (!showMobileNavigation) return;
@@ -116,10 +128,19 @@ export function AppHeader({
         <span aria-hidden="true">←</span>返回
       </button> : null}
       <span className="app-mobile-title">
-        <span className="app-mobile-title-text">
-          {mobileTitle}
-          {mobileTitleBadge ? <sup className="app-mobile-title-badge">{mobileTitleBadge}</sup> : null}
-        </span>
+        {showMobileModeSwitcher && headerActiveMode && headerOnChange ? (
+          <ReadingModeSwitcher
+            modes={headerModes}
+            activeMode={headerActiveMode}
+            onChange={headerOnChange}
+            size="sm"
+          />
+        ) : (
+          <span className="app-mobile-title-text">
+            {mobileTitle}
+            {mobileTitleBadge ? <sup className="app-mobile-title-badge">{mobileTitleBadge}</sup> : null}
+          </span>
+        )}
       </span>
       <nav aria-label={navigationLabel}>
         {navigationItems.map((item) => {

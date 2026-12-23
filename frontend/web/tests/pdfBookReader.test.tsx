@@ -265,16 +265,16 @@ describe("PDF-mode books in rag ReaderPage", () => {
     expect(await screen.findByTestId("mock-ebook-book-reader")).toBeTruthy();
     expect(await screen.findByText("电子书章节正文内容。")).toBeTruthy();
     expect(screen.getByRole("button", { name: "电子书" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByRole("button", { name: "版面 PDF" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "文本阅读" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "原版" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "文本" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "版面 PDF" }));
+    fireEvent.click(screen.getByRole("button", { name: "原版" }));
     expect(await screen.findByTestId("mock-book-pdf-viewer")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "版面 PDF" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "原版" }).getAttribute("aria-pressed")).toBe("true");
 
-    fireEvent.click(screen.getByRole("button", { name: "文本阅读" }));
+    fireEvent.click(screen.getByRole("button", { name: "文本" }));
     expect(await screen.findByText("这是同一本书的纯文本篇目内容。")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "文本阅读" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "文本" }).getAttribute("aria-pressed")).toBe("true");
 
     fireEvent.click(screen.getByRole("button", { name: "电子书" }));
     expect(await screen.findByTestId("mock-ebook-book-reader")).toBeTruthy();

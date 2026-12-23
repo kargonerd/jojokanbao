@@ -3,6 +3,7 @@ import { renderedChapter, shouldRenderChapterTitle } from "@jojo/content/book-re
 import { EmptyState } from "@jojo/ui";
 import type { JojoArticleDescriptor, JojoCanonicalPage, JojoItemManifest } from "@jojo/content";
 import { ReadingLoadingState } from "../../reading/ReadingLoadingState";
+import { ReaderSelfSelection } from "../../reading/ReaderSelfSelection";
 import type { LoadedArchiveTextArticle } from "../useArchiveTextIssue";
 import "./PeriodicalTextReader.css";
 
@@ -81,9 +82,17 @@ export function PeriodicalTextReader({
   onTocOpenChange,
   isMobileViewport: controlledIsMobile,
 }: PeriodicalTextReaderProps) {
+  const visibleArticles = useMemo(
+    () => (
+      manifest?.datasetId === "rmrb"
+        ? articles.filter((article) => article.status === "available" && Boolean(article.object))
+        : articles
+    ),
+    [articles, manifest?.datasetId],
+  );
   const sortedArticles = useMemo(
-    () => [...articles].sort((left, right) => left.order - right.order),
-    [articles],
+    () => [...visibleArticles].sort((left, right) => left.order - right.order),
+    [visibleArticles],
   );
   const pagesByNumber = useMemo(() => {
     const map = new Map<number, JojoCanonicalPage>();
@@ -133,6 +142,7 @@ export function PeriodicalTextReader({
     : "";
   const activeArticleId = validSelectedId || validInternalId || firstSelectableId;
   const rootRef = useRef<HTMLDivElement>(null);
+  const articleContentRef = useRef<HTMLDivElement>(null);
   const mobileSheetListRef = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
@@ -308,7 +318,7 @@ export function PeriodicalTextReader({
             <div className="min-w-0">
               <p className="m-0 text-xs font-bold tracking-wider text-red">本期篇目</p>
               <p className="mt-1 mb-0 truncate text-xs text-muted">
-                {publicationLabel} · {issueLabel}（{availableCount}/{sortedArticles.length} 篇）
+                {publicationLabel} · {issueLabel}（{availableCount === sortedArticles.length ? `${sortedArticles.length} 篇` : `${availableCount}/${sortedArticles.length} 篇`}）
               </p>
             </div>
             <button
@@ -347,7 +357,7 @@ export function PeriodicalTextReader({
               <div className="min-w-0">
                 <p className="m-0 text-xs font-bold tracking-wider text-red">本期篇目</p>
                 <p className="mt-0.5 mb-0 truncate text-xs text-muted">
-                  {publicationLabel} · {issueLabel}（共 {availableCount}/{sortedArticles.length} 篇可读）
+                  {publicationLabel} · {issueLabel}（{availableCount === sortedArticles.length ? `共 ${sortedArticles.length} 篇` : `共 ${availableCount}/${sortedArticles.length} 篇可读`}）
                 </p>
               </div>
               <button
@@ -401,39 +411,52 @@ export function PeriodicalTextReader({
             <EmptyState title={activeDescriptor?.title || "暂无文章正文"} description={articleState.error} />
           ) : rendered && activeDescriptor ? (
             <div className={tocOpen && !isMobile ? "mx-auto max-w-2xl" : "mx-auto max-w-3xl"}>
-              <header className="mb-5 border-b border-rule pb-4 sm:mb-6">
-                {(activePageLabel || activeDescriptor.authors?.length) && (
-                  <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-                    {activePageLabel && <span>{activePageLabel}</span>}
-                    {activeDescriptor.authors?.length ? (
-                      <span>作者：{activeDescriptor.authors.join("、")}</span>
-                    ) : null}
-                  </div>
+              <div ref={articleContentRef} className="relative" data-periodical-article-content>
+                <header className="mb-5 border-b border-rule pb-4 sm:mb-6">
+                  {(activePageLabel || activeDescriptor.authors?.length) && (
+                    <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+                      {activePageLabel && <span>{activePageLabel}</span>}
+                      {activeDescriptor.authors?.length ? (
+                        <span>作者：{activeDescriptor.authors.join("、")}</span>
+                      ) : null}
+                    </div>
+                  )}
+                  {showTitle && (
+                    <h2
+                      className="m-0 font-serif text-[21px] font-bold leading-[1.4] text-ink sm:text-2xl"
+                      dangerouslySetInnerHTML={{ __html: rendered.titleHtml || activeDescriptor.title }}
+                    />
+                  )}
+                </header>
+                <div
+                  className="periodical-text-body font-serif text-base leading-8 text-ink"
+                  dangerouslySetInnerHTML={{ __html: rendered.bodyHtml }}
+                />
+                {loadedFragment && loadedFragment.annotations.length > 0 && (
+                  <section className="mt-10 border-t border-rule pt-6 text-sm leading-7 text-muted">
+                    <h3 className="mb-4 text-xs font-bold tracking-wider text-red">本文注释</h3>
+                    <ol className="m-0 list-none space-y-2 p-0">
+                      {loadedFragment.annotations.map((note) => (
+                        <li key={note.id} id={note.id} className="border-l border-rule pl-3">
+                          <span className="mr-1.5 font-bold text-red">[{note.label || "注"}]</span>
+                          <span>{note.body.value}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  </section>
                 )}
-                {showTitle && (
-                  <h2
-                    className="m-0 font-serif text-[21px] font-bold leading-[1.4] text-ink sm:text-2xl"
-                    dangerouslySetInnerHTML={{ __html: rendered.titleHtml || activeDescriptor.title }}
-                  />
-                )}
-              </header>
-              <div
-                className="periodical-text-body font-serif text-base leading-8 text-ink"
-                dangerouslySetInnerHTML={{ __html: rendered.bodyHtml }}
+              </div>
+              <ReaderSelfSelection
+                contentRef={articleContentRef}
+                resetKey={`${manifest.itemId}:${activeArticleId}`}
+                correction={{
+                  contentType: manifest.type === "book" ? "book" : "periodical",
+                  contentId: manifest.itemId,
+                  contentTitle: `${publicationLabel} ${issueLabel}`.trim(),
+                  section: activeDescriptor.title,
+                  screen: manifest.type === "book" ? "book_text" : "periodical_text",
+                }}
               />
-              {loadedFragment && loadedFragment.annotations.length > 0 && (
-                <section className="mt-10 border-t border-rule pt-6 text-sm leading-7 text-muted">
-                  <h3 className="mb-4 text-xs font-bold tracking-wider text-red">本文注释</h3>
-                  <ol className="m-0 list-none space-y-2 p-0">
-                    {loadedFragment.annotations.map((note) => (
-                      <li key={note.id} id={note.id} className="border-l border-rule pl-3">
-                        <span className="mr-1.5 font-bold text-red">[{note.label || "注"}]</span>
-                        <span>{note.body.value}</span>
-                      </li>
-                    ))}
-                  </ol>
-                </section>
-              )}
               <nav className="mt-10 grid grid-cols-1 gap-3 border-t border-rule pt-5 text-sm sm:grid-cols-2 sm:gap-4" aria-label="上下篇导航">
                 {prevArticle ? (
                   <button

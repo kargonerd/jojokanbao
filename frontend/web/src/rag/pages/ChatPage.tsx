@@ -389,7 +389,7 @@ export function ChatPage() {
 
   return (
     <AppShell
-      className="!h-[calc(100vh-64px)] !bg-[var(--app-canvas)]"
+      className="!h-[calc(var(--app-viewport-height)-58px)] min-[721px]:!h-[calc(var(--app-viewport-height)-64px)] !bg-[var(--app-canvas)]"
       sidebar={<ConversationHistory />}
       sidebarClassName="!hidden md:!block md:w-[15rem] !p-0 !overflow-hidden"
       contentClassName="flex flex-col !overflow-hidden"

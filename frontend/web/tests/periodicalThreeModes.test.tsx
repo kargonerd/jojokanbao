@@ -145,6 +145,128 @@ const TEST_OBJECTS: Record<string, unknown> = {
     ],
   },
 
+  "content/newspapers/rmrb/items/1976/09/1976-09-18/manifest.jox": {
+    formatVersion: "jojo-item-manifest/1",
+    revision: 1,
+    datasetId: "rmrb",
+    itemId: "rmrb:1976-09-18",
+    type: "newspaper",
+    title: "人民日报 1976-09-18",
+    language: "zh-CN",
+    availability: { pdf: "available", text: "available" },
+    metadata: {},
+    content: {
+      schema: "jojo-content/newspaper/1",
+      articles: [
+        {
+          id: "rmrb-art-1",
+          order: 1,
+          title: "人民日报第一篇可用社论",
+          page: 1,
+          pageLabel: "第 1 版",
+          characterCount: 60,
+          status: "available",
+          object: "articles/rmrb-art-1.jox",
+          sha256: "sha-rmrb-1",
+        },
+        {
+          id: "rmrb-art-2",
+          order: 2,
+          title: "人民日报待补缺正文篇目",
+          page: 2,
+          pageLabel: "第 2 版",
+          characterCount: 0,
+          status: "missing",
+          object: null,
+        },
+        {
+          id: "rmrb-art-3",
+          order: 3,
+          title: "人民日报第三篇可用报道",
+          page: 3,
+          pageLabel: "第 3 版",
+          characterCount: 64,
+          status: "available",
+          object: "articles/rmrb-art-3.jox",
+          sha256: "sha-rmrb-3",
+        },
+        {
+          id: "rmrb-art-4",
+          order: 4,
+          title: "人民日报暂不可用目录",
+          page: 4,
+          pageLabel: "第 4 版",
+          characterCount: 0,
+          status: "rejected",
+          object: null,
+        },
+      ],
+    },
+    contentStats: { articleCount: 4, availableArticleCount: 2, characterCount: 124 },
+    assets: [
+      { id: "rmrb-pdf-0918", type: "pdf", role: "issue-pdf", mediaType: "application/pdf", object: "assets/issue.pdf.jox", size: 100, sha256: "sha-rmrb-0918" },
+    ],
+    exports: [],
+  } satisfies JojoItemManifest,
+
+  "content/newspapers/rmrb/items/1976/09/1976-09-18/articles/rmrb-art-1.jox": {
+    formatVersion: "jojo-fragment/1",
+    itemId: "rmrb:1976-09-18",
+    fragmentId: "rmrb-art-1",
+    type: "article",
+    order: 1,
+    title: "人民日报第一篇可用社论",
+    status: "available",
+    body: { format: "html", profile: "jojo-semantic-html/1", value: "<p>人民日报第一篇可用社论正文。</p>" },
+    assetRefs: [],
+    annotations: [],
+  } satisfies JojoFragment,
+
+  "content/newspapers/rmrb/items/1976/09/1976-09-18/articles/rmrb-art-3.jox": {
+    formatVersion: "jojo-fragment/1",
+    itemId: "rmrb:1976-09-18",
+    fragmentId: "rmrb-art-3",
+    type: "article",
+    order: 3,
+    title: "人民日报第三篇可用报道",
+    status: "available",
+    body: { format: "html", profile: "jojo-semantic-html/1", value: "<p>人民日报第三篇可用报道正文。</p>" },
+    assetRefs: [],
+    annotations: [],
+  } satisfies JojoFragment,
+
+  "content/newspapers/rmrb/items/1976/09/1976-09-19/manifest.jox": {
+    formatVersion: "jojo-item-manifest/1",
+    revision: 1,
+    datasetId: "rmrb",
+    itemId: "rmrb:1976-09-19",
+    type: "newspaper",
+    title: "人民日报 1976-09-19",
+    language: "zh-CN",
+    availability: { pdf: "available", text: "available" },
+    metadata: {},
+    content: {
+      schema: "jojo-content/newspaper/1",
+      articles: [
+        {
+          id: "rmrb-missing-only",
+          order: 1,
+          title: "整期缺正文占位篇目",
+          page: 1,
+          pageLabel: "第 1 版",
+          characterCount: 0,
+          status: "missing",
+          object: null,
+        },
+      ],
+    },
+    contentStats: { articleCount: 1, availableArticleCount: 0, characterCount: 0 },
+    assets: [
+      { id: "rmrb-pdf-0919", type: "pdf", role: "issue-pdf", mediaType: "application/pdf", object: "assets/issue.pdf.jox", size: 100, sha256: "sha-rmrb-0919" },
+    ],
+    exports: [],
+  } satisfies JojoItemManifest,
+
   "content/magazines/trimag/index.jox": {
     formatVersion: "jojo-delivery-index/1",
     revision: 1,
@@ -656,7 +778,7 @@ describe("decoupled three-mode readers and dynamic periodical routing", () => {
 
     expect(await screen.findByText("一九四八年元旦社论正文。")).toBeTruthy();
     expect(screen.queryByText("没有当天文档或数据缺失")).toBeNull();
-    expect(screen.queryByRole("button", { name: "版面 PDF" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "原版" })).toBeNull();
     expect(document.title).toContain("晋察冀日报");
 
     const articleList = screen.getByRole("list", { name: "文章列表" });
@@ -677,13 +799,13 @@ describe("decoupled three-mode readers and dynamic periodical routing", () => {
     );
 
     expect(await screen.findByTestId("mock-pdf-viewer")).toBeTruthy();
-    const textBtn = await screen.findByRole("button", { name: "文本阅读" });
+    const textBtn = await screen.findByRole("button", { name: "文本" });
     fireEvent.click(textBtn);
 
     expect(await screen.findByText("双轨正文与版面并存。")).toBeTruthy();
     expect(screen.queryByTestId("mock-pdf-viewer")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "版面 PDF" }));
+    fireEvent.click(screen.getByRole("button", { name: "原版" }));
     expect(await screen.findByTestId("mock-pdf-viewer")).toBeTruthy();
   });
 
@@ -699,7 +821,7 @@ describe("decoupled three-mode readers and dynamic periodical routing", () => {
     );
 
     expect(await screen.findByTestId("mock-pdf-viewer")).toBeTruthy();
-    fireEvent.click(await screen.findByRole("button", { name: "文本阅读" }));
+    fireEvent.click(await screen.findByRole("button", { name: "文本" }));
 
     expect(await screen.findByText("双轨正文与版面并存。")).toBeTruthy();
     expect(screen.queryByText("读取已取消")).toBeNull();
@@ -772,16 +894,16 @@ describe("decoupled three-mode readers and dynamic periodical routing", () => {
     expect(embedded.getAttribute("data-embedded")).toBe("true");
     expect(await screen.findByText("三模期刊电子书章节正文。")).toBeTruthy();
     expect(screen.getByRole("button", { name: "电子书" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByRole("button", { name: "版面 PDF" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "文本阅读" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "原版" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "文本" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "版面 PDF" }));
+    fireEvent.click(screen.getByRole("button", { name: "原版" }));
     expect(await screen.findByTestId("mock-pdf-viewer")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "版面 PDF" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "原版" }).getAttribute("aria-pressed")).toBe("true");
 
-    fireEvent.click(screen.getByRole("button", { name: "文本阅读" }));
+    fireEvent.click(screen.getByRole("button", { name: "文本" }));
     expect(await screen.findByText("三模期刊纯文本篇目正文。")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "文本阅读" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "文本" }).getAttribute("aria-pressed")).toBe("true");
 
     fireEvent.click(screen.getByRole("button", { name: "电子书" }));
     expect(await screen.findByTestId("mock-periodical-ebook-reader")).toBeTruthy();
@@ -937,5 +1059,98 @@ describe("decoupled three-mode readers and dynamic periodical routing", () => {
     } finally {
       window.matchMedia = originalMatchMedia;
     }
+  });
+
+  it("lifts the cinnabar underline mode switcher into AppHeader on mobile and attaches self-selection to periodical text", async () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === "(max-width: 720px)" || query === "(max-width: 767px)",
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    pdfMocks.usePdfDocument.mockReturnValue({
+      document: { numPages: 6 },
+      loading: false,
+      error: null,
+      numPages: 6,
+    });
+
+    try {
+      render(
+        <MemoryRouter initialEntries={["/archive/dualpaper/19550501"]}>
+          <AppRoutes />
+        </MemoryRouter>,
+      );
+
+      const modeGroup = await screen.findByRole("group", { name: "阅读模式" });
+      const mobileHeaderTitle = document.querySelector<HTMLElement>(".app-header .app-mobile-title");
+      const toolbar = document.querySelector<HTMLElement>("[data-reader-toolbar]");
+      expect(mobileHeaderTitle?.contains(modeGroup)).toBe(true);
+      expect(toolbar?.contains(modeGroup)).toBe(false);
+
+      const dateButton = screen.getByRole("button", { name: "1955年05月01日" });
+      expect(dateButton.className).toContain("min-w-[116px]");
+
+      fireEvent.click(within(modeGroup).getByRole("button", { name: "文本" }));
+      expect(await screen.findByText("双轨正文与版面并存。")).toBeTruthy();
+      const articleSurface = document.querySelector<HTMLElement>("[data-periodical-article-content]");
+      expect(articleSurface?.querySelector("[data-self-selection-layer]")).not.toBeNull();
+      expect(articleSurface?.style.userSelect).toBe("none");
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
+  it("hides missing and rejected 人民日报 articles from TOC and navigation, and omits Text tab when an issue has zero available articles", async () => {
+    const first = render(
+      <MemoryRouter initialEntries={["/archive/rmrb/19760918"]}>
+        <Routes>
+          <Route path="/archive/:publication/:id" element={<PeriodicalReaderPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByTestId("mock-pdf-viewer")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "文本" }));
+
+    expect(await screen.findByText("人民日报第一篇可用社论正文。")).toBeTruthy();
+    const toc = screen.getByRole("complementary", { name: "本期篇目" });
+    expect(toc.textContent).toContain("（2 篇）");
+    expect(toc.textContent).not.toContain("2/4");
+
+    const articleList = within(toc).getByRole("list", { name: "文章列表" });
+    expect(within(articleList).getByRole("button", { name: /人民日报第一篇可用社论/ })).toBeTruthy();
+    expect(within(articleList).getByRole("button", { name: /人民日报第三篇可用报道/ })).toBeTruthy();
+    expect(within(articleList).queryByText("人民日报待补缺正文篇目")).toBeNull();
+    expect(within(articleList).queryByText("人民日报暂不可用目录")).toBeNull();
+    expect(within(articleList).queryByText("缺正文")).toBeNull();
+    expect(within(articleList).queryByText("暂不可用")).toBeNull();
+
+    const nav = screen.getByRole("navigation", { name: "上下篇导航" });
+    fireEvent.click(within(nav).getByRole("button", { name: /下一篇.*人民日报第三篇可用报道/ }));
+    expect(await screen.findByText("人民日报第三篇可用报道正文。")).toBeTruthy();
+    expect(within(screen.getByRole("navigation", { name: "上下篇导航" })).queryByRole("button", { name: /下一篇/ })).toBeNull();
+
+    first.unmount();
+
+    render(
+      <MemoryRouter initialEntries={["/archive/rmrb/19760919"]}>
+        <Routes>
+          <Route path="/archive/:publication/:id" element={<PeriodicalReaderPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByTestId("mock-pdf-viewer")).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByRole("group", { name: "阅读模式" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "文本" })).toBeNull();
+    });
   });
 });

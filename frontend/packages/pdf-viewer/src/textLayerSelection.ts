@@ -5,7 +5,9 @@ let selectionAbortController: AbortController | null = null;
 let previousRange: Range | null = null;
 
 function resetTextLayer(endOfContent: HTMLDivElement, textLayer: HTMLDivElement) {
-  textLayer.append(endOfContent);
+  if (endOfContent.parentNode !== textLayer || endOfContent.nextSibling !== null) {
+    textLayer.append(endOfContent);
+  }
   endOfContent.style.width = "";
   endOfContent.style.height = "";
   endOfContent.style.userSelect = "";
@@ -76,8 +78,11 @@ function ensureGlobalSelectionListener() {
   document.addEventListener("pointerdown", () => {
     pointerDown = true;
   }, { signal });
-  document.addEventListener("pointerup", () => {
+  document.addEventListener("pointerup", (event) => {
     pointerDown = false;
+    if ((event as PointerEvent).pointerType === "touch" && document.getSelection()?.isCollapsed === false) {
+      return;
+    }
     resetAllTextLayers();
   }, { signal });
   window.addEventListener("blur", () => {
@@ -89,7 +94,7 @@ function ensureGlobalSelectionListener() {
   }, { signal });
   document.addEventListener("selectionchange", () => {
     const selection = document.getSelection();
-    if (!selection || selection.rangeCount === 0) {
+    if (!selection || selection.rangeCount === 0 || (!pointerDown && selection.isCollapsed)) {
       resetAllTextLayers();
       return;
     }
@@ -128,9 +133,11 @@ export function bindPdfTextLayerSelection(
   textLayer.addEventListener("copy", (event) => {
     const clipboardEvent = event as ClipboardEvent;
     const selection = document.getSelection();
+    const rawText = selection?.toString()
+      || (selection && selection.rangeCount > 0 ? selection.getRangeAt(0).toString() : "");
     clipboardEvent.clipboardData?.setData(
       "text/plain",
-      normalizeUnicode((selection?.toString() ?? "").replaceAll("\0", "")),
+      normalizeUnicode(rawText.replaceAll("\0", "")),
     );
     stopEvent(event);
   }, { signal });

@@ -17,6 +17,11 @@
   padding: 0 !important;
 }
 
+.book-reader-root {
+  height: 100vh;
+  height: 100dvh;
+}
+
 .book-reader-dark {
   --color-red: #d8786e;
 }

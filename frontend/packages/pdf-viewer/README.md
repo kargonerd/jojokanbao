@@ -34,6 +34,6 @@ function MyReader() {
 ## 注意
 
 - 测试环境需要 mock pdfjs-dist（jsdom 不支持 DOMMatrix/Canvas）
-- `quality` 表示相对显示尺寸的输出像素倍率，当前阅读器使用 1–3 档且默认最高档 3；支持缩放时会预先渲染最大缩放所需的清晰度，手势过程中只做即时变换，不重复调用 PDF.js。画布仍受 3200 万像素和 8192 单边上限保护
+- `quality` 表示相对显示尺寸的输出像素倍率，当前阅读器使用 1–3 档且默认最高档 3；手势过程中做即时布局变换，停稳后再更新清晰度。常规环境画布受 3200 万像素和 8192 单边上限保护；iOS / iPadOS WebKit 环境收紧至 1600 万像素和 4096 单边上限，并在高倍放大超出底图上限时按当前可视窗口叠加局部高清瓦片层（Viewport Tile Overlay）
 - 可选 `scale` 会覆盖自动分辨率，但仍受 canvas 像素和边长上限保护
 - Reader 构建会把 cmap、wasm 和 standard fonts 复制到 `/assets/pdfjs/`，运行时不依赖第三方 CDN

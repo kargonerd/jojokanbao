@@ -121,6 +121,14 @@ try {
           `JavaScript entry is ${entryStats.size} bytes; expected at most ${maximumEntryBytes} bytes so PDF.js stays lazy-loaded`,
         );
       }
+      if (!(await pathExists(new URL("sw.js", distDir)))) {
+        await fail("dist/sw.js is missing; Standalone App Shell Service Worker was not generated");
+      } else {
+        const swSource = await readFile(new URL("sw.js", distDir), "utf8");
+        if (!swSource.includes("jojo-app-shell-") || !swSource.includes(`/assets/${entryName}`)) {
+          await fail("dist/sw.js does not precache the current hashed entry asset");
+        }
+      }
     }
     if (!emittedReferences.includes(worker)) {
       await fail(`JavaScript output does not reference the emitted PDF worker: ${worker}`);

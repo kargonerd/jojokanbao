@@ -46,6 +46,10 @@ export interface SelfSelectionOptions {
   edgeScroll?: boolean;
   /** Optional outer surface for mouse drag initiation (e.g. paper padding around `content`). */
   mouseSurface?: HTMLElement | null;
+  /** Optional z-index for the highlight layer (handle layer uses overlayZIndex + 1; default 1). */
+  overlayZIndex?: number;
+  /** Keep desktop mouse right-click contextmenu native (e.g. PDF canvas image actions). */
+  allowDesktopContextMenu?: boolean;
 }
 
 export interface SelfSelectionController {

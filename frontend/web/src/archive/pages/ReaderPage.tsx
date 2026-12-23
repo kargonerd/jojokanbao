@@ -21,6 +21,8 @@ import { buildNewspaperDateShortcuts } from "../../library/libraryApi";
 import { recentIssuePage, useRecentReadingStore } from "../../library/recentReadingStore";
 import { ReadingLoadingState } from "../../reading/ReadingLoadingState";
 import { ReadingModeSwitcher } from "../../reading/ReadingModeSwitcher";
+import { ReaderSelfSelection } from "../../reading/ReaderSelfSelection";
+import { useIsMobileHeaderViewport, useMobileHeaderModeStore } from "../../reading/mobileHeaderModeStore";
 import { useArchivePdf } from "../useArchivePdf";
 import { useArchiveIssueOptions, type ArchiveIssueGroup } from "../useArchiveIssueOptions";
 import { useArchiveTextIssue } from "../useArchiveTextIssue";
@@ -357,6 +359,7 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
   const [shareCopied, setShareCopied] = useState(false);
   const rememberRecentReading = useRecentReadingStore((state) => state.remember);
   const containerRef = useRef<HTMLDivElement>(null);
+  const pdfSelectionHostRef = useRef<HTMLDivElement>(null);
   const settingsRef = useRef<HTMLDivElement>(null);
   const seqDropdownRef = useRef<HTMLDivElement>(null);
   const seqDropdownPanelRef = useRef<HTMLDivElement>(null);
@@ -419,11 +422,12 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
     textIssue.modes?.ebook
     || (textIssue.manifest?.content?.chapters?.length ?? 0) > 0,
   );
-  const hasTextMode = Boolean(
-    textIssue.modes?.text
-    || textIssue.articles.some((article) => article.status === "available")
-    || calTextAvailable,
-  );
+  const hasTextMode = textIssue.modes
+    ? textIssue.modes.text
+    : Boolean(
+      textIssue.articles.some((article) => article.status === "available" && Boolean(article.object))
+      || calTextAvailable,
+    );
   const hasPdfMode = textIssue.modes
     ? textIssue.modes.pdf
     : !pdfKnownAbsent && !noPdfErrorFromServer;
@@ -438,8 +442,8 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
     ?? (hasPdfMode ? "pdf" : hasEbookMode ? "ebook" : hasTextMode ? "text" : "pdf");
   const activeMode: JojoItemReadingMode = (() => {
     const wanted = preferredMode ?? requestedMode;
-    if (wanted === "ebook" && (hasEbookMode || shouldLoadIssueManifest)) return "ebook";
-    if (wanted === "text" && (hasTextMode || shouldLoadIssueManifest)) return "text";
+    if (wanted === "ebook" && (hasEbookMode || (shouldLoadIssueManifest && textIssue.loading))) return "ebook";
+    if (wanted === "text" && (hasTextMode || (shouldLoadIssueManifest && textIssue.loading))) return "text";
     if (wanted === "pdf" && hasPdfMode) return "pdf";
     if (textIssue.modes?.defaultMode) return textIssue.modes.defaultMode;
     if (!hasPdfMode && (hasEbookMode || ebookExpectedFromOptions)) return "ebook";
@@ -505,6 +509,26 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
     else nextParams.set("mode", nextMode);
     setSearchParams(nextParams, { replace: true });
   };
+  const switchReadingModeRef = useRef(switchReadingMode);
+  switchReadingModeRef.current = switchReadingMode;
+  const stableSwitchReadingMode = useCallback((nextMode: JojoItemReadingMode) => {
+    switchReadingModeRef.current(nextMode);
+  }, []);
+  const isMobileHeader = useIsMobileHeaderViewport();
+  const headerCount = useMobileHeaderModeStore((state) => state.headerCount);
+  const setMobileHeaderModes = useMobileHeaderModeStore((state) => state.setModeSwitcher);
+  const clearMobileHeaderModes = useMobileHeaderModeStore((state) => state.clearModeSwitcher);
+  const liftedToMobileHeader = headerCount > 0 && isMobileHeader && availableModes.length > 1;
+
+  useEffect(() => {
+    if (!routeError && availableModes.length > 1) {
+      setMobileHeaderModes(availableModes, activeMode, stableSwitchReadingMode);
+    } else {
+      clearMobileHeaderModes();
+    }
+  }, [activeMode, availableModes, clearMobileHeaderModes, routeError, setMobileHeaderModes, stableSwitchReadingMode]);
+
+  useEffect(() => () => clearMobileHeaderModes(), [clearMobileHeaderModes]);
 
   useEffect(() => {
     setSelectedArticleId(requestedArticleId);
@@ -1161,6 +1185,9 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
     </div>
   ) : null;
 
+  const showInlineModeSwitcher = availableModes.length > 1 && !liftedToMobileHeader;
+  const stackMobileToolbar = pickerKind === "year-seq";
+
   return (
     <div
       ref={containerRef}
@@ -1172,115 +1199,22 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
       <h1 className="hidden">{config?.label || name} - {id}</h1>
 
       <div className="sticky left-0 top-0 z-[80]" data-reader-controls>
-      <Toolbar sticky data-reader-toolbar>
-        {pickerKind === "group-issue" ? (
-          <div ref={seqDropdownRef} className="relative flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2.5">
-            <span className="hidden text-xs font-bold text-muted tracking-wide sm:inline sm:text-[13px]">期次</span>
-            <button
-              type="button"
-              className="flex h-8 min-w-[120px] max-w-[240px] items-center justify-between gap-2 border border-rule bg-soft/60 px-2.5 text-left text-xs text-ink transition-colors hover:border-red hover:text-red sm:text-sm"
-              aria-haspopup="listbox"
-              aria-expanded={seqDropdownOpen}
-              onClick={() => {
-                setPickerGroup(currentGroupItem?.groupLabel ?? issueGroups[0]?.groupLabel ?? "");
-                setSeqDropdownOpen((open) => !open);
-              }}
-            >
-              <span className="truncate">{selectedGroupIssueText}</span>
-              <svg
-                className={`h-3 w-3 shrink-0 transition-transform ${seqDropdownOpen ? "rotate-180" : ""}`}
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                aria-hidden="true"
-              >
-                <path d="m4 6 4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
-            {seqDropdownOpen && (
-              <div
-                ref={seqDropdownPanelRef}
-                className={`absolute left-0 top-full z-[90] mt-1 overscroll-y-contain border-2 border-red bg-paper shadow-[4px_4px_0_rgba(139,26,26,.14)] ${
-                  issueGroups.length > 1 ? "grid w-[280px] grid-cols-[116px_1fr] sm:w-[320px]" : "w-[180px]"
-                }`}
-              >
-                {issueGroups.length > 1 && (
-                  <div ref={groupListboxRef} className="max-h-64 overflow-y-auto overscroll-y-contain border-r border-rule py-1" role="listbox" aria-label="分组">
-                    {issueGroups.map((group) => {
-                      const active = group.groupLabel === activePickerGroup;
-                      return (
-                        <button
-                          key={group.groupLabel}
-                          type="button"
-                          role="option"
-                          aria-selected={active}
-                          data-group-option={group.groupLabel}
-                          className={`block h-9 w-full truncate px-3 text-left text-xs transition-colors sm:text-sm ${
-                            active ? "bg-red text-paper" : "text-ink hover:bg-red/10 hover:text-red"
-                          }`}
-                          onClick={() => setPickerGroup(group.groupLabel)}
-                        >
-                          {group.groupLabel}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-                <div ref={seqListboxRef} className="max-h-64 overflow-y-auto overscroll-y-contain py-1" role="listbox" aria-label="期次">
-                  {activeGroupItems.map((item) => {
-                    const selected = item.itemKey === rawId;
-                    return (
-                      <button
-                        key={item.itemKey}
-                        type="button"
-                        role="option"
-                        aria-selected={selected}
-                        data-issue-option={item.itemKey}
-                        className={`block h-9 w-full truncate px-3 text-left text-xs transition-colors sm:text-sm ${
-                          selected ? "bg-red text-paper" : "text-ink hover:bg-red/10 hover:text-red"
-                        }`}
-                        onClick={() => {
-                          setSeqDropdownOpen(false);
-                          navigate(archiveIssuePath(name, item.itemKey), { replace: true });
-                        }}
-                      >
-                        {item.issueLabel}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-        ) : pickerKind === "year-seq" ? (
-          <>
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none sm:gap-2.5">
-              <span className="hidden shrink-0 text-xs font-bold text-muted tracking-wide sm:inline sm:text-[13px]">日期</span>
-              <YearPicker
-                value={date}
-                onChange={(y) => {
-                  const options = issueOptions.yearSeqMap?.[y];
-                  if (!options?.length) return;
-                  const firstSeq = options[0];
-                  navigate(archiveIssuePath(name, `${y}${String(firstSeq).padStart(2, '0')}`), { replace: true });
-                }}
-                disabledYear={(year) => !issueOptions.yearSeqMap?.[year]?.length}
-                min={yearMin}
-                max={yearMax}
-                className="min-w-0 flex-1 sm:flex-none"
-              />
-            </div>
+      <Toolbar sticky className="flex-wrap gap-y-2 py-2.5 sm:flex-nowrap sm:py-3.5" data-reader-toolbar>
+        <div className={`flex min-w-0 items-center gap-2 sm:gap-3 ${stackMobileToolbar ? "w-full sm:w-auto" : "shrink-0"}`}>
+          {pickerKind === "group-issue" ? (
             <div ref={seqDropdownRef} className="relative flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2.5">
-              <span className="hidden text-xs font-bold text-muted tracking-wide sm:inline sm:text-[13px]">期数</span>
+              <span className="hidden text-xs font-bold text-muted tracking-wide sm:inline sm:text-[13px]">期次</span>
               <button
                 type="button"
-                className="flex h-8 min-w-[92px] items-center justify-between gap-3 border border-rule bg-soft/60 px-2.5 text-left text-xs text-ink transition-colors hover:border-red hover:text-red sm:min-w-[120px] sm:text-sm"
+                className="flex h-8 min-w-[120px] max-w-[240px] items-center justify-between gap-2 border border-rule bg-soft/60 px-2.5 text-left text-xs text-ink transition-colors hover:border-red hover:text-red sm:text-sm"
                 aria-haspopup="listbox"
                 aria-expanded={seqDropdownOpen}
-                onClick={() => setSeqDropdownOpen((open) => !open)}
+                onClick={() => {
+                  setPickerGroup(currentGroupItem?.groupLabel ?? issueGroups[0]?.groupLabel ?? "");
+                  setSeqDropdownOpen((open) => !open);
+                }}
               >
-                <span className="truncate">{selectedSeqText}</span>
+                <span className="truncate">{selectedGroupIssueText}</span>
                 <svg
                   className={`h-3 w-3 shrink-0 transition-transform ${seqDropdownOpen ? "rotate-180" : ""}`}
                   viewBox="0 0 16 16"
@@ -1293,36 +1227,53 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
                 </svg>
               </button>
               {seqDropdownOpen && (
-                <div ref={seqDropdownPanelRef} className="absolute left-0 top-full z-[90] mt-1 w-[160px] overscroll-y-contain border-2 border-red bg-paper shadow-[4px_4px_0_rgba(139,26,26,.14)] min-[390px]:left-auto min-[390px]:right-0">
-                  <div ref={seqListboxRef} className="max-h-64 overflow-y-auto overscroll-y-contain py-1" role="listbox" aria-label="期数">
-                    {issueOptions.error ? (
-                      <button
-                        type="button"
-                        className="block h-9 w-full px-4 text-left text-sm text-red transition-colors hover:bg-red/10"
-                        onClick={issueOptions.retry}
-                      >
-                        期数加载失败，点击重试
-                      </button>
-                    ) : null}
-                    {issueOptions.loading && seqOptions.length === 0 ? (
-                      <span className="block h-9 px-4 text-left text-sm leading-9 text-muted">正在加载期数…</span>
-                    ) : null}
-                    {seqOptions.map((option) => {
-                      const selected = option === seq;
-                      const label = config?.genSeqText?.(option) || `第${option}期`;
+                <div
+                  ref={seqDropdownPanelRef}
+                  className={`absolute left-0 top-full z-[90] mt-1 overscroll-y-contain border-2 border-red bg-paper shadow-[4px_4px_0_rgba(139,26,26,.14)] ${
+                    issueGroups.length > 1 ? "grid w-[280px] grid-cols-[116px_1fr] sm:w-[320px]" : "w-[180px]"
+                  }`}
+                >
+                  {issueGroups.length > 1 && (
+                    <div ref={groupListboxRef} className="max-h-64 overflow-y-auto overscroll-y-contain border-r border-rule py-1" role="listbox" aria-label="分组">
+                      {issueGroups.map((group) => {
+                        const active = group.groupLabel === activePickerGroup;
+                        return (
+                          <button
+                            key={group.groupLabel}
+                            type="button"
+                            role="option"
+                            aria-selected={active}
+                            data-group-option={group.groupLabel}
+                            className={`block h-9 w-full truncate px-3 text-left text-xs transition-colors sm:text-sm ${
+                              active ? "bg-red text-paper" : "text-ink hover:bg-red/10 hover:text-red"
+                            }`}
+                            onClick={() => setPickerGroup(group.groupLabel)}
+                          >
+                            {group.groupLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <div ref={seqListboxRef} className="max-h-64 overflow-y-auto overscroll-y-contain py-1" role="listbox" aria-label="期次">
+                    {activeGroupItems.map((item) => {
+                      const selected = item.itemKey === rawId;
                       return (
                         <button
-                          key={option}
+                          key={item.itemKey}
                           type="button"
                           role="option"
                           aria-selected={selected}
-                          data-seq-option={option}
-                          className={`block h-9 w-full px-4 text-left text-sm transition-colors ${
+                          data-issue-option={item.itemKey}
+                          className={`block h-9 w-full truncate px-3 text-left text-xs transition-colors sm:text-sm ${
                             selected ? "bg-red text-paper" : "text-ink hover:bg-red/10 hover:text-red"
                           }`}
-                          onClick={() => handleSeqChange(option)}
+                          onClick={() => {
+                            setSeqDropdownOpen(false);
+                            navigate(archiveIssuePath(name, item.itemKey), { replace: true });
+                          }}
                         >
-                          {label}
+                          {item.issueLabel}
                         </button>
                       );
                     })}
@@ -1330,36 +1281,122 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
                 </div>
               )}
             </div>
-          </>
-        ) : (
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none sm:gap-2.5">
-            <span className="hidden shrink-0 text-xs font-bold text-muted tracking-wide sm:inline sm:text-[13px]">日期</span>
-            <DatePicker
-              value={date}
-              onChange={(ds) => navigate(archiveIssuePath(name, ds), { replace: true })}
-              disabledDate={disabledDate}
-              shortcuts={newspaperDateShortcuts}
-              unavailableLabel="暂无该期"
-              className="min-w-0 flex-1 sm:flex-none"
-            />
-          </div>
-        )}
-        {activeMode === "pdf" && numPages > 0 && (
-          <span
-            className="hidden shrink-0 whitespace-nowrap text-[11px] text-muted min-[360px]:inline sm:text-xs"
-            data-reader-page-status
-            aria-label={`第 ${currentPage} 页，共 ${numPages} 页`}
+          ) : pickerKind === "year-seq" ? (
+            <>
+              <div className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2.5">
+                <span className="hidden shrink-0 text-xs font-bold text-muted tracking-wide sm:inline sm:text-[13px]">日期</span>
+                <YearPicker
+                  value={date}
+                  onChange={(y) => {
+                    const options = issueOptions.yearSeqMap?.[y];
+                    if (!options?.length) return;
+                    const firstSeq = options[0];
+                    navigate(archiveIssuePath(name, `${y}${String(firstSeq).padStart(2, '0')}`), { replace: true });
+                  }}
+                  disabledYear={(year) => !issueOptions.yearSeqMap?.[year]?.length}
+                  min={yearMin}
+                  max={yearMax}
+                  className="shrink-0"
+                />
+              </div>
+              <div ref={seqDropdownRef} className="relative flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2.5">
+                <span className="hidden text-xs font-bold text-muted tracking-wide sm:inline sm:text-[13px]">期数</span>
+                <button
+                  type="button"
+                  className="flex h-8 min-w-[92px] items-center justify-between gap-3 border border-rule bg-soft/60 px-2.5 text-left text-xs text-ink transition-colors hover:border-red hover:text-red sm:min-w-[120px] sm:text-sm"
+                  aria-haspopup="listbox"
+                  aria-expanded={seqDropdownOpen}
+                  onClick={() => setSeqDropdownOpen((open) => !open)}
+                >
+                  <span className="truncate">{selectedSeqText}</span>
+                  <svg
+                    className={`h-3 w-3 shrink-0 transition-transform ${seqDropdownOpen ? "rotate-180" : ""}`}
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    aria-hidden="true"
+                  >
+                    <path d="m4 6 4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
+                {seqDropdownOpen && (
+                  <div ref={seqDropdownPanelRef} className="absolute left-0 top-full z-[90] mt-1 w-[160px] overscroll-y-contain border-2 border-red bg-paper shadow-[4px_4px_0_rgba(139,26,26,.14)] min-[390px]:left-auto min-[390px]:right-0">
+                    <div ref={seqListboxRef} className="max-h-64 overflow-y-auto overscroll-y-contain py-1" role="listbox" aria-label="期数">
+                      {issueOptions.error ? (
+                        <button
+                          type="button"
+                          className="block h-9 w-full px-4 text-left text-sm text-red transition-colors hover:bg-red/10"
+                          onClick={issueOptions.retry}
+                        >
+                          期数加载失败，点击重试
+                        </button>
+                      ) : null}
+                      {issueOptions.loading && seqOptions.length === 0 ? (
+                        <span className="block h-9 px-4 text-left text-sm leading-9 text-muted">正在加载期数…</span>
+                      ) : null}
+                      {seqOptions.map((option) => {
+                        const selected = option === seq;
+                        const label = config?.genSeqText?.(option) || `第${option}期`;
+                        return (
+                          <button
+                            key={option}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            data-seq-option={option}
+                            className={`block h-9 w-full px-4 text-left text-sm transition-colors ${
+                              selected ? "bg-red text-paper" : "text-ink hover:bg-red/10 hover:text-red"
+                            }`}
+                            onClick={() => handleSeqChange(option)}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2.5">
+              <span className="hidden shrink-0 text-xs font-bold text-muted tracking-wide sm:inline sm:text-[13px]">日期</span>
+              <DatePicker
+                value={date}
+                onChange={(ds) => navigate(archiveIssuePath(name, ds), { replace: true })}
+                disabledDate={disabledDate}
+                shortcuts={newspaperDateShortcuts}
+                unavailableLabel="暂无该期"
+                className="shrink-0"
+              />
+            </div>
+          )}
+          {activeMode === "pdf" && numPages > 0 && (
+            <span
+              className={`hidden shrink-0 whitespace-nowrap text-[11px] text-muted min-[360px]:inline sm:text-xs ${stackMobileToolbar ? "ml-auto sm:ml-0" : ""}`}
+              data-reader-page-status
+              aria-label={`第 ${currentPage} 页，共 ${numPages} 页`}
+            >
+              {currentPage} / {numPages}
+            </span>
+          )}
+        </div>
+        {showInlineModeSwitcher || (activeMode === "pdf" && toolbarActions) || (activeMode === "text" && Boolean(routeId)) ? (
+          <div
+            className={`flex shrink-0 flex-wrap items-center gap-2 sm:ml-auto sm:w-auto sm:flex-nowrap sm:justify-end sm:gap-3 ${
+              stackMobileToolbar
+                ? (showInlineModeSwitcher ? "w-full justify-between" : "w-full justify-end")
+                : "ml-auto justify-end"
+            }`}
           >
-            {currentPage} / {numPages}
-          </span>
-        )}
-        {availableModes.length > 1 || (activeMode === "pdf" && toolbarActions) || (activeMode === "text" && Boolean(routeId)) ? (
-          <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5 sm:gap-2">
-            <ReadingModeSwitcher
-              modes={availableModes}
-              activeMode={activeMode}
-              onChange={switchReadingMode}
-            />
+            {showInlineModeSwitcher ? (
+              <ReadingModeSwitcher
+                modes={availableModes}
+                activeMode={activeMode}
+                onChange={switchReadingMode}
+              />
+            ) : null}
             {activeMode === "pdf" ? toolbarActions : null}
             {activeMode === "text" && routeId ? (
               <>
@@ -1436,24 +1473,43 @@ export function ReaderPage({ type: propType, name: propName }: ReaderPageProps =
             : <EmptyState title="没有当天文档或数据缺失" description={error} />
         )}
         {!routeError && activeMode === "pdf" && pdfDoc && (
-          <PdfViewer
-            document={pdfDoc}
-            quality={config?.resolutionControl ? resolutionRate : undefined}
-            zoomEnabled={zoomEnabled}
-            zoom={zoom}
-            onZoomChange={setZoom}
-            onZoomEnabledChange={setZoomEnabled}
-            initialPage={initialPage}
-            scrollContainerRef={containerRef}
-            onPageChange={handleVisiblePageChange}
-            onPageRendered={handleInitialPageRendered}
-            onPageError={handleInitialPageError}
-            enableTextLayer={config.enableTextLayer ?? true}
-            suppressPageLoading={showInitialLoading}
-            searchTarget={searchActive && outlineSearchReady ? { page: searchPage, query: "", quote: searchText, ...(outlinePosition ? { outline: outlinePosition } : {}) } : undefined}
-            highlightTarget={!searchActive ? outlineHighlight ?? undefined : undefined}
-            onSearchResult={setSearchResult}
-          />
+          <div ref={pdfSelectionHostRef}>
+            <PdfViewer
+              document={pdfDoc}
+              quality={config?.resolutionControl ? resolutionRate : undefined}
+              zoomEnabled={zoomEnabled}
+              zoom={zoom}
+              onZoomChange={setZoom}
+              onZoomEnabledChange={setZoomEnabled}
+              initialPage={initialPage}
+              scrollContainerRef={containerRef}
+              onPageChange={handleVisiblePageChange}
+              onPageRendered={handleInitialPageRendered}
+              onPageError={handleInitialPageError}
+              enableTextLayer={config.enableTextLayer ?? true}
+              suppressPageLoading={showInitialLoading}
+              searchTarget={searchActive && outlineSearchReady ? { page: searchPage, query: "", quote: searchText, ...(outlinePosition ? { outline: outlinePosition } : {}) } : undefined}
+              highlightTarget={!searchActive ? outlineHighlight ?? undefined : undefined}
+              onSearchResult={setSearchResult}
+            />
+            {(config.enableTextLayer ?? true) ? (
+              <ReaderSelfSelection
+                hostRef={pdfSelectionHostRef}
+                contentSelector="[data-pdf-zoom-content]"
+                scrollerRef={containerRef}
+                resetKey={`${name}:${routeId}:${activeMode}:${Boolean(pdfDoc)}`}
+                overlayZIndex={4}
+                allowDesktopContextMenu
+                correction={{
+                  contentType: "periodical",
+                  contentId: `${name}:${routeId}`,
+                  contentTitle: `${config.label} ${formatArchiveIssueLabel(routeId, currentGroupItem)}`.trim(),
+                  section: `第 ${currentPage} 页`,
+                  screen: "archive_pdf",
+                }}
+              />
+            ) : null}
+          </div>
         )}
         {!routeError && activeMode === "text" && (
           <PeriodicalTextReader

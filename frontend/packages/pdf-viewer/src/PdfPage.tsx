@@ -1,4 +1,4 @@
-import { memo, useRef, useEffect, useState } from "react";
+import { memo, useRef, useEffect, useState, type RefObject } from "react";
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import { TextLayer } from "pdfjs-dist/legacy/build/pdf.mjs";
 import "./textLayer.css";
@@ -6,9 +6,27 @@ import { findPdfSearchRanges, paintPdfSearchRanges, pdfOutlineTitleCandidates, s
 import { bindPdfTextLayerSelection } from "./textLayerSelection";
 import { bindPageImageContextMenu } from "./pageImageContextMenu";
 
-export const MAX_PDF_CANVAS_PIXELS = 32_000_000;
-export const MAX_PDF_CANVAS_DIMENSION = 8_192;
+import {
+  isAppleWebKitCanvasConstrained,
+  MAX_PDF_CANVAS_DIMENSION,
+  MAX_PDF_CANVAS_PIXELS,
+  MAX_PDF_TILE_CANVAS_PIXELS,
+  WEBKIT_MAX_PDF_CANVAS_DIMENSION,
+  WEBKIT_MAX_PDF_CANVAS_PIXELS,
+} from "./canvasLimits";
+
+export {
+  isAppleWebKitCanvasConstrained,
+  MAX_PDF_CANVAS_DIMENSION,
+  MAX_PDF_CANVAS_PIXELS,
+  MAX_PDF_TILE_CANVAS_PIXELS,
+  WEBKIT_MAX_PDF_CANVAS_DIMENSION,
+  WEBKIT_MAX_PDF_CANVAS_PIXELS,
+};
 const MAX_AUTO_DEVICE_PIXEL_RATIO = 2;
+const TILE_SCALE_THRESHOLD = 1.06;
+const TILE_OVERSCAN_RATIO = 0.2;
+const TILE_SCROLL_SETTLE_MS = 120;
 
 export interface PdfPageMetrics {
   width: number;
@@ -35,6 +53,7 @@ interface PdfPageProps {
   quality?: number;
   renderZoom?: number;
   layoutZoom?: number;
+  scrollContainerRef?: RefObject<HTMLElement | null>;
   enableTextLayer?: boolean;
   showLoading?: boolean;
   searchTarget?: PdfSearchTarget;
@@ -156,6 +175,32 @@ function isPotentiallyOversizedPdfPage(
     && Math.abs(pageMetrics.height / referencePage.height - 1) <= REFERENCE_PAGE_HEIGHT_TOLERANCE;
 }
 
+export function getDesiredPdfRenderScale({
+  pageWidth,
+  containerWidth,
+  devicePixelRatio = 1,
+  requestedScale,
+  quality,
+  renderZoom = 1,
+}: {
+  pageWidth: number;
+  containerWidth: number;
+  devicePixelRatio?: number;
+  requestedScale?: number;
+  quality?: number;
+  renderZoom?: number;
+}): number {
+  const safePageWidth = Math.max(pageWidth, 1);
+  const fitScale = containerWidth > 0 ? containerWidth / safePageWidth : 1;
+  const outputPixelRatio = quality && quality > 0
+    ? quality
+    : Math.min(Math.max(devicePixelRatio, 1), MAX_AUTO_DEVICE_PIXEL_RATIO);
+  const outputZoom = Math.max(renderZoom, 1);
+  return requestedScale && requestedScale > 0
+    ? requestedScale
+    : fitScale * outputPixelRatio * outputZoom;
+}
+
 export function getSafePdfRenderScale({
   pageWidth,
   pageHeight,
@@ -164,6 +209,9 @@ export function getSafePdfRenderScale({
   requestedScale,
   quality,
   renderZoom = 1,
+  appleWebKitConstrained = isAppleWebKitCanvasConstrained(),
+  maxCanvasPixels,
+  maxCanvasDimension,
 }: {
   pageWidth: number;
   pageHeight: number;
@@ -172,24 +220,194 @@ export function getSafePdfRenderScale({
   requestedScale?: number;
   quality?: number;
   renderZoom?: number;
+  appleWebKitConstrained?: boolean;
+  maxCanvasPixels?: number;
+  maxCanvasDimension?: number;
 }): number {
   const safePageWidth = Math.max(pageWidth, 1);
   const safePageHeight = Math.max(pageHeight, 1);
-  const fitScale = containerWidth > 0 ? containerWidth / safePageWidth : 1;
-  const outputPixelRatio = quality && quality > 0
-    ? quality
-    : Math.min(Math.max(devicePixelRatio, 1), MAX_AUTO_DEVICE_PIXEL_RATIO);
-  const outputZoom = Math.max(renderZoom, 1);
-  const targetScale = requestedScale && requestedScale > 0
-    ? requestedScale
-    : fitScale * outputPixelRatio * outputZoom;
-  const pixelLimitScale = Math.sqrt(MAX_PDF_CANVAS_PIXELS / (safePageWidth * safePageHeight));
+  const targetScale = getDesiredPdfRenderScale({
+    pageWidth: safePageWidth,
+    containerWidth,
+    devicePixelRatio,
+    requestedScale,
+    quality,
+    renderZoom,
+  });
+  const effectiveMaxPixels = maxCanvasPixels ?? (
+    appleWebKitConstrained ? WEBKIT_MAX_PDF_CANVAS_PIXELS : MAX_PDF_CANVAS_PIXELS
+  );
+  const effectiveMaxDimension = maxCanvasDimension ?? (
+    appleWebKitConstrained ? WEBKIT_MAX_PDF_CANVAS_DIMENSION : MAX_PDF_CANVAS_DIMENSION
+  );
+  const pixelLimitScale = Math.sqrt(effectiveMaxPixels / (safePageWidth * safePageHeight));
   const dimensionLimitScale = Math.min(
-    MAX_PDF_CANVAS_DIMENSION / safePageWidth,
-    MAX_PDF_CANVAS_DIMENSION / safePageHeight,
+    effectiveMaxDimension / safePageWidth,
+    effectiveMaxDimension / safePageHeight,
   );
 
   return Math.max(0.1, Math.min(targetScale, pixelLimitScale, dimensionLimitScale));
+}
+
+export interface PdfViewportTileSpec {
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+  canvasWidth: number;
+  canvasHeight: number;
+  leftPercent: number;
+  topPercent: number;
+  widthPercent: number;
+  heightPercent: number;
+  visibleLeftPercent: number;
+  visibleTopPercent: number;
+  visibleRightPercent: number;
+  visibleBottomPercent: number;
+}
+
+export function computePdfViewportTile({
+  pageMetrics,
+  pageRect,
+  viewportRect,
+  desiredScale,
+  baseScale,
+  appleWebKitConstrained = isAppleWebKitCanvasConstrained(),
+  maxTilePixels = MAX_PDF_TILE_CANVAS_PIXELS,
+  maxDimension,
+}: {
+  pageMetrics: PdfPageMetrics;
+  pageRect: { left: number; top: number; width: number; height: number };
+  viewportRect: { left: number; top: number; width: number; height: number };
+  desiredScale: number;
+  baseScale: number;
+  appleWebKitConstrained?: boolean;
+  maxTilePixels?: number;
+  maxDimension?: number;
+}): PdfViewportTileSpec | null {
+  if (
+    desiredScale <= baseScale * TILE_SCALE_THRESHOLD
+    || !(pageMetrics.width > 0)
+    || !(pageMetrics.height > 0)
+    || !(pageRect.width > 0)
+    || !(pageRect.height > 0)
+    || !(viewportRect.width > 0)
+    || !(viewportRect.height > 0)
+  ) {
+    return null;
+  }
+
+  const visLeft = Math.max(0, viewportRect.left - pageRect.left);
+  const visTop = Math.max(0, viewportRect.top - pageRect.top);
+  const visRight = Math.min(pageRect.width, viewportRect.left + viewportRect.width - pageRect.left);
+  const visBottom = Math.min(pageRect.height, viewportRect.top + viewportRect.height - pageRect.top);
+  if (visRight - visLeft < 8 || visBottom - visTop < 8) return null;
+
+  const overscanX = viewportRect.width * TILE_OVERSCAN_RATIO;
+  const overscanY = viewportRect.height * TILE_OVERSCAN_RATIO;
+  const leftCss = Math.max(0, visLeft - overscanX);
+  const topCss = Math.max(0, visTop - overscanY);
+  const rightCss = Math.min(pageRect.width, visRight + overscanX);
+  const bottomCss = Math.min(pageRect.height, visBottom + overscanY);
+
+  const pdfLeft = (leftCss / pageRect.width) * pageMetrics.width;
+  const pdfTop = (topCss / pageRect.height) * pageMetrics.height;
+  const pdfRight = (rightCss / pageRect.width) * pageMetrics.width;
+  const pdfBottom = (bottomCss / pageRect.height) * pageMetrics.height;
+  const pdfRegionWidth = Math.max(1, pdfRight - pdfLeft);
+  const pdfRegionHeight = Math.max(1, pdfBottom - pdfTop);
+
+  const effectiveMaxDimension = maxDimension ?? (
+    appleWebKitConstrained ? WEBKIT_MAX_PDF_CANVAS_DIMENSION : MAX_PDF_CANVAS_DIMENSION
+  );
+  const pixelLimitScale = Math.sqrt(maxTilePixels / (pdfRegionWidth * pdfRegionHeight));
+  const dimensionLimitScale = Math.min(
+    effectiveMaxDimension / pdfRegionWidth,
+    effectiveMaxDimension / pdfRegionHeight,
+  );
+  const tileScale = Math.min(desiredScale, pixelLimitScale, dimensionLimitScale);
+  if (tileScale <= baseScale * TILE_SCALE_THRESHOLD) return null;
+
+  const offsetX = Math.max(0, Math.floor(pdfLeft * tileScale));
+  const offsetY = Math.max(0, Math.floor(pdfTop * tileScale));
+  const maxPagePixelsX = Math.max(1, Math.ceil(pageMetrics.width * tileScale));
+  const maxPagePixelsY = Math.max(1, Math.ceil(pageMetrics.height * tileScale));
+  const canvasWidth = Math.max(
+    1,
+    Math.min(effectiveMaxDimension, maxPagePixelsX - offsetX, Math.ceil(pdfRight * tileScale) - offsetX),
+  );
+  const canvasHeight = Math.max(
+    1,
+    Math.min(effectiveMaxDimension, maxPagePixelsY - offsetY, Math.ceil(pdfBottom * tileScale) - offsetY),
+  );
+
+  return {
+    scale: tileScale,
+    offsetX,
+    offsetY,
+    canvasWidth,
+    canvasHeight,
+    leftPercent: ((offsetX / tileScale) / pageMetrics.width) * 100,
+    topPercent: ((offsetY / tileScale) / pageMetrics.height) * 100,
+    widthPercent: ((canvasWidth / tileScale) / pageMetrics.width) * 100,
+    heightPercent: ((canvasHeight / tileScale) / pageMetrics.height) * 100,
+    visibleLeftPercent: (visLeft / pageRect.width) * 100,
+    visibleTopPercent: (visTop / pageRect.height) * 100,
+    visibleRightPercent: (visRight / pageRect.width) * 100,
+    visibleBottomPercent: (visBottom / pageRect.height) * 100,
+  };
+}
+
+function blobToTileUrl(blob: Blob): Promise<string | null> {
+  if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+    return Promise.resolve(URL.createObjectURL(blob));
+  }
+  if (typeof FileReader !== "undefined") {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  }
+  return Promise.resolve(null);
+}
+
+async function encodeTileCanvasToUrl(scratch: HTMLCanvasElement): Promise<string | null> {
+  if (typeof OffscreenCanvas !== "undefined" && scratch.width > 0 && scratch.height > 0) {
+    try {
+      const offscreen = new OffscreenCanvas(scratch.width, scratch.height);
+      const context = offscreen.getContext("2d");
+      if (context && typeof offscreen.convertToBlob === "function") {
+        context.drawImage(scratch, 0, 0);
+        const blob = await offscreen.convertToBlob({ type: "image/png" });
+        return blobToTileUrl(blob);
+      }
+    } catch {
+      // Fall back to HTMLCanvasElement.toBlob on older WebKit builds.
+    }
+  }
+  if (typeof scratch.toBlob === "function") {
+    return new Promise((resolve) => {
+      try {
+        scratch.toBlob((blob) => {
+          if (!blob) {
+            resolve(null);
+            return;
+          }
+          void blobToTileUrl(blob).then(resolve);
+        }, "image/png");
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+  return null;
+}
+
+function revokeTileUrl(url: string | null | undefined): void {
+  if (url && url.startsWith("blob:") && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+    URL.revokeObjectURL(url);
+  }
 }
 
 export const PdfPage = memo(function PdfPage({
@@ -201,6 +419,7 @@ export const PdfPage = memo(function PdfPage({
   quality,
   renderZoom,
   layoutZoom = 1,
+  scrollContainerRef,
   enableTextLayer = true,
   showLoading = true,
   searchTarget,
@@ -214,15 +433,32 @@ export const PdfPage = memo(function PdfPage({
 }: PdfPageProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const tileBlobUrlRef = useRef<string | null>(null);
   const textLayerRef = useRef<HTMLDivElement>(null);
   const textLayerOverlayRef = useRef<HTMLDivElement>(null);
   const [rendering, setRendering] = useState(true);
   const [canvasReady, setCanvasReady] = useState(false);
+  const [renderedBaseScale, setRenderedBaseScale] = useState(0);
+  const [tileOverlay, setTileOverlay] = useState<{
+    src: string;
+    leftPercent: number;
+    topPercent: number;
+    widthPercent: number;
+    heightPercent: number;
+  } | null>(null);
   const [textLayerVersion, setTextLayerVersion] = useState(0);
   const [measuredWidth, setMeasuredWidth] = useState(0);
   const containerWidth = viewerWidth && viewerWidth > 0 ? viewerWidth : measuredWidth;
   const [displayMetrics, setDisplayMetrics] = useState<PdfPageMetrics | null>(null);
   const renderTask = useRef<RenderTask | null>(null);
+  const tileRenderTask = useRef<RenderTask | null>(null);
+  const activeTileRef = useRef<{
+    scale: number;
+    leftPercent: number;
+    topPercent: number;
+    rightPercent: number;
+    bottomPercent: number;
+  } | null>(null);
   const textLayerTask = useRef<{ cancel: () => void } | null>(null);
   const textLayerSelectionCleanup = useRef<(() => void) | null>(null);
   const hasRenderedRef = useRef(false);
@@ -248,6 +484,9 @@ export const PdfPage = memo(function PdfPage({
       canvas.width = 0;
       canvas.height = 0;
     }
+    revokeTileUrl(tileBlobUrlRef.current);
+    tileBlobUrlRef.current = null;
+    activeTileRef.current = null;
     hasRenderedRef.current = false;
     previewCapturedRef.current = false;
   }, []);
@@ -402,6 +641,7 @@ export const PdfPage = memo(function PdfPage({
         }
 
         hasRenderedRef.current = true;
+        setRenderedBaseScale(renderScale);
         setCanvasReady(true);
         setRendering(false);
         callbacksRef.current.onRendered?.(pageNumber);
@@ -560,13 +800,218 @@ export const PdfPage = memo(function PdfPage({
     return cleanup;
   }, [textLayerVersion, enableTextLayer, layoutZoom, highlightTarget?.title, highlightTarget?.token, highlightTarget?.outline?.top, highlightTarget?.outline?.left, highlightTarget?.outline?.right, highlightTarget?.outline?.bottom]);
 
+  useEffect(() => {
+    activeTileRef.current = null;
+    revokeTileUrl(tileBlobUrlRef.current);
+    tileBlobUrlRef.current = null;
+    setTileOverlay(null);
+  }, [document, pageNumber]);
+
+  useEffect(() => {
+    const clearTile = () => {
+      tileRenderTask.current?.cancel();
+      tileRenderTask.current = null;
+      activeTileRef.current = null;
+      if (tileBlobUrlRef.current) {
+        revokeTileUrl(tileBlobUrlRef.current);
+        tileBlobUrlRef.current = null;
+      }
+      setTileOverlay((previous) => (previous === null ? previous : null));
+    };
+
+    const effectiveRenderZoom = renderZoom ?? 1;
+    const container = containerRef.current;
+    if (
+      !canvasReady
+      || !container
+      || !document
+      || !displayMetrics
+      || !(containerWidth > 0)
+      || !(renderedBaseScale > 0)
+      || effectiveRenderZoom <= 1.01
+      || Math.abs(effectiveRenderZoom - layoutZoom) > 0.01
+    ) {
+      clearTile();
+      return;
+    }
+
+    const desiredScale = getDesiredPdfRenderScale({
+      pageWidth: displayMetrics.width,
+      containerWidth,
+      devicePixelRatio: window.devicePixelRatio,
+      requestedScale: scale,
+      quality,
+      renderZoom: effectiveRenderZoom,
+    });
+    if (desiredScale <= renderedBaseScale * TILE_SCALE_THRESHOLD) {
+      clearTile();
+      return;
+    }
+
+    let disposed = false;
+    let settleTimer: number | null = null;
+    let offscreenCanvas: HTMLCanvasElement | null = null;
+    let loadedPage: PDFPageProxy | null = null;
+
+    const releaseOffscreen = () => {
+      if (offscreenCanvas) {
+        offscreenCanvas.width = 0;
+        offscreenCanvas.height = 0;
+        offscreenCanvas = null;
+      }
+    };
+
+    const renderVisibleTile = async () => {
+      if (disposed || !container.isConnected) return;
+      const pageRect = container.getBoundingClientRect();
+      const scrollHost = scrollContainerRef?.current;
+      const viewportRect = scrollHost
+        ? scrollHost.getBoundingClientRect()
+        : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+
+      const spec = computePdfViewportTile({
+        pageMetrics: displayMetrics,
+        pageRect,
+        viewportRect,
+        desiredScale,
+        baseScale: renderedBaseScale,
+      });
+      if (!spec) {
+        clearTile();
+        return;
+      }
+
+      const active = activeTileRef.current;
+      if (
+        active
+        && Math.abs(active.scale - spec.scale) < 0.02
+        && spec.visibleLeftPercent >= active.leftPercent - 0.5
+        && spec.visibleTopPercent >= active.topPercent - 0.5
+        && spec.visibleRightPercent <= active.rightPercent + 0.5
+        && spec.visibleBottomPercent <= active.bottomPercent + 0.5
+      ) {
+        return;
+      }
+
+      tileRenderTask.current?.cancel();
+      tileRenderTask.current = null;
+      releaseOffscreen();
+
+      try {
+        loadedPage ??= await document.getPage(pageNumber);
+        if (disposed) return;
+
+        const viewport = loadedPage.getViewport({
+          scale: spec.scale,
+          offsetX: -spec.offsetX,
+          offsetY: -spec.offsetY,
+        });
+        const scratch = window.document.createElement("canvas");
+        scratch.width = spec.canvasWidth;
+        scratch.height = spec.canvasHeight;
+        offscreenCanvas = scratch;
+        const context = scratch.getContext("2d");
+        if (!context) return;
+
+        const task = loadedPage.render({ canvas: scratch, canvasContext: context, viewport });
+        tileRenderTask.current = task;
+        await task.promise;
+        if (disposed || tileRenderTask.current !== task) return;
+        tileRenderTask.current = null;
+
+        const nextUrl = await encodeTileCanvasToUrl(scratch);
+        releaseOffscreen();
+        if (!nextUrl) return;
+        if (disposed) {
+          revokeTileUrl(nextUrl);
+          return;
+        }
+
+        const previousUrl = tileBlobUrlRef.current;
+        tileBlobUrlRef.current = nextUrl;
+        setTileOverlay({
+          src: nextUrl,
+          leftPercent: spec.leftPercent,
+          topPercent: spec.topPercent,
+          widthPercent: spec.widthPercent,
+          heightPercent: spec.heightPercent,
+        });
+        if (previousUrl && previousUrl !== nextUrl) {
+          revokeTileUrl(previousUrl);
+        }
+
+        activeTileRef.current = {
+          scale: spec.scale,
+          leftPercent: spec.leftPercent,
+          topPercent: spec.topPercent,
+          rightPercent: spec.leftPercent + spec.widthPercent,
+          bottomPercent: spec.topPercent + spec.heightPercent,
+        };
+      } catch (error) {
+        if (disposed || (error as { name?: string })?.name === "RenderingCancelledException") return;
+      } finally {
+        releaseOffscreen();
+      }
+    };
+
+    const scheduleRender = () => {
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(() => {
+        settleTimer = null;
+        void renderVisibleTile();
+      }, TILE_SCROLL_SETTLE_MS);
+    };
+
+    void renderVisibleTile();
+    const scrollTarget: EventTarget = scrollContainerRef?.current ?? window;
+    scrollTarget.addEventListener("scroll", scheduleRender, { passive: true });
+    window.addEventListener("resize", scheduleRender);
+
+    return () => {
+      disposed = true;
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+      scrollTarget.removeEventListener("scroll", scheduleRender);
+      window.removeEventListener("resize", scheduleRender);
+      tileRenderTask.current?.cancel();
+      tileRenderTask.current = null;
+      releaseOffscreen();
+    };
+  }, [
+    canvasReady,
+    containerWidth,
+    displayMetrics,
+    document,
+    layoutZoom,
+    pageNumber,
+    quality,
+    renderZoom,
+    renderedBaseScale,
+    scale,
+    scrollContainerRef,
+  ]);
+
   return (
     <div ref={containerRef} id={id} data-pdf-page-content className={`relative h-full overflow-hidden ${className}`}>
       <canvas ref={canvasRef} className="block w-full h-auto" data-pdf-render-zoom={renderZoom ?? 1} />
+      {tileOverlay ? (
+        <img
+          src={tileOverlay.src}
+          alt=""
+          aria-hidden="true"
+          data-pdf-tile-canvas
+          className="pointer-events-none absolute block select-none"
+          style={{
+            left: `${tileOverlay.leftPercent}%`,
+            top: `${tileOverlay.topPercent}%`,
+            width: `${tileOverlay.widthPercent}%`,
+            height: `${tileOverlay.heightPercent}%`,
+          }}
+        />
+      ) : null}
       {enableTextLayer ? (
         <div
           ref={textLayerOverlayRef}
-          className="absolute left-0 top-0 origin-top-left will-change-transform"
+          className="absolute left-0 top-0 z-[2] origin-top-left will-change-transform"
           style={{
             width: `${100 / Math.max(layoutZoom, 1)}%`,
             height: `${100 / Math.max(layoutZoom, 1)}%`,

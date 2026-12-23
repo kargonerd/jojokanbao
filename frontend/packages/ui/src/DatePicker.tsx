@@ -120,17 +120,23 @@ export function DatePicker({
   const hasShortcuts = shortcuts.length > 0;
 
   useLayoutEffect(() => {
-    if (!open || !hasShortcuts) return;
+    if (!open) return;
 
     const positionPanel = () => {
       const trigger = ref.current;
       const panel = panelRef.current;
       if (!trigger || !panel) return;
 
+      const triggerRect = trigger.getBoundingClientRect();
+      if (triggerRect.bottom > 0) {
+        panel.style.setProperty("--date-panel-top", `${Math.max(12, Math.round(triggerRect.bottom + 4))}px`);
+      }
+      if (!hasShortcuts) return;
+
       const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
       const gutter = 12;
       panel.style.maxWidth = `${Math.max(0, viewportWidth - gutter * 2)}px`;
-      const triggerLeft = trigger.getBoundingClientRect().left;
+      const triggerLeft = triggerRect.left;
       const panelWidth = panel.getBoundingClientRect().width;
       const left = Math.max(gutter, Math.min(triggerLeft, viewportWidth - panelWidth - gutter));
       panel.style.setProperty("--date-panel-offset", `${left - triggerLeft}px`);
@@ -363,7 +369,7 @@ export function DatePicker({
           type="button"
           style={mdHeightStyle}
           aria-label={ariaLabel === "日期" ? undefined : ariaLabel}
-          className="h-8 w-full whitespace-nowrap px-2 text-xs border border-rule bg-soft/60 text-ink font-serif cursor-pointer hover:border-red transition-colors sm:w-auto sm:px-3 sm:text-sm"
+          className="h-8 w-full min-w-[116px] whitespace-nowrap px-2 text-xs border border-rule bg-soft/60 text-ink font-serif cursor-pointer hover:border-red transition-colors sm:w-auto sm:px-3 sm:text-sm"
           onClick={() => {
             setOpen((current) => !current);
             setPanelMode("date");
@@ -383,8 +389,8 @@ export function DatePicker({
         <div
           ref={panelRef}
           className={hasShortcuts
-            ? "fixed left-3 right-3 top-[96px] z-[80] border border-rule bg-paper shadow-[6px_6px_0_rgba(139,26,26,.12)] sm:absolute sm:left-[var(--date-panel-offset,0px)] sm:right-auto sm:top-full sm:mt-1 sm:w-[504px]"
-            : "fixed left-3 right-3 top-[96px] z-[80] border border-rule bg-paper p-3 shadow-[4px_4px_0_rgba(139,26,26,.12)] sm:absolute sm:left-0 sm:right-auto sm:top-full sm:mt-1 sm:w-[320px]"}
+            ? "fixed left-3 right-3 top-[var(--date-panel-top,96px)] z-[80] max-h-[calc(100vh-var(--date-panel-top,96px)-12px)] overflow-y-auto border border-rule bg-paper shadow-[6px_6px_0_rgba(139,26,26,.12)] sm:absolute sm:left-[var(--date-panel-offset,0px)] sm:right-auto sm:top-full sm:mt-1 sm:max-h-none sm:w-[504px] sm:overflow-visible"
+            : "fixed left-3 right-3 top-[var(--date-panel-top,96px)] z-[80] max-h-[calc(100vh-var(--date-panel-top,96px)-12px)] overflow-y-auto border border-rule bg-paper p-3 shadow-[4px_4px_0_rgba(139,26,26,.12)] sm:absolute sm:left-0 sm:right-auto sm:top-full sm:mt-1 sm:max-h-none sm:w-[320px] sm:overflow-visible"}
         >
           <div className={hasShortcuts ? "flex flex-col sm:flex-row" : undefined}>
             {hasShortcuts ? (
@@ -580,6 +586,27 @@ export function YearPicker({ value, onChange, disabledYear, min = 1930, max = 20
   const currentYear = Number(value) || max;
   const [decadeStart, setDecadeStart] = useState(getDecadeStart(currentYear));
   const ref = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const positionPanel = () => {
+      const trigger = ref.current;
+      const panel = panelRef.current;
+      if (!trigger || !panel) return;
+      const triggerRect = trigger.getBoundingClientRect();
+      if (triggerRect.bottom > 0) {
+        panel.style.setProperty("--date-panel-top", `${Math.max(12, Math.round(triggerRect.bottom + 4))}px`);
+      }
+    };
+    positionPanel();
+    window.addEventListener("resize", positionPanel);
+    window.addEventListener("scroll", positionPanel, true);
+    return () => {
+      window.removeEventListener("resize", positionPanel);
+      window.removeEventListener("scroll", positionPanel, true);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -601,14 +628,14 @@ export function YearPicker({ value, onChange, disabledYear, min = 1930, max = 20
     <div ref={ref} className={`relative inline-block ${className}`}>
       <button
         type="button"
-        className="h-8 w-full whitespace-nowrap px-2 text-xs border border-rule bg-soft/60 text-ink font-serif cursor-pointer hover:border-red transition-colors sm:w-auto sm:px-3 sm:text-sm"
+        className="h-8 w-full min-w-[76px] whitespace-nowrap px-2 text-xs border border-rule bg-soft/60 text-ink font-serif cursor-pointer hover:border-red transition-colors sm:w-auto sm:px-3 sm:text-sm"
         onClick={() => setOpen(!open)}
       >
         {value ? `${value}年` : "选择年份"}
       </button>
 
       {open && (
-        <div className="fixed left-3 right-3 top-[96px] z-[80] border border-rule bg-paper p-3 shadow-[4px_4px_0_rgba(139,26,26,.12)] sm:absolute sm:left-0 sm:right-auto sm:top-full sm:mt-1 sm:w-[280px]">
+        <div ref={panelRef} className="fixed left-3 right-3 top-[var(--date-panel-top,96px)] z-[80] border border-rule bg-paper p-3 shadow-[4px_4px_0_rgba(139,26,26,.12)] sm:absolute sm:left-0 sm:right-auto sm:top-full sm:mt-1 sm:w-[280px]">
           <div className="mb-3 flex h-8 items-center justify-between">
             <button
               type="button"

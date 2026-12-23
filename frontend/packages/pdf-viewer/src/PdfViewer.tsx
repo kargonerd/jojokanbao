@@ -10,6 +10,7 @@ import {
 } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { PdfPage } from "./PdfPage";
+import { isAppleWebKitCanvasConstrained } from "./canvasLimits";
 import type { PdfOutlineHighlightTarget, PdfSearchTarget, PdfSearchResult } from "./searchText";
 
 interface PdfViewerProps {
@@ -51,6 +52,7 @@ const TEXT_ZOOM_DELAY_MS = 350;
 const DOUBLE_CLICK_MS = 500;
 const DOUBLE_CLICK_SLOP_PX = 24;
 const MAX_CONSTRAINED_RESIDENT_PAGES = 3;
+const MAX_WEBKIT_ZOOMED_RESIDENT_PAGES = 2;
 const MAX_PAGE_PREVIEWS = 16;
 const PINCH_ZOOM_EPSILON = 0.005;
 
@@ -104,20 +106,21 @@ function shouldConstrainPageResidency(touchInput: boolean): boolean {
   return touchInput || narrowViewport || (typeof deviceMemory === "number" && deviceMemory <= 4);
 }
 
-function selectResidentPages(
+export function selectResidentPages(
   pages: Iterable<number>,
   currentPage: number,
   constrained: boolean,
   pendingSearchPage: number | null = null,
+  maxConstrainedPages: number = MAX_CONSTRAINED_RESIDENT_PAGES,
 ): Set<number> {
   const candidates = [...new Set([...pages, currentPage, pendingSearchPage ?? 0])].filter((page) => page > 0);
-  if (!constrained || candidates.length <= MAX_CONSTRAINED_RESIDENT_PAGES) return new Set(candidates);
+  if (!constrained || candidates.length <= maxConstrainedPages) return new Set(candidates);
 
   candidates.sort((left, right) => (
     Number(right === pendingSearchPage) - Number(left === pendingSearchPage)
     || Math.abs(left - currentPage) - Math.abs(right - currentPage) || left - right
   ));
-  return new Set(candidates.slice(0, MAX_CONSTRAINED_RESIDENT_PAGES));
+  return new Set(candidates.slice(0, maxConstrainedPages));
 }
 
 export function PdfViewer({
@@ -165,9 +168,24 @@ export function PdfViewer({
   zoomEnabledRef.current = zoomEnabled;
   const [renderZoom, setRenderZoom] = useState(effectiveZoom);
   const [touchInput] = useState(hasTouchInput);
-  const [constrainedResidency] = useState(() => shouldConstrainPageResidency(touchInput));
+  const [appleWebKitConstrained] = useState(() => isAppleWebKitCanvasConstrained());
+  const [constrainedResidency] = useState(() => shouldConstrainPageResidency(touchInput) || appleWebKitConstrained);
+  const maxResidentPages = appleWebKitConstrained && effectiveZoom > 1.25
+    ? MAX_WEBKIT_ZOOMED_RESIDENT_PAGES
+    : MAX_CONSTRAINED_RESIDENT_PAGES;
+  const maxResidentPagesRef = useRef(maxResidentPages);
+  maxResidentPagesRef.current = maxResidentPages;
+
+  useEffect(() => {
+    if (!constrainedResidency) return;
+    setLoadedPages((previous) => (
+      previous.size <= maxResidentPages
+        ? previous
+        : selectResidentPages(previous, currentPageRef.current, true, pendingSearchPageRef.current, maxResidentPages)
+    ));
+  }, [constrainedResidency, maxResidentPages]);
   const [activeTextLayerPage, setActiveTextLayerPage] = useState<number | null>(normalizedInitialPage);
-  const textLayerEnabled = enableTextLayer && !touchInput;
+  const textLayerEnabled = enableTextLayer;
   const lastSearchFocusRef = useRef("");
   const pendingSearchPageRef = useRef<number | null>(null);
   const searchKey = searchTarget ? JSON.stringify([searchTarget.page, searchTarget.query, searchTarget.quote, searchTarget.activeIndex, searchTarget.focusToken, searchTarget.outline]) : "";
@@ -362,6 +380,7 @@ export function PdfViewer({
           currentPageRef.current,
           constrainedResidency,
           pendingSearchPageRef.current,
+          maxResidentPagesRef.current,
         ));
       },
       {
@@ -417,7 +436,13 @@ export function PdfViewer({
           setLoadedPages((previous) => {
             const next = new Set(previous).add(pageNumber);
             if (!pagesInLoadRangeRef.current.has(previousPage)) next.delete(previousPage);
-            return selectResidentPages(next, pageNumber, constrainedResidency, pendingSearchPageRef.current);
+            return selectResidentPages(
+              next,
+              pageNumber,
+              constrainedResidency,
+              pendingSearchPageRef.current,
+              maxResidentPagesRef.current,
+            );
           });
           scheduleTextLayerForPage(pageNumber);
           onPageChange(pageNumber);
@@ -504,11 +529,13 @@ export function PdfViewer({
     if ((event.target as Element).closest("button")) return;
     const scrollContainer = scrollContainerRef?.current;
     if (!scrollContainer) return;
+    if (zoomContentRef.current?.dataset.selfSelectionManipulating === "true") return;
+    const selfSelectionActive = zoomContentRef.current?.dataset.selfSelectionActive === "true";
     // A desktop click that would disturb an existing text selection (clear it
     // or collapse it) is a selection gesture, not a request to zoom.
     const selectingText = event.pointerType === "mouse"
       && Boolean((event.target as Element).closest("[data-pdf-text-layer] span"));
-    const hadSelection = event.pointerType === "mouse" && hasActiveTextSelection();
+    const hadSelection = event.pointerType === "mouse" && (hasActiveTextSelection() || selfSelectionActive);
 
     if (event.pointerType === "touch") {
       const activePointers = activeTouchPointersRef.current;
@@ -547,7 +574,7 @@ export function PdfViewer({
       return;
     }
 
-    if (event.pointerType !== "touch" && !selectingText) {
+    if (event.pointerType !== "touch" && !selectingText && !selfSelectionActive) {
       event.preventDefault();
       capturePointer(event.currentTarget, event.pointerId);
     }
@@ -598,6 +625,10 @@ export function PdfViewer({
     const drag = dragRef.current;
     const scrollContainer = scrollContainerRef?.current;
     if (!drag || drag.pointerId !== event.pointerId || !scrollContainer) return;
+    if (zoomContentRef.current?.dataset.selfSelectionManipulating === "true") {
+      dragRef.current = null;
+      return;
+    }
     if (event.pointerType === "touch" && window.getSelection()?.isCollapsed === false) return;
 
     const deltaX = event.clientX - drag.startX;
@@ -607,7 +638,8 @@ export function PdfViewer({
       return;
     }
     if (!drag.moved) {
-      if (Math.abs(deltaX) <= 4 && Math.abs(deltaY) <= 4) return;
+      const dragSlop = event.pointerType === "touch" ? 10 : 4;
+      if (Math.abs(deltaX) <= dragSlop && Math.abs(deltaY) <= dragSlop) return;
       drag.moved = true;
       capturePointer(event.currentTarget, event.pointerId);
     }
@@ -712,7 +744,7 @@ export function PdfViewer({
       <div
         ref={zoomContentRef}
         data-pdf-zoom-content
-        className={zoomEnabled ? "cursor-grab active:cursor-grabbing" : ""}
+        className={`relative ${zoomEnabled ? "cursor-grab active:cursor-grabbing" : ""}`}
         style={{
           width: `${effectiveZoom * 100}%`,
           touchAction: zoomEnabled ? "none" : "pan-y",
@@ -759,6 +791,7 @@ export function PdfViewer({
                 quality={quality}
                 renderZoom={pageNumber === currentPageRef.current ? renderZoom : 1}
                 layoutZoom={effectiveZoom}
+                scrollContainerRef={scrollContainerRef}
                 enableTextLayer={pageNumber === searchTarget?.page || pageNumber === highlightTarget?.page || (textLayerEnabled && (
                   !constrainedResidency || pageNumber === activeTextLayerPage
                 ))}

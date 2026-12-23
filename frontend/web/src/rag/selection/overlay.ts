@@ -54,10 +54,11 @@ function createHandleElement(doc: Document, kind: HandleKind): HTMLDivElement {
 /**
  * Create the 0x0 overlay layers inside `content` for highlights and handles.
  * Zero-sized containers with `overflow: visible` avoid ArkWeb grey-tile bugs;
- * `mix-blend-mode` sits on `highlightLayer` directly so glyphs remain crisp
- * without mutating DOM children's inline `z-index` or `position`.
+ * non-overlapping line bands use translucent alpha fills rather than
+ * `mix-blend-mode` because WebKit skips backdrop blending on 0x0 containers
+ * and would otherwise paint opaque blocks over selected glyphs.
  */
-export function createSelectionOverlay(doc: Document, content: HTMLElement): SelectionOverlay {
+export function createSelectionOverlay(doc: Document, content: HTMLElement, baseZIndex = 1): SelectionOverlay {
   const highlightLayer = doc.createElement("div");
   highlightLayer.setAttribute("data-self-selection-layer", "");
   highlightLayer.setAttribute("data-self-selection-v", "7");
@@ -68,7 +69,7 @@ export function createSelectionOverlay(doc: Document, content: HTMLElement): Sel
     width: "0",
     height: "0",
     pointerEvents: "none",
-    zIndex: "1",
+    zIndex: String(baseZIndex),
     overflow: "visible",
   } as CSSStyleDeclaration);
 
@@ -81,7 +82,7 @@ export function createSelectionOverlay(doc: Document, content: HTMLElement): Sel
     width: "0",
     height: "0",
     pointerEvents: "none",
-    zIndex: "2",
+    zIndex: String(baseZIndex + 1),
     overflow: "visible",
   } as CSSStyleDeclaration);
 
@@ -121,8 +122,7 @@ export function createSelectionOverlay(doc: Document, content: HTMLElement): Sel
     renderBands(bands: SelectionBand[]): void {
       snapshotBase();
       const dark = isDarkMode();
-      highlightLayer.style.mixBlendMode = dark ? "screen" : "multiply";
-      const bandColor = dark ? "#765252" : "#e6c5c5";
+      const bandColor = dark ? "rgba(212, 102, 102, 0.3)" : "rgba(139, 26, 26, 0.2)";
       const fragment = doc.createDocumentFragment();
       for (const band of bands) {
         const { left, top, width, height } = toContentCoords(band);

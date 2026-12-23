@@ -1,5 +1,12 @@
+import { isStandaloneWebApp } from "../pwa/standalone";
+
 let desktopBooksEnabled = false;
 
-/** Called by the desktop entry only; ordinary Web pages never enable downloads. */
+/**
+ * Enabled explicitly by the Electron desktop entry, and automatically when the
+ * Web client runs as an installed Home Screen / Standalone Web App.
+ * Ordinary browser tabs keep downloads disabled to avoid silent 7-day eviction.
+ */
 export function enableDesktopOfflineBooks(): void { desktopBooksEnabled = true; }
-export function supportsOfflineBooks(): boolean { return desktopBooksEnabled; }
+export function resetDesktopOfflineBooksForTest(): void { desktopBooksEnabled = false; }
+export function supportsOfflineBooks(): boolean { return desktopBooksEnabled || isStandaloneWebApp(); }

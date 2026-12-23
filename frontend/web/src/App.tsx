@@ -15,6 +15,9 @@ import { AccountEntry } from "./account/AccountEntry";
 import { TimesSourceSettingsPage } from "./account/pages/TimesSourceSettingsPage";
 import { startAccountSessionSync, useAccountSessionStore } from "./account/session";
 import { AnalyticsRuntime } from "./analytics/AnalyticsRuntime";
+import { supportsOfflineBooks } from "./offline/platform";
+import { RouteScrollMemory } from "./pwa/scrollRestoration";
+import { isStandaloneWebApp } from "./pwa/standalone";
 
 const AccountConfirmation = lazy(() => import("./account/AccountConfirmation"));
 // Load the title search dictionary only on routes that search the book catalog.
@@ -65,7 +68,26 @@ function LazyRoute({ children }: { children: ReactNode }) {
 }
 
 function RuntimeBootstrap() {
-  useEffect(() => startAccountSessionSync(), []);
+  useEffect(() => {
+    if (supportsOfflineBooks()) {
+      void import("./offline/books")
+        .then(({ startOfflineAccountSync }) => startOfflineAccountSync())
+        .catch(() => undefined);
+    }
+    let preloadTimer: number | undefined;
+    if (isStandaloneWebApp()) {
+      preloadTimer = window.setTimeout(() => {
+        void import("./home/HomePage").catch(() => undefined);
+        void import("./library/LibraryPage").catch(() => undefined);
+        void import("./library/BookshelfPage").catch(() => undefined);
+      }, 450);
+    }
+    const stopAccountSync = startAccountSessionSync();
+    return () => {
+      if (preloadTimer !== undefined) window.clearTimeout(preloadTimer);
+      stopAccountSync();
+    };
+  }, []);
   return null;
 }
 
@@ -119,7 +141,7 @@ function MainRoutes() {
           <Route path="bookshelf" element={<LazyRoute><BookshelfPage /></LazyRoute>} />
           <Route path="library" element={<LazyRoute><LibraryPage periodicals={PERIODICALS} /></LazyRoute>} />
           <Route path="library/:datasetId" element={<LazyRoute><LibraryPage periodicals={PERIODICALS} /></LazyRoute>} />
-          <Route path="search" element={<div className="h-[calc(100vh-64px)] overflow-hidden"><SearchPage /></div>} />
+          <Route path="search" element={<div className="h-[calc(var(--app-viewport-height)-58px)] min-[721px]:h-[calc(var(--app-viewport-height)-64px)] overflow-hidden"><SearchPage /></div>} />
           <Route path="download" element={<LazyRoute><DownloadPage /></LazyRoute>} />
           <Route path="download/iphone" element={<LazyRoute><IphoneInstallPage /></LazyRoute>} />
           <Route path="support" element={<LazyRoute><SupportPage /></LazyRoute>} />
@@ -146,7 +168,7 @@ function MainRoutes() {
 }
 
 export function AppRoutes() {
-  return <><RuntimeBootstrap /><AnalyticsRuntime /><MainRoutes /></>;
+  return <><RuntimeBootstrap /><RouteScrollMemory /><AnalyticsRuntime /><MainRoutes /></>;
 }
 
 export function App() {

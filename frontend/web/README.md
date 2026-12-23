@@ -12,9 +12,9 @@
 
 ## 桌面安装与在线阅读
 
-`/download` 仅提供 iPhone 的网页版安装入口，点击“添加到主屏幕”后进入独立的
-`/download/iphone` 页面查看 Safari 安装说明，可返回下载页。Android 卡片只提供原生安装包。
-安装后以独立窗口打开，启动地址为 `/`，继续遵循账号权限。
+`/download` 提供 `iPhone / iPad` 的主屏幕应用安装入口，点击“添加到主屏幕”后进入独立的
+`/download/iphone` 页面查看 Safari 安装说明（自动区分 iPhone 底部与 iPad 右上角分享入口，并在微信等内置浏览器中提示跳转 Safari 及复制网址），可返回下载页。Android 卡片只提供原生安装包。
+安装后以独立窗口（Standalone）打开，启动地址为 `/`，继续遵循账号权限。
 
 应用清单位于 `public/manifest.webmanifest`，图标由
 `public/brand/jojo-kanbao-mark.svg` 导出：保留猫咪与报纸，将圆形底色扩展为铺满画布的
@@ -22,17 +22,17 @@
 `app-icon-180.png`，普通图标为 192px / 512px；512px maskable 图标将图案缩至
 410px 居中，背景仍铺满画布，保留系统裁切安全区。更换图片时同步更新资源文件名；
 已安装的旧图标需删除后从 Safari 重新添加。
-入口保留默认视口安全区与非透明状态栏，不启用 `viewport-fit=cover`。
-Archive 阅读外壳使用动态视口高度，兼容浏览器工具栏变化和独立窗口。
+入口保留默认视口安全区与非透明状态栏，不启用 `viewport-fit=cover`；书籍阅读器根据纸色与夜间主题动态同步 `meta[name="theme-color"]`，听读播放器通过 `MediaSession` 接入系统锁屏与控制中心。
+Archive、检索与聊天外壳使用动态视口高度，兼容浏览器工具栏变化、软键盘和独立窗口。
 
-Web 不提供书籍离线下载，也不注册离线 Service Worker。共享书架的下载能力仅由 Desktop 入口启用。
+已添加到主屏幕的独立窗口（Standalone）自动注册 `/sw.js` 缓存应用外壳静态资源，并与 Desktop 一样启用书架整本书离线下载（通过 IndexedDB 与持久化存储配额保存）；普通浏览器标签页不启用离线下载，也不注册 Service Worker。
 登录同一账号后可同步 Safari、其他浏览器和原生客户端的阅读记录；
 账号可在独立窗口内重新登录。正式版与 Beta 使用各自来源的清单与启动地址。
 
-发布沿用现有 Web 构建与 EdgeOne 流程，`public/` 下的清单和图标会进入部署产物。
-`pnpm --filter @jojo/web verify:build` 同时检查清单引用及 PNG 尺寸。
-发布前应在真机验证桌面添加、冷启动、登录回跳、阅读与搜索、返回、横竖屏和键盘遮挡；
-Desktop 和 Mobile 可在书架下载整本书，完整下载后可离线阅读；当前不提供系统推送。
+发布沿用现有 Web 构建与 EdgeOne 流程，`public/` 下的清单、图标以及构建生成的 `sw.js` 会进入部署产物。
+`pnpm --filter @jojo/web verify:build` 同时检查清单引用、PNG 尺寸与 `sw.js` 入口预缓存列表。
+发布前应在真机验证桌面添加、冷启动、断网打开书架、登录回跳、阅读与搜索、锁屏听书、返回、横竖屏和键盘遮挡；
+Desktop、Mobile 和主屏幕独立窗口可在书架下载整本书，完整下载后可离线阅读；当前不提供系统推送。
 
 ## 本地运行
 
@@ -126,7 +126,7 @@ RAG 与 JOJO Times 的旧管理页面源码暂时保留用于迁移对照，但�
 
 ## 客户端书籍离线阅读
 
-Desktop 复用书架和阅读器的离线能力，Web 不启用下载。使用方式和验证边界见
+Desktop 与已添加到主屏幕的独立窗口（Standalone Web App）复用书架和阅读器的离线能力，普通浏览器标签页不启用下载。使用方式和验证边界见
 [`docs/offline-books.md`](../../docs/offline-books.md)。
 阅读记录通过 `sync_reading_history` 同步，需先部署 `202609120001_reading_history_sync.sql`。
 同一账号合并最近 16 条书籍／报刊记录，按最后阅读时间保留位置；章节内位置使用比例以适应不同屏幕。

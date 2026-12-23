@@ -106,7 +106,7 @@ export function createSelfSelection(
   const edgeScrollEnabled = options.edgeScroll !== false;
   const mouseTarget = options.mouseSurface ?? content;
   const doc = content.ownerDocument;
-  const overlay = createSelectionOverlay(doc, content);
+  const overlay = createSelectionOverlay(doc, content, options.overlayZIndex ?? 1);
 
   const previousUserSelect = content.style.userSelect;
   const previousWebkitUserSelect = content.style.webkitUserSelect;
@@ -146,6 +146,20 @@ export function createSelfSelection(
 
   const setTouchActionLock = (locked: boolean): void => {
     content.style.touchAction = locked ? "none" : previousTouchAction;
+  };
+
+  const syncStateAttributes = (): void => {
+    if (state === "idle") {
+      delete content.dataset.selfSelectionActive;
+      delete content.dataset.selfSelectionManipulating;
+      return;
+    }
+    content.dataset.selfSelectionActive = "true";
+    if (state === "manipulating") {
+      content.dataset.selfSelectionManipulating = "true";
+    } else {
+      delete content.dataset.selfSelectionManipulating;
+    }
   };
 
   const exceededSlop = (origin: Point | null, current: Point, slop: number): boolean => {
@@ -233,6 +247,7 @@ export function createSelfSelection(
       } catch { /* ignore strict WebView vibrate rejections */ }
     }
     state = "manipulating";
+    syncStateAttributes();
     setTouchActionLock(true);
     events.onClear?.();
     const { range, rect } = draw();
@@ -257,6 +272,7 @@ export function createSelfSelection(
     anchor = normalized.start;
     focus = normalized.end;
     state = "selected";
+    syncStateAttributes();
     setTouchActionLock(false);
     const { range, rect } = draw();
     if (range) events.onFinish?.(range, rect ?? undefined);
@@ -293,6 +309,7 @@ export function createSelfSelection(
     edgeScroller.stop();
     setTouchActionLock(false);
     state = "idle";
+    syncStateAttributes();
     anchor = null;
     focus = null;
     wordStart = null;
@@ -468,6 +485,7 @@ export function createSelfSelection(
       wordEnd = null;
       manipulating = "gesture";
       state = "manipulating";
+      syncStateAttributes();
       setTouchActionLock(true);
       events.onClear?.();
     }
@@ -495,6 +513,9 @@ export function createSelfSelection(
   }
 
   const onContextMenu = (event: Event): void => {
+    if (options.allowDesktopContextMenu && Date.now() - lastTouchAt >= EMULATED_MOUSE_COOLDOWN_MS) {
+      return;
+    }
     if (event.target instanceof Node && mouseTarget.contains(event.target)) {
       event.preventDefault();
     }
@@ -628,6 +649,10 @@ export function createSelfSelection(
     },
     redraw(): void {
       if (state === "idle") return;
+      if (!currentNormalized()) {
+        clear();
+        return;
+      }
       draw();
     },
     cancelPending,
@@ -653,6 +678,8 @@ export function createSelfSelection(
       window.removeEventListener("blur", onWindowBlur);
       window.visualViewport?.removeEventListener("resize", onViewportResize);
       overlay.destroy();
+      delete content.dataset.selfSelectionActive;
+      delete content.dataset.selfSelectionManipulating;
       content.style.userSelect = previousUserSelect;
       content.style.webkitUserSelect = previousWebkitUserSelect;
       content.style.touchAction = previousTouchAction;

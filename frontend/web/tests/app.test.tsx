@@ -210,7 +210,7 @@ describe("JOJO Web navigation", () => {
     expect(await screen.findByRole("heading", { name: "下载客户端" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Windows" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Android" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "iPhone" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "iPhone / iPad" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "网页版安装说明" })).toBeNull();
     expect(screen.queryByRole("region", { name: "在 iPhone 上添加到主屏幕" })).toBeNull();
     expect(within(screen.getByRole("navigation", { name: "主导航" })).queryByRole("link", { name: "客户端下载" })).toBeNull();

@@ -1192,7 +1192,9 @@ a.jojo-citation:hover {
   .app-beta-channel small { display: none; }
   .app-header > nav { display: none; }
   .app-mobile-title {
-    display: block;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     min-width: 0;
     overflow: visible;
     font-family: var(--font-serif);
@@ -1335,4 +1337,58 @@ a.jojo-citation:hover {
   .bookshelf-grid { grid-template-columns: repeat(2, minmax(100px, 1fr)); }
   .library-heading { display: block; }
   .library-date { margin-top: 16px; }
+}
+
+/* Installed Home Screen Web App polish: suppress Safari link-preview callouts,
+   accidental chrome text selection, tap highlight flashes, and root rubber-band void. */
+html[data-standalone="true"],
+html[data-standalone="true"] body {
+  overscroll-behavior-y: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html[data-standalone="true"] .app-header,
+html[data-standalone="true"] .app-header a,
+html[data-standalone="true"] .app-mobile-navigation,
+html[data-standalone="true"] .app-mobile-navigation a,
+html[data-standalone="true"] .bookshelf-card > a,
+html[data-standalone="true"] .cover-card,
+html[data-standalone="true"] button,
+html[data-standalone="true"] [role="tab"] {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+html[data-standalone="true"] .app-mobile-navigation > a:active,
+html[data-standalone="true"] .app-mobile-back:active {
+  opacity: .72;
+}
+
+@media (display-mode: standalone) {
+  html,
+  body {
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .app-header,
+  .app-header a,
+  .app-mobile-navigation,
+  .app-mobile-navigation a,
+  .bookshelf-card > a,
+  .cover-card,
+  button,
+  [role="tab"] {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+
+  .app-mobile-navigation > a:active,
+  .app-mobile-back:active {
+    opacity: .72;
+  }
 }

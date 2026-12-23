@@ -1,9 +1,10 @@
+import { Fragment } from "react";
 import type { JojoItemReadingMode } from "@jojo/content";
 
 const MODE_LABELS: Record<JojoItemReadingMode, string> = {
   ebook: "电子书",
-  pdf: "版面 PDF",
-  text: "文本阅读",
+  pdf: "原版",
+  text: "文本",
 };
 
 interface ReadingModeSwitcherProps {
@@ -20,27 +21,31 @@ export function ReadingModeSwitcher({
   size = "md",
 }: ReadingModeSwitcherProps) {
   if (modes.length < 2) return null;
-  const heightClass = size === "sm" ? "h-7 px-2 text-[11px]" : "h-8 px-2.5 text-xs";
+  const sizeClass = size === "sm" ? "h-7 text-[13px]" : "h-8 text-xs sm:text-sm";
   return (
     <div
-      className="flex shrink-0 items-center border border-rule bg-soft/60"
+      className="inline-flex shrink-0 items-center"
       role="group"
       aria-label="阅读模式"
     >
       {modes.map((mode, index) => {
         const active = activeMode === mode;
         return (
-          <button
-            key={mode}
-            type="button"
-            aria-pressed={active}
-            onClick={() => onChange(mode)}
-            className={`${heightClass} font-bold transition-colors ${
-              index > 0 ? "border-l border-rule" : ""
-            } ${active ? "bg-red text-paper" : "text-ink hover:text-red"}`}
-          >
-            {MODE_LABELS[mode]}
-          </button>
+          <Fragment key={mode}>
+            {index > 0 ? (
+              <span aria-hidden="true" className="mx-2 h-3 w-px bg-rule sm:mx-2.5" />
+            ) : null}
+            <button
+              type="button"
+              aria-pressed={active}
+              onClick={() => onChange(mode)}
+              className={`${sizeClass} cursor-pointer whitespace-nowrap border-0 border-b-2 bg-transparent px-0.5 font-serif font-bold tracking-[.06em] transition-colors ${
+                active ? "border-red text-red" : "border-transparent text-muted hover:text-red"
+              }`}
+            >
+              {MODE_LABELS[mode]}
+            </button>
+          </Fragment>
         );
       })}
     </div>
