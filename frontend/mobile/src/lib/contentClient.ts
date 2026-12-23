@@ -49,6 +49,15 @@ function guessImageMediaType(objectKey: string): string {
   return "image/jpeg";
 }
 
+export async function invalidateMobileDatasetCover(coverObject: string): Promise<void> {
+  if (!coverObject) return;
+  const cacheKey = `dataset-cover:${coverObject}`;
+  const publicCacheKey = `jojo:dataset-cover:public:${coverObject}`;
+  coverPromises.delete(cacheKey);
+  loadedCoverUris.delete(cacheKey);
+  await coverCache.delete(publicCacheKey).catch(() => undefined);
+}
+
 export async function loadMobileDatasetCover(coverObject: string, coverSha256?: string): Promise<string | undefined> {
   if (!coverObject) return undefined;
   const cacheKey = `dataset-cover:${coverObject}`;

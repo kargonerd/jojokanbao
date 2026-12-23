@@ -133,6 +133,36 @@ describe("shared annotation DOM anchors", () => {
     expect(mark.title).toBe("3 人划线");
   });
 
+  it("hides zero underline counts in hover and aria labels while keeping dataset count", () => {
+    const root = document.createElement("div");
+    root.textContent = "这段话有人写过想法。";
+    document.body.append(root);
+    renderAnnotationMarks(root, [{
+      id: "thought-only",
+      contentType: "book",
+      contentId: "books:test",
+      sectionId: "chapter-1",
+      contentTitle: "测试书",
+      authorId: "user-1",
+      authorName: "读者",
+      quote: "有人写过想法",
+      prefix: "这段话",
+      suffix: "。",
+      startOffset: 3,
+      endOffset: 9,
+      createdAt: "2026-08-19T10:00:00Z",
+      underlineCount: 0,
+      underlinedByMe: false,
+      publiclyVisible: true,
+      comments: [],
+    }], vi.fn());
+
+    const mark = root.querySelector<HTMLElement>("mark[data-content-annotation='thought-only']")!;
+    expect(mark.dataset.underlineCount).toBe("0");
+    expect(mark.title).toBe("查看这处想法");
+    expect(mark.getAttribute("aria-label")).toBe("查看这处想法");
+  });
+
   it("locates repeated Reader AI quotes by context without nesting marks", () => {
     const root = document.createElement("div");
     root.textContent = "甲前文同一句甲后文。乙前文同一句乙后文";

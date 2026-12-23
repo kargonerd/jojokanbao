@@ -9,7 +9,7 @@ import { publicationImages } from "../components/PeriodicalCoverCard";
 import { ScreenHeader } from "../components/ScreenHeader";
 import { SectionTitle } from "../components/SectionTitle";
 import { IS_EINK_RELEASE } from "../config/appVariant";
-import { cachedMobileBookCover, fuzzyBookTitleScore, loadMobileBookCover, loadMobileBooks, type MobileBook } from "../lib/books";
+import { cachedMobileBookCover, fuzzyBookTitleScore, invalidateMobileBookCover, loadMobileBookCover, loadMobileBooks, type MobileBook } from "../lib/books";
 import { loadMobilePeriodicals, type MobilePeriodical } from "../lib/periodicals";
 import { impactHaptic } from "../lib/haptics";
 import { useOpenBook } from "../lib/useOpenBook";
@@ -35,27 +35,59 @@ function RecentReadingCover({
 }) {
   const theme = mobileTheme;
   const coverSource = book ?? datasetId;
+  const coverKey = `${typeof coverSource === "string" ? coverSource : coverSource?.datasetId ?? ""}:${itemKey ?? ""}`;
   const [imageUri, setImageUri] = useState(() => coverSource ? cachedMobileBookCover(coverSource, itemKey) : "");
   const [coverMissing, setCoverMissing] = useState(false);
   const [coverFailed, setCoverFailed] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
+  const mountedRef = useRef(true);
+  const coverKeyRef = useRef(coverKey);
+  const failedUrisRef = useRef<Set<string>>(new Set());
+  const retriedRef = useRef(false);
   useRetryOnFailure(coverFailed, () => setRetryToken((value) => value + 1));
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  useEffect(() => {
     let active = true;
-    setImageUri(coverSource ? cachedMobileBookCover(coverSource, itemKey) : "");
+    if (coverKeyRef.current !== coverKey) {
+      coverKeyRef.current = coverKey;
+      failedUrisRef.current.clear();
+      retriedRef.current = false;
+    }
+    const cached = coverSource ? cachedMobileBookCover(coverSource, itemKey) : "";
+    setImageUri(cached && !failedUrisRef.current.has(cached) ? cached : "");
     setCoverMissing(false);
     setCoverFailed(false);
     if (kind !== "book" || !coverSource) return () => { active = false; };
     void loadMobileBookCover(coverSource, itemKey)
       .then((uri) => {
         if (!active) return;
-        if (uri) setImageUri(uri);
+        if (uri && !failedUrisRef.current.has(uri)) setImageUri(uri);
         else setCoverMissing(true);
       })
       .catch(() => { if (active) { setCoverMissing(true); setCoverFailed(true); } });
     return () => { active = false; };
-  }, [coverSource, itemKey, kind, retryToken]);
+  }, [coverKey, coverSource, itemKey, kind, retryToken]);
+
+  function handleCoverError(badUri: string) {
+    if (!badUri) return;
+    const activeKey = coverKey;
+    failedUrisRef.current.add(badUri);
+    setImageUri("");
+    setCoverMissing(true);
+    if (coverSource && !retriedRef.current) {
+      retriedRef.current = true;
+      void invalidateMobileBookCover(coverSource, itemKey).then(() => {
+        if (mountedRef.current && coverKeyRef.current === activeKey) {
+          setRetryToken((value) => value + 1);
+        }
+      });
+    }
+  }
 
   if (kind === "periodical" && publication && publication in publicationImages) {
     return (
@@ -74,7 +106,13 @@ function RecentReadingCover({
   return (
     <View style={[styles.recentCover, IS_EINK_RELEASE && styles.eInkCover, { borderColor: theme.rule, backgroundColor: theme.paperSoft }]}>
       {imageUri ? (
-        <Image source={{ uri: imageUri }} resizeMode="cover" style={styles.recentCoverImage} accessibilityIgnoresInvertColors />
+        <Image
+          source={{ uri: imageUri }}
+          resizeMode="cover"
+          style={styles.recentCoverImage}
+          onError={() => handleCoverError(imageUri)}
+          accessibilityIgnoresInvertColors
+        />
       ) : coverMissing || !book ? (
         <Text numberOfLines={4} style={[styles.recentCoverFallback, { color: theme.ink, fontFamily: theme.serif }]}>{title}</Text>
       ) : null}

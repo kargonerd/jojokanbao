@@ -1,5 +1,5 @@
 import { ScreenHeader } from "../components/ScreenHeader";
-import { libraryBookPolicy } from "@jojo/content";
+import { libraryBookPolicy, resolveDatasetTags } from "@jojo/content";
 import { useLibraryVisibility } from "../lib/libraryVisibility";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -8,6 +8,7 @@ import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, us
 import { SafeAreaView } from "react-native-safe-area-context";
 import { BookCoverCard } from "../components/BookCoverCard";
 import { BookshelfButton } from "../components/BookshelfButton";
+import { LibraryTagList } from "../components/LibraryTagList";
 import { useBookshelf } from "../account/useBookshelf";
 import { IS_EINK_RELEASE } from "../config/appVariant";
 import { fuzzyBookTitleScore, loadMobileBookVolumes, type MobileBookVolume } from "../lib/books";
@@ -55,6 +56,7 @@ export function BookDetailsScreen({ route, navigation }: Props) {
   )), [query, volumes, book, bookVisible]);
   const featuredVolume = viewportWidth >= 700 && !loading && !error && !query.trim() && visibleVolumes.length === 1;
   const listColumnCount = featuredVolume ? 1 : columnCount;
+  const bookTags = useMemo(() => resolveDatasetTags(book), [book]);
 
   if (!bookVisible(book)) return <SafeAreaView><ScreenHeader title="书源未开启或需要登录" onBack={() => navigation.goBack()} /><Pressable onPress={() => navigation.navigate("Settings", { section: "library" })}><Text>资料库设置 →</Text></Pressable></SafeAreaView>;
   return (
@@ -66,6 +68,7 @@ export function BookDetailsScreen({ route, navigation }: Props) {
         <View style={styles.headerCopy}>
           <Text style={[styles.backLabel, { color: theme.red, fontFamily: theme.sans }]}>返回书籍</Text>
           <Text numberOfLines={1} style={[styles.headerTitle, { color: theme.ink, fontFamily: theme.serif }]}>{book.title}</Text>
+          <LibraryTagList types={bookTags.types} themes={bookTags.themes} labels={bookTags.labels} style={styles.tags} />
         </View>
       </View>
       {loading || volumes.length > 1 ? (
@@ -135,11 +138,12 @@ export function BookDetailsScreen({ route, navigation }: Props) {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  header: { minHeight: 70, paddingHorizontal: 7, borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: "row", alignItems: "center" },
+  header: { minHeight: 70, paddingHorizontal: 7, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: "row", alignItems: "center" },
   backButton: { width: 42, height: 52, alignItems: "center", justifyContent: "center" },
   headerCopy: { flex: 1, paddingRight: 16 },
   backLabel: { fontSize: 9, fontWeight: "800" },
   headerTitle: { marginTop: 3, fontSize: 19, fontWeight: "900" },
+  tags: { marginTop: 4 },
   search: { height: 46, marginHorizontal: 20, marginTop: 20, borderWidth: 1, justifyContent: "center" },
   input: { height: 44, paddingHorizontal: 13, fontSize: 13 },
   notice: { marginHorizontal: 20, marginTop: 12, borderWidth: StyleSheet.hairlineWidth, padding: 10, fontSize: 11, lineHeight: 17 },

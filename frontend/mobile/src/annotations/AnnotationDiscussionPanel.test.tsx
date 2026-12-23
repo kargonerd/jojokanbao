@@ -54,6 +54,14 @@ describe("native annotation discussion", () => {
     expect(view.root.findAllByType("section").every((section) => section.props.keyboardShouldPersistTaps === "handled")).toBe(true);
   });
 
+  it("hides the underline count when it reaches zero while keeping the quote and public thoughts", async () => {
+    props.thread = { ...thread, underlinedByMe: false, underlineCount: 0, publiclyVisible: true };
+    await render();
+    expect(find("划线原文").props.children).toBe("所选原文");
+    expect(renderedText()).not.toContain("0 人划线");
+    expect(renderedText()).toContain("其他人的公开想法");
+  });
+
   it("posts a private reply and clears the draft and reply only after saving succeeds", async () => {
     await render();
     await press("回复其他读者的想法");

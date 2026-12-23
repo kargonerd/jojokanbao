@@ -169,10 +169,10 @@ function wrapTextSlice(node: Text, start: number, end: number, thread: Annotatio
   mark.dataset.underlineCount = String(underlineCount);
   if (thread.underlinedByMe) mark.dataset.underlinedByMe = "true";
   mark.className = "content-annotation-mark";
-  mark.title = `${underlineCount} 人划线`;
+  mark.title = underlineCount > 0 ? `${underlineCount} 人划线` : "查看这处想法";
   mark.tabIndex = 0;
   mark.setAttribute("role", "button");
-  mark.setAttribute("aria-label", `查看这处划线，${underlineCount} 人划线`);
+  mark.setAttribute("aria-label", underlineCount > 0 ? `查看这处划线，${underlineCount} 人划线` : "查看这处想法");
   const open = () => onOpen(thread.id, mark.getBoundingClientRect());
   mark.addEventListener("click", (event) => {
     event.stopPropagation();

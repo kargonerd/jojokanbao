@@ -1,9 +1,10 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import { IS_EINK_RELEASE } from "../config/appVariant";
-import { cachedMobileBookCover, loadMobileBookCover, type MobileBook } from "../lib/books";
+import { cachedMobileBookCover, invalidateMobileBookCover, loadMobileBookCover, type MobileBook } from "../lib/books";
 import { mobileTheme } from "../theme/tokens";
 import { useRetryOnFailure } from "../lib/useRetryOnFailure";
+import { LibraryTagList, type LibraryCardTags } from "./LibraryTagList";
 
 const coverTones = [
   { background: "#8b1a1a", foreground: "#ffffff" },
@@ -24,6 +25,7 @@ export const BookCoverCard = memo(function BookCoverCard({
   itemKey,
   title,
   subtitle,
+  tags,
   layout = "grid",
   busy = false,
   onPress,
@@ -32,27 +34,61 @@ export const BookCoverCard = memo(function BookCoverCard({
   itemKey?: string;
   title: string;
   subtitle?: string;
+  tags?: LibraryCardTags;
   layout?: "grid" | "featured";
   busy?: boolean;
   onPress: () => void;
 }) {
   const theme = mobileTheme;
+  const coverKey = `${typeof book === "string" ? book : book.datasetId}:${itemKey ?? ""}`;
   const [imageUri, setImageUri] = useState(() => cachedMobileBookCover(book, itemKey));
   const [failed, setFailed] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
+  const mountedRef = useRef(true);
+  const coverKeyRef = useRef(coverKey);
+  const failedUrisRef = useRef<Set<string>>(new Set());
+  const retriedRef = useRef(false);
   useRetryOnFailure(failed, () => setRetryToken((value) => value + 1));
   const featured = layout === "featured";
-  const tone = IS_EINK_RELEASE ? { background: theme.paper, foreground: theme.ink } : toneFor(`${typeof book === "string" ? book : book.datasetId}:${itemKey ?? ""}`);
+  const tone = IS_EINK_RELEASE ? { background: theme.paper, foreground: theme.ink } : toneFor(coverKey);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   useEffect(() => {
     let active = true;
-    setImageUri(cachedMobileBookCover(book, itemKey));
+    if (coverKeyRef.current !== coverKey) {
+      coverKeyRef.current = coverKey;
+      failedUrisRef.current.clear();
+      retriedRef.current = false;
+    }
+    const cached = cachedMobileBookCover(book, itemKey);
+    setImageUri(cached && !failedUrisRef.current.has(cached) ? cached : "");
     setFailed(false);
     void loadMobileBookCover(book, itemKey)
-      .then((uri) => { if (active && uri) setImageUri(uri); })
+      .then((uri) => {
+        if (active && uri && !failedUrisRef.current.has(uri)) setImageUri(uri);
+      })
       .catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
-  }, [book, itemKey, retryToken]);
+  }, [book, coverKey, itemKey, retryToken]);
+
+  function handleImageError(badUri: string) {
+    if (!badUri) return;
+    const activeKey = coverKey;
+    failedUrisRef.current.add(badUri);
+    setImageUri("");
+    if (!retriedRef.current) {
+      retriedRef.current = true;
+      void invalidateMobileBookCover(book, itemKey).then(() => {
+        if (mountedRef.current && coverKeyRef.current === activeKey) {
+          setRetryToken((value) => value + 1);
+        }
+      });
+    }
+  }
 
   return (
     <Pressable
@@ -65,7 +101,13 @@ export const BookCoverCard = memo(function BookCoverCard({
     >
       <View style={[styles.cover, featured && styles.featuredCover, IS_EINK_RELEASE && styles.eInkCover, { borderColor: theme.rule, backgroundColor: tone.background }]}>
         {imageUri ? (
-          <Image source={{ uri: imageUri }} resizeMode="cover" style={styles.image} accessibilityIgnoresInvertColors />
+          <Image
+            source={{ uri: imageUri }}
+            resizeMode="cover"
+            style={styles.image}
+            onError={() => handleImageError(imageUri)}
+            accessibilityIgnoresInvertColors
+          />
         ) : (
           <Text numberOfLines={6} style={[styles.fallbackTitle, { color: tone.foreground, fontFamily: theme.serif }]}>{title}</Text>
         )}
@@ -75,6 +117,7 @@ export const BookCoverCard = memo(function BookCoverCard({
         {busy || subtitle ? (
           <Text accessibilityLiveRegion="polite" numberOfLines={1} style={[styles.subtitle, featured && styles.featuredSubtitle, { color: featured || busy ? theme.red : theme.muted, borderColor: theme.red, fontFamily: theme.sans }]}>{busy ? "正在打开…" : subtitle}</Text>
         ) : null}
+        {tags ? <LibraryTagList {...tags} /> : null}
       </View>
     </Pressable>
   );
